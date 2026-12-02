@@ -28,5 +28,10 @@
     "typescript": "6.0.3",
     "vite": "8.4.0",
     "vitest": "5.0.4"
+  },
+  "overrides": {
+    "@stencil/store": {
+      "@stencil/core": "$@stencil/core"
+    }
   }
 }
