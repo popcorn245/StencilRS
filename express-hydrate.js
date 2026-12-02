@@ -36,8 +36,26 @@ export const enableCompileCache = (option = true) => {
  * so in-process and pooled renders return the same shape): the html, the `<style>` blocks of the render's head (`styles`), the components
  * it hydrated (`components`: `{ tag, mode, count, depth }`), their number (`hydratedCount`) and the diagnostics.
  */
+/**
+ * A fragment render's html without the component `<style sty-id>` elements Stencil 5.0.0-rc.18 moves to its start
+ * (`moveComponentStylesIntoBody`, for `fullDocument: false`): those come back in `styles`, for the page to place once.
+ */
+export const stripLeadingStyles = (html, styles) => {
+  if (typeof html !== 'string' || !styles?.length) return html;
+  const ids = new Set(styles.map((s) => s.id));
+  let at = 0;
+  for (;;) {
+    const m = /^<style sty-id="([^"]*)"[^>]*>/.exec(html.slice(at));
+    if (!m || !ids.has(m[1])) break;
+    const end = html.indexOf('</style>', at + m[0].length);
+    if (end < 0) break;
+    at = end + '</style>'.length;
+  }
+  return at ? html.slice(at) : html;
+};
+
 export const fragmentResult = (result) => ({
-  html: result.html,
+  html: stripLeadingStyles(result.html, result.styles),
   styles: (result.styles ?? []).map((s) => ({ ...s })),
   components: (result.components ?? []).map((c) => ({ ...c })),
   hydratedCount: result.hydratedCount ?? 0,

@@ -31,10 +31,10 @@ export interface BuildHydrateOptions {
   plugins?: Plugin[];
   /** Minify component styles with Stencil's own minifier, as `stencil build` does outside dev mode. Default `true`. */
   minifyCss?: boolean;
-  /** Swap mock-doc's HTML serializer for stencilrs' single-pass one (`fastSerializerPlugin`). Default `true`; `false` keeps Stencil's own. */
+  /** Swap mock-doc's generator HTML serializer for stencilrs' single-pass one (`fastSerializerPlugin`). Default `true`; `false` keeps Stencil's own. Stencil 5.0.0-rc.18's serializer is already single-pass and is left as it is. */
   fastSerializer?: boolean;
   /**
-   * Byte-identical speed patches applied to Stencil's runtime text at bundle time (`ssr-patches.js`): `true` (default) is all of them, `false` none, `{ cssCache: false }` opts one out by name.
+   * Byte-identical speed patches applied to Stencil's runtime text at bundle time (`ssr-patches.js`): `true` (default) is all of them, `false` none, `{ selectorCache: false }` opts one out by name (`cssCache` is retired: Stencil caches its CSS rewrites itself since 5.0.0-rc.18, and the name is accepted and ignored).
    * Each fails the build when the code it patches is not found.
    */
   runtimePatches?: boolean | Partial<Record<'selectorCache' | 'attributes' | 'elementChildren' | 'cssCache' | 'idBase', boolean>>;

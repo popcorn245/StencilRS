@@ -115,7 +115,7 @@ test('the engine writes the boot configuration before </body>, from what each pa
 
 test('a static or none island loses its hydration annotations, the others keep theirs', () => {
   const island = (name) => new RegExp(`<div data-island="${name}"[^>]*>[\\s\\S]*?(?= <div |</body>)`).exec(html)?.[0] ?? '';
-  for (const name of ['s', 'n']) assert.doesNotMatch(island(name), /\b(?:s-id|c-id|s-sn)=|<!--[rostc]\./, `island ${name}`);
+  for (const name of ['s', 'n']) assert.doesNotMatch(island(name), /\b(?:s-id|c-id|s-sn)=|<!--[rostce]\./, `island ${name}`);
   assert.match(island('s'), /<isl-counter[^>]*>\s*<template shadowrootmode="open">/, 'its shadow roots are still there');
   assert.match(island('v'), /s-id="/);
   assert.match(html, /<div data-island="s" data-client="static" id="s">/);

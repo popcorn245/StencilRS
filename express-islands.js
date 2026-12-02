@@ -281,7 +281,7 @@ export const unwrap = (result, wrap, name = 'an island') => {
     return start + html.slice(f.tagEnd, f.end);
   };
   let out = '';
-  const together = found.every((f, i) => !i || (f.k === i && f.start >= found[i - 1].end && !/<[a-zA-Z/]|<!--[rostc]\./.test(html.slice(found[i - 1].end, f.start))));
+  const together = found.every((f, i) => !i || (f.k === i && f.start >= found[i - 1].end && !/<[a-zA-Z/]|<!--[rostce]\./.test(html.slice(found[i - 1].end, f.start))));
   if (together) {
     out = found.map((f, i) => (i ? html.slice(found[i - 1].end, f.start) : '') + clean(f)).join('');
     out = wrap.before + out + wrap.after;
@@ -368,10 +368,10 @@ export const findMarkers = (rendered, islands, { relocate = false } = {}) => {
 
 /**
  * What a static island (never hydrated) does not need: Stencil's hydration annotations. `s-id`, `c-id`, `s-sn` and `s-mode` attributes and the
- * `<!--r. o. s. t. c.-->` comments are for the client runtime to find its nodes again; with nothing to hydrate they are bytes (-8..-21% gzip, docs/spike-islands.md).
+ * `<!--r. o. s. t. c. e.-->` comments are for the client runtime to find its nodes again; with nothing to hydrate they are bytes (-8..-21% gzip, docs/spike-islands.md).
  * `sty-id` stays: the client's style lookup and the deduplication of styles are keyed by it.
  */
-export const stripAnnotations = (html) => html.replace(/ (?:s-id|c-id|s-sn|s-mode)="[^"]*"/g, '').replace(/<!--[rostc]\.[^>]*-->/g, '');
+export const stripAnnotations = (html) => html.replace(/ (?:s-id|c-id|s-sn|s-mode)="[^"]*"/g, '').replace(/<!--[rostce]\.[^>]*-->/g, '');
 
 /** What an island's `nth` marker is replaced with: its whole html, or (scoped rendering, an island with a marker per element) that element. */
 export const pieceHtml = (isl, nth = 0) => (isl.pieces ? isl.pieces[nth] ?? '' : isl.html);

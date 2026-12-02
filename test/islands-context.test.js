@@ -23,7 +23,7 @@ const view = (html) => {
 };
 const render = (engine, file) => new Promise((ok, no) => engine(file, {}, (err, html) => (err ? no(err) : ok(html))));
 const DOC = (body) => `<!doctype html>\n<html lang="en"><head><meta charset="utf-8"><title>t</title></head>\n<body>${body}</body></html>`;
-const norm = (html) => html.replace(/ (?:s-id|c-id|s-sn|data-island|data-client)="[^"]*"/g, '').replace(/<!--[rostc]\.[^>]*-->/g, '').replace(/>\s+</g, '><');
+const norm = (html) => html.replace(/ (?:s-id|c-id|s-sn|data-island|data-client)="[^"]*"/g, '').replace(/<!--[rostce]\.[^>]*-->/g, '').replace(/>\s+</g, '><');
 
 test('scanIslands: each island carries the elements open around it, start tags as written, without html, head and body', () => {
   const html = DOC('<main id="m"><isl-pane side="right"><p>x</p><br><stencil-island name="a"><i>a</i></stencil-island></isl-pane></main><stencil-island name="b"><i>b</i></stencil-island>');
