@@ -72,14 +72,14 @@ console.log('(full stencil migrate output: logs/migrate.log)\n');
   if (!text.includes("loaderPath: '../../loader'")) throw new Error('stencil.config.ts: loaderPath anchor not found');
   writeFileSync(file, text.replace("loaderPath: '../../loader'", "loaderPath: '../loader'"));
 }
-// 4a-bis. config: `stencil migrate` turns `extras` into `compat` but leaves `experimentalScopedSlotChanges`, an
-// option v5 no longer has (the behaviour is built in; `compat.lightDomPatches` already defaults to true).
+// 4a-bis. config: up to 5.0.0-rc.17 `stencil migrate` turned `extras` into `compat` but left `experimentalScopedSlotChanges`,
+// an option v5 no longer has (the behaviour is built in; `compat.lightDomPatches` already defaults to true). rc.18 drops it itself.
 {
   const file = join(dest, 'stencil.config.ts');
   const text = readFileSync(file, 'utf8');
   const next = text.replace(/\n  compat: \{\s*experimentalScopedSlotChanges: true,\s*\},/, '');
-  if (next === text) throw new Error('stencil.config.ts: compat block not found');
-  writeFileSync(file, next);
+  if (next.includes('experimentalScopedSlotChanges:')) throw new Error('stencil.config.ts: experimentalScopedSlotChanges left in an unexpected place');
+  if (next !== text) writeFileSync(file, next);
 }
 
 // 4a''. config: ionicons ships invalid CSS that lightningcss rejects; config/ionicons-css-fix.ts repairs it in flight.
