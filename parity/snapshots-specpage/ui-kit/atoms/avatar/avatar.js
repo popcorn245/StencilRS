@@ -2,7 +2,8 @@ import { registerInstance as __stencil_registerInstance } from "@stencil/core/te
 import { h } from "@stencil/core/testing";
 export const Avatar = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === Avatar)
+            __stencil_registerInstance(this, hostRef);
     }
     src;
     initials;
@@ -46,6 +47,7 @@ export const Avatar = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "src",
@@ -235,7 +237,6 @@ export const Avatar = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": false,
         "hasLifecycle": false,
         "hasListener": false,
@@ -274,6 +275,7 @@ export const Avatar = class {
         "hasSignalsImport": false,
         "hasWatchCallback": true,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["src", "alt", "onError", "class", "key", "style", "title", "role", "aria-label"],
         "htmlTagNames": ["img", "span", "div"],
         "htmlParts": [],

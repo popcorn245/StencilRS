@@ -3,7 +3,8 @@ import { h } from "@stencil/core/testing";
 import { clampNumber, DEPTH_STOPS, DEPTH_PRESET_SOURCES, depthStopFromValues, depthValuesForStop, clampCustomSources, normalizeDepthValue, persistToggles, persistFromToggles, isTruthyValue, } from './field-logic';
 export const PopField = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopField)
+            __stencil_registerInstance(this, hostRef);
         this.valueChange = __stencil_createEvent(this, "valueChange", 7);
     }
     get el() { return __stencil_getElement(this); }
@@ -168,6 +169,7 @@ export const PopField = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "spec",
@@ -309,7 +311,6 @@ export const PopField = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": true,
         "hasLifecycle": false,
         "hasListener": false,
@@ -348,6 +349,7 @@ export const PopField = class {
         "hasSignalsImport": false,
         "hasWatchCallback": false,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["class", "role", "label", "hint", "value", "placeholder", "inputType", "askable", "onValueChange", "type", "min", "max", "step", "disabled", "aria-label", "onInput", "checked", "onPopChange", "default", "onPopLocationChange", "onClick", "onChange"],
         "htmlTagNames": ["div", "span", "pop-fillable-field", "input", "pop-switch", "pop-location", "button", "label", "slot"],
         "htmlParts": [],

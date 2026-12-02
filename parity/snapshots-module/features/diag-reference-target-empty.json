@@ -1,0 +1,14 @@
+{
+  "data": [],
+  "diagnostics": [
+    {
+      "level": "error",
+      "messageText": "The \"referenceTarget\" option must be a non-empty string matching the id of an element in the component's shadow root."
+    }
+  ],
+  "imports": [
+    {
+      "path": "@stencil/core/runtime/client/standalone"
+    }
+  ]
+}

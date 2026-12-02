@@ -4,7 +4,8 @@ export const AttachInternalsStates = class {
     internals;
     count = 0;
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === AttachInternalsStates)
+            __stencil_registerInstance(this, hostRef);
         if (hostRef.$hostElement$["s-ei"]) {
             this.internals = hostRef.$hostElement$["s-ei"];
         }

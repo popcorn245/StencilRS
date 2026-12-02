@@ -2,7 +2,8 @@ import { registerInstance as __stencil_registerInstance } from "@stencil/core/te
 import { Host, h } from "@stencil/core/testing";
 export const PopTokenPill = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopTokenPill)
+            __stencil_registerInstance(this, hostRef);
     }
     /** The text string to calculate tokens from (estimation) */
     text = '';
@@ -73,6 +74,7 @@ export const PopTokenPill = class {
         "shadowSerializable": false,
         "shadowMode": "open",
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "text",
@@ -256,7 +258,6 @@ export const PopTokenPill = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": false,
         "hasLifecycle": false,
         "hasListener": false,
@@ -295,6 +296,7 @@ export const PopTokenPill = class {
         "hasSignalsImport": false,
         "hasWatchCallback": false,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["key", "class", "title", "style"],
         "htmlTagNames": ["div", "span"],
         "htmlParts": [],

@@ -2,7 +2,8 @@ import { registerInstance as __stencil_registerInstance, createEvent as __stenci
 import { h } from "@stencil/core/testing";
 export const PopTaskRow = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopTaskRow)
+            __stencil_registerInstance(this, hostRef);
         this.taskToggle = __stencil_createEvent(this, "taskToggle", 7);
         this.taskSelect = __stencil_createEvent(this, "taskSelect", 7);
         this.taskMenu = __stencil_createEvent(this, "taskMenu", 7);
@@ -107,6 +108,7 @@ export const PopTaskRow = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "taskId",
@@ -380,7 +382,6 @@ export const PopTaskRow = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": true,
         "hasLifecycle": false,
         "hasListener": false,
@@ -419,6 +420,7 @@ export const PopTaskRow = class {
         "hasSignalsImport": false,
         "hasWatchCallback": false,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["key", "class", "onClick", "type", "aria-label", "width", "height", "viewBox", "fill", "cx", "cy", "r", "d", "stroke", "stroke-width", "stroke-linecap", "stroke-linejoin", "title", "style"],
         "htmlTagNames": ["div", "button", "svg", "circle", "path", "span"],
         "htmlParts": [],

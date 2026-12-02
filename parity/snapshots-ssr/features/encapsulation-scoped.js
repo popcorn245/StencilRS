@@ -2,7 +2,8 @@ import { registerInstance as __stencil_registerInstance } from "@stencil/core/ru
 import { h } from "@stencil/core/runtime/server";
 export class ScopedCmp {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === ScopedCmp)
+            __stencil_registerInstance(this, hostRef);
     }
     render() {
         return h("slot", { key: '0' });

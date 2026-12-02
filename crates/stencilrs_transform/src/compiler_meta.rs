@@ -768,6 +768,10 @@ pub fn getter(input: &MetaInput) -> String {
                 J::Null
             },
         ),
+        (
+            "shadowReferenceTarget",
+            crate::codegen::shadow_reference_target(cmp).map_or(J::Null, |t| J::str(&t)),
+        ),
         ("patches", patches),
         ("properties", properties),
         ("virtualProperties", J::Arr(vec![])),
@@ -800,7 +804,6 @@ pub fn getter(input: &MetaInput) -> String {
         ("hasConnectedCallbackFn", b(has("connectedCallback"))),
         ("hasDeserializer", b(!cmp.deserializers.is_empty())),
         ("hasDisconnectedCallbackFn", b(has("disconnectedCallback"))),
-        ("hasElement", b(false)),
         ("hasEvent", b(!cmp.events.is_empty())),
         ("hasLifecycle", b(has_lifecycle)),
         ("hasListener", b(has_listener)),
@@ -869,6 +872,8 @@ pub fn getter(input: &MetaInput) -> String {
         ("hasSignalsImport", b(false)),
         ("hasWatchCallback", b(!cmp.watchers.is_empty())),
         ("isPlain", b(is_plain)),
+        // CSS-only components (a `.css` file declaring `@component`) never come through here.
+        ("isCssOnly", b(false)),
         ("htmlAttrNames", J::strs(&vd.attr_names)),
         ("htmlTagNames", J::strs(&vd.tag_names)),
         ("htmlParts", J::strs(&vd.parts)),

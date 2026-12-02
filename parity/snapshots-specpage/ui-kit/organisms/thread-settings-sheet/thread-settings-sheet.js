@@ -9,7 +9,8 @@ const NOTIFY_LEVELS = [
 ];
 export const PopThreadSettingsSheet = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopThreadSettingsSheet)
+            __stencil_registerInstance(this, hostRef);
         this.popNotifyChange = __stencil_createEvent(this, "popNotifyChange", 7);
         this.popChannelToggle = __stencil_createEvent(this, "popChannelToggle", 7);
         this.popClose = __stencil_createEvent(this, "popClose", 7);
@@ -170,6 +171,7 @@ export const PopThreadSettingsSheet = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "open",
@@ -553,7 +555,6 @@ export const PopThreadSettingsSheet = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": true,
-        "hasElement": false,
         "hasEvent": true,
         "hasLifecycle": true,
         "hasListener": false,
@@ -592,6 +593,7 @@ export const PopThreadSettingsSheet = class {
         "hasSignalsImport": false,
         "hasWatchCallback": false,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["class", "role", "aria-label", "key", "type", "aria-pressed", "onClick", "data-channel", "checked", "disabled", "label", "open", "sheetTitle", "subject", "acl", "people", "groups", "canEdit"],
         "htmlTagNames": ["section", "h3", "div", "button", "p", "span", "pop-switch", "pop-bottom-sheet", "pop-share-sheet"],
         "htmlParts": [],

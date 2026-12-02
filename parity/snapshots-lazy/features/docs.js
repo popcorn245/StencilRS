@@ -2,7 +2,8 @@ import { registerInstance as __stencil_registerInstance, createEvent as __stenci
 import { h } from "@stencil/core/runtime/client/standalone";
 export const DocsCmp = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === DocsCmp)
+            __stencil_registerInstance(this, hostRef);
         this.happened = __stencil_createEvent(this, "happened", 7);
     }
     /** One line. */

@@ -3,7 +3,8 @@ import { h, Host } from "@stencil/core/runtime/client/standalone";
 import PopSkeletonStyle0 from "./ui-kit/atoms/skeleton/skeleton.css?tag=pop-skeleton&encapsulation=scoped";
 export const PopSkeleton = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopSkeleton)
+            __stencil_registerInstance(this, hostRef);
     }
     /** Width (any CSS length). Ignored when `circle`. Default 100%. */
     w;

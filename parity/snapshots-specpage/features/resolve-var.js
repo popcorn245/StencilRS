@@ -13,7 +13,8 @@ var Kinds;
 })(Kinds || (Kinds = {}));
 export const ResolveVar = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === ResolveVar)
+            __stencil_registerInstance(this, hostRef);
     }
     value;
     loose;
@@ -39,6 +40,7 @@ export const ResolveVar = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "value",
@@ -215,7 +217,6 @@ export const ResolveVar = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": false,
         "hasLifecycle": false,
         "hasListener": false,
@@ -254,6 +255,7 @@ export const ResolveVar = class {
         "hasSignalsImport": false,
         "hasWatchCallback": true,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["key"],
         "htmlTagNames": ["div"],
         "htmlParts": [],

@@ -2,7 +2,8 @@ import { registerInstance as __stencil_registerInstance, createEvent as __stenci
 import { h } from "@stencil/core/testing";
 export const PopAiBlock = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopAiBlock)
+            __stencil_registerInstance(this, hostRef);
         this.aiGenerate = __stencil_createEvent(this, "aiGenerate", 7);
         this.aiCancel = __stencil_createEvent(this, "aiCancel", 7);
         this.aiModelChange = __stencil_createEvent(this, "aiModelChange", 7);
@@ -100,6 +101,7 @@ export const PopAiBlock = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "prompt",
@@ -309,7 +311,6 @@ export const PopAiBlock = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": true,
         "hasLifecycle": true,
         "hasListener": false,
@@ -348,6 +349,7 @@ export const PopAiBlock = class {
         "hasSignalsImport": false,
         "hasWatchCallback": false,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["key", "class", "onChange", "value", "selected", "placeholder", "rows", "ref", "onKeyDown", "type", "onClick", "disabled"],
         "htmlTagNames": ["div", "span", "select", "option", "textarea", "button"],
         "htmlParts": [],

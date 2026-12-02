@@ -3,7 +3,8 @@ import { h } from "@stencil/core/runtime/client/standalone";
 import PopCelebrationStyle0 from "./ui-kit/organisms/celebration/celebration.css?tag=pop-celebration&encapsulation=scoped";
 export const PopCelebration = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopCelebration)
+            __stencil_registerInstance(this, hostRef);
         this.celebrationDone = __stencil_createEvent(this, "celebrationDone", 7);
     }
     /** Trigger the animation */

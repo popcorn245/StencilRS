@@ -2,7 +2,8 @@ import { registerInstance as __stencil_registerInstance } from "@stencil/core/te
 import { h } from "@stencil/core/testing";
 export const EmptyState = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === EmptyState)
+            __stencil_registerInstance(this, hostRef);
     }
     /**
      * A `pop-brand-icon` name (preferred — a themeable SVG). When set it renders
@@ -36,6 +37,7 @@ export const EmptyState = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "iconName",
@@ -177,7 +179,6 @@ export const EmptyState = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": false,
         "hasLifecycle": false,
         "hasListener": false,
@@ -216,6 +217,7 @@ export const EmptyState = class {
         "hasSignalsImport": false,
         "hasWatchCallback": false,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["key", "class", "role", "aria-hidden", "name"],
         "htmlTagNames": ["div", "pop-brand-icon", "h3", "p", "slot"],
         "htmlParts": [],

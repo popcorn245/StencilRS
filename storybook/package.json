@@ -12,8 +12,8 @@
   },
   "devDependencies": {
     "@popcorn245/stencilrs": "file:..",
-    "@stencil/core": "5.0.0-beta.25",
-    "@stencil/unplugin": "5.0.0-beta.25",
+    "@stencil/core": "5.0.0-rc.18",
+    "@stencil/unplugin": "5.0.0-rc.18",
     "@storybook/addon-docs": "10.6.2",
     "@storybook/web-components": "10.6.2",
     "@storybook/web-components-vite": "10.6.2",

@@ -15,7 +15,8 @@ import ValheimShopStyle1 from "./ui-kit/organisms/valheim-shop/valheim-shop.css?
  */
 export class ValheimShop {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === ValheimShop)
+            __stencil_registerInstance(this, hostRef);
         this.valheimShopAction = __stencil_createEvent(this, "valheimShopAction", 7);
     }
     /** JSON ValheimShopTier ('' = no tier yet). */

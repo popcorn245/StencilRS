@@ -2,7 +2,8 @@ import { registerInstance as __stencil_registerInstance, createEvent as __stenci
 import { h } from "@stencil/core/testing";
 export const PopLocationPicker = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopLocationPicker)
+            __stencil_registerInstance(this, hostRef);
         this.locationChange = __stencil_createEvent(this, "locationChange", 7);
         this.spaceValueChanged = __stencil_createEvent(this, "spaceValueChanged", 7);
         this.spaceCreateRequested = __stencil_createEvent(this, "spaceCreateRequested", 7);
@@ -222,6 +223,7 @@ export const PopLocationPicker = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "value",
@@ -406,7 +408,6 @@ export const PopLocationPicker = class {
         "hasConnectedCallbackFn": true,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": true,
-        "hasElement": false,
         "hasEvent": true,
         "hasLifecycle": true,
         "hasListener": false,
@@ -445,6 +446,7 @@ export const PopLocationPicker = class {
         "hasSignalsImport": false,
         "hasWatchCallback": false,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["type", "class", "aria-haspopup", "aria-expanded", "onClick", "aria-hidden", "role", "aria-label", "placeholder", "value", "onInput", "aria-selected", "key", "spaces", "allowCreate", "onValueChanged", "onSpaceCreateRequested"],
         "htmlTagNames": ["button", "span", "div", "input", "ul", "li", "label", "pop-space-picker"],
         "htmlParts": [],

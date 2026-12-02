@@ -3,8 +3,9 @@ import { h } from "@stencil/core/testing";
 import { LibraryBase } from 'some-ui-library';
 export const CmpExtendsUnresolved = class extends LibraryBase {
     constructor(hostRef) {
-        super();
-        __stencil_registerInstance(this, hostRef);
+        super(...arguments);
+        if (new.target === CmpExtendsUnresolved)
+            __stencil_registerInstance(this, hostRef);
     }
     value = 0;
     render() {
@@ -23,6 +24,7 @@ export const CmpExtendsUnresolved = class extends LibraryBase {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "value",
@@ -70,7 +72,6 @@ export const CmpExtendsUnresolved = class extends LibraryBase {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": false,
         "hasLifecycle": false,
         "hasListener": false,
@@ -109,6 +110,7 @@ export const CmpExtendsUnresolved = class extends LibraryBase {
         "hasSignalsImport": false,
         "hasWatchCallback": false,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["key"],
         "htmlTagNames": ["output"],
         "htmlParts": [],

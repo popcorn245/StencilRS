@@ -3,10 +3,9 @@
 //! `transformers/transform-utils.ts:295-388`).
 //!
 //! Inside object literals Stencil only converts strings, no-substitution templates, `true`,
-//! `false`, arrays, nested objects and identifiers. Everything else (numbers, `null`,
-//! property accesses, calls, `as` expressions) is kept as the raw AST node, so a check like
-//! `attribute === null` never matches. That is reproduced here: those values become an
-//! opaque `{"__node": "<source>"}` object. Identifiers become `{"__identifier": "<name>"}`
+//! `false`, `null`, arrays, nested objects and identifiers. Everything else (numbers,
+//! property accesses, calls, `as` expressions) is kept as the raw AST node. That is
+//! reproduced here: those values become an opaque `{"__node": "<source>"}` object. Identifiers become `{"__identifier": "<name>"}`
 //! (Stencil's `getIdentifierValue`), except `undefined`, which leaves the key out.
 
 use oxc::ast::ast::{
@@ -54,7 +53,7 @@ pub fn eval_argument(arg: &Argument, source: &str, locals: &Locals) -> Arg {
 
 fn invalid(span: Span, source: &str) -> Arg {
     Arg::Throw(format!(
-        "Error: invalid decorator argument: {}",
+        "invalid decorator argument: {}",
         span.source_text(source)
     ))
 }
@@ -72,11 +71,11 @@ fn is_resolve_var(callee: &Expression) -> bool {
 fn resolve_var(call: &CallExpression, source: &str, locals: &Locals) -> Arg {
     let unresolved = |text: &str| {
         Arg::Throw(format!(
-            "Error: resolveVar() cannot resolve the value of \"{text}\" at compile time. Only const variables and object properties with string literal values are supported."
+            "resolveVar() cannot resolve the value of \"{text}\" at compile time. Only const variables and object properties with string literal values are supported."
         ))
     };
     let [arg] = call.arguments.as_slice() else {
-        return Arg::Throw("Error: resolveVar() expects exactly one argument.".into());
+        return Arg::Throw("resolveVar() expects exactly one argument.".into());
     };
     let Some(expr) = arg.as_expression() else {
         return unresolved(arg.span().source_text(source));
@@ -106,7 +105,7 @@ fn resolve_var(call: &CallExpression, source: &str, locals: &Locals) -> Arg {
             let name = m.property.name.as_str();
             match has_property(&m.object, name, locals) {
                 None => Arg::Throw(format!(
-                    "Error: resolveVar() cannot find property \"{name}\" on object \"{}\" at compile time.",
+                    "resolveVar() cannot find property \"{name}\" on object \"{}\" at compile time.",
                     m.object.span().source_text(source)
                 )),
                 // A class field's initializer counts even when its type widened.
@@ -118,7 +117,7 @@ fn resolve_var(call: &CallExpression, source: &str, locals: &Locals) -> Arg {
             }
         }
         _ => Arg::Throw(format!(
-            "Error: resolveVar() can only be used with const variables or object properties. \"{text}\" is not supported."
+            "resolveVar() can only be used with const variables or object properties. \"{text}\" is not supported."
         )),
     }
 }
@@ -221,6 +220,7 @@ fn member_value(expr: &Expression, source: &str) -> Option<Value> {
                 .collect(),
         ),
         Expression::BooleanLiteral(b) => Value::Bool(b.value),
+        Expression::NullLiteral(_) => Value::Null,
         Expression::ArrayExpression(arr) => Value::Array(
             arr.elements
                 .iter()

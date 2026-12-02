@@ -3,7 +3,8 @@ import { h } from "@stencil/core/testing";
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 export const PopRecurrenceEditor = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopRecurrenceEditor)
+            __stencil_registerInstance(this, hostRef);
         this.valueChange = __stencil_createEvent(this, "valueChange", 7);
     }
     /** Controlled value. `null` means "not recurring". */
@@ -116,6 +117,7 @@ export const PopRecurrenceEditor = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "value",
@@ -213,7 +215,6 @@ export const PopRecurrenceEditor = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": true,
         "hasLifecycle": true,
         "hasListener": false,
@@ -252,6 +253,7 @@ export const PopRecurrenceEditor = class {
         "hasSignalsImport": false,
         "hasWatchCallback": true,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["key", "class", "type", "checked", "onChange", "value", "selected", "role", "aria-label", "aria-pressed", "onClick", "min", "max", "onInput"],
         "htmlTagNames": ["div", "label", "input", "span", "select", "option", "button"],
         "htmlParts": [],

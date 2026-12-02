@@ -3,7 +3,8 @@ import { h } from "@stencil/core/runtime/client/standalone";
 import PopListFilterSortStyle0 from "./ui-kit/organisms/list-filter-sort/list-filter-sort.css?tag=pop-list-filter-sort&encapsulation=scoped";
 export const PopListFilterSort = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopListFilterSort)
+            __stencil_registerInstance(this, hostRef);
         this.searchChange = __stencil_createEvent(this, "searchChange", 7);
         this.filterChange = __stencil_createEvent(this, "filterChange", 7);
         this.clearFilters = __stencil_createEvent(this, "clearFilters", 7);

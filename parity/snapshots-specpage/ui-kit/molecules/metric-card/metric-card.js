@@ -2,7 +2,8 @@ import { registerInstance as __stencil_registerInstance, createEvent as __stenci
 import { h, Host } from "@stencil/core/testing";
 export const PopMetricCard = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopMetricCard)
+            __stencil_registerInstance(this, hostRef);
         this.popCardTap = __stencil_createEvent(this, "popCardTap", 7);
     }
     /** The emoji / glyph shown before the title (e.g. "⚖️"). Kept as a literal
@@ -52,6 +53,7 @@ export const PopMetricCard = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "glyph",
@@ -251,7 +253,6 @@ export const PopMetricCard = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": true,
         "hasLifecycle": false,
         "hasListener": false,
@@ -290,6 +291,7 @@ export const PopMetricCard = class {
         "hasSignalsImport": false,
         "hasWatchCallback": false,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["key", "type", "class", "aria-pressed", "onClick", "aria-hidden"],
         "htmlTagNames": ["button", "span"],
         "htmlParts": [],

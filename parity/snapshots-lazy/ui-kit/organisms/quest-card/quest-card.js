@@ -3,7 +3,8 @@ import { h } from "@stencil/core/runtime/client/standalone";
 import PopQuestCardStyle0 from "./ui-kit/organisms/quest-card/quest-card.css?tag=pop-quest-card&encapsulation=scoped";
 export const PopQuestCard = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopQuestCard)
+            __stencil_registerInstance(this, hostRef);
         this.questSelect = __stencil_createEvent(this, "questSelect", 7);
     }
     /** Quest ID */

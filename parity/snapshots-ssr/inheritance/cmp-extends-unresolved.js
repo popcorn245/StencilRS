@@ -4,8 +4,9 @@ import { LibraryBase } from 'some-ui-library';
 /** The parent comes from a package: nothing to resolve, so nothing inherited. */
 export class CmpExtendsUnresolved extends LibraryBase {
     constructor(hostRef) {
-        super();
-        __stencil_registerInstance(this, hostRef);
+        super(...arguments);
+        if (new.target === CmpExtendsUnresolved)
+            __stencil_registerInstance(this, hostRef);
     }
     value = 0;
     render() {

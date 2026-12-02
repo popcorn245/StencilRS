@@ -3,7 +3,8 @@ import { h } from "@stencil/core/testing";
 import { marked } from 'marked';
 export const PopResearchMessage = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopResearchMessage)
+            __stencil_registerInstance(this, hostRef);
     }
     /** Who sent the message */
     role = 'user';
@@ -80,6 +81,7 @@ export const PopResearchMessage = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "role",
@@ -254,7 +256,6 @@ export const PopResearchMessage = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": false,
         "hasLifecycle": true,
         "hasListener": false,
@@ -293,6 +294,7 @@ export const PopResearchMessage = class {
         "hasSignalsImport": false,
         "hasWatchCallback": true,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["key", "class", "src", "alt", "innerHTML", "aria-hidden", "role", "aria-label", "style", "title"],
         "htmlTagNames": ["div", "img", "span"],
         "htmlParts": [],

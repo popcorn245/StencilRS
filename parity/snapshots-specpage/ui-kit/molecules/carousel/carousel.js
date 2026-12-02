@@ -2,7 +2,8 @@ import { registerInstance as __stencil_registerInstance, getElement as __stencil
 import { h } from "@stencil/core/testing";
 export const PopCarousel = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopCarousel)
+            __stencil_registerInstance(this, hostRef);
     }
     get el() { return __stencil_getElement(this); }
     isGalleryView = false;
@@ -119,6 +120,7 @@ export const PopCarousel = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [],
         "virtualProperties": [],
@@ -225,7 +227,6 @@ export const PopCarousel = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": false,
         "hasLifecycle": true,
         "hasListener": false,
@@ -264,6 +265,7 @@ export const PopCarousel = class {
         "hasSignalsImport": false,
         "hasWatchCallback": false,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["key"],
         "htmlTagNames": ["slot"],
         "htmlParts": [],

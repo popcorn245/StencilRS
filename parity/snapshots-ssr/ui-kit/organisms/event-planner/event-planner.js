@@ -3,7 +3,8 @@ import { Host, h } from "@stencil/core/runtime/server";
 import PopEventPlannerStyle0 from "./ui-kit/organisms/event-planner/event-planner.css?tag=pop-event-planner&encapsulation=shadow";
 export class EventPlanner {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === EventPlanner)
+            __stencil_registerInstance(this, hostRef);
         this.planSaved = __stencil_createEvent(this, "planSaved", 7);
     }
     titleText = 'Plan';

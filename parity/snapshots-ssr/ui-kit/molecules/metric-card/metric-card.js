@@ -17,7 +17,8 @@ import PopMetricCardStyle0 from "./ui-kit/molecules/metric-card/metric-card.css?
  */
 export class PopMetricCard {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopMetricCard)
+            __stencil_registerInstance(this, hostRef);
         this.popCardTap = __stencil_createEvent(this, "popCardTap", 7);
     }
     /** The emoji / glyph shown before the title (e.g. "⚖️"). Kept as a literal

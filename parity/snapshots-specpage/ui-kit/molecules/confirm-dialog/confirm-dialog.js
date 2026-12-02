@@ -2,7 +2,8 @@ import { registerInstance as __stencil_registerInstance, createEvent as __stenci
 import { Host, h } from "@stencil/core/testing";
 export const ConfirmDialog = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === ConfirmDialog)
+            __stencil_registerInstance(this, hostRef);
         this.popConfirm = __stencil_createEvent(this, "popConfirm", 7);
         this.popCancel = __stencil_createEvent(this, "popCancel", 7);
     }
@@ -62,6 +63,7 @@ export const ConfirmDialog = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "confirmTitle",
@@ -261,7 +263,6 @@ export const ConfirmDialog = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": true,
         "hasLifecycle": false,
         "hasListener": true,
@@ -300,6 +301,7 @@ export const ConfirmDialog = class {
         "hasSignalsImport": false,
         "hasWatchCallback": false,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["key", "class", "onClick"],
         "htmlTagNames": ["div", "h3", "p", "button"],
         "htmlParts": [],

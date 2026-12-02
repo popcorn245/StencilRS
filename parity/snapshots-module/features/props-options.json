@@ -13,6 +13,7 @@
       "shadowSerializable": false,
       "shadowMode": null,
       "slotAssignment": null,
+      "shadowReferenceTarget": null,
       "patches": null,
       "properties": [
         {
@@ -123,7 +124,6 @@
         {
           "name": "noAttribute",
           "type": "string",
-          "attribute": "no-attribute",
           "reflect": false,
           "mutable": false,
           "required": false,
@@ -291,7 +291,6 @@
       "hasConnectedCallbackFn": false,
       "hasDeserializer": false,
       "hasDisconnectedCallbackFn": false,
-      "hasElement": false,
       "hasEvent": false,
       "hasLifecycle": false,
       "hasListener": false,
@@ -330,6 +329,7 @@
       "hasSignalsImport": false,
       "hasWatchCallback": false,
       "isPlain": false,
+      "isCssOnly": false,
       "htmlAttrNames": [
         "key"
       ],

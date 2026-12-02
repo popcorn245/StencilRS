@@ -3,7 +3,8 @@ import { h } from "@stencil/core/runtime/server";
 import StyleUrlCmpStyle0 from "./features/style-url.scss?tag=style-url-cmp";
 export class StyleUrlCmp {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === StyleUrlCmp)
+            __stencil_registerInstance(this, hostRef);
     }
     render() {
         return h("div", { key: '0' }, "styled");

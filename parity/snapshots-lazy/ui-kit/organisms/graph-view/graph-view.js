@@ -4,7 +4,8 @@ import { forceSimulation, forceLink, forceManyBody, forceCenter, forceCollide, }
 import PopGraphViewStyle0 from "./ui-kit/organisms/graph-view/graph-view.css?tag=pop-graph-view&encapsulation=scoped";
 export const PopGraphView = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopGraphView)
+            __stencil_registerInstance(this, hostRef);
         this.nodeSelect = __stencil_createEvent(this, "nodeSelect", 7);
         this.nodeHover = __stencil_createEvent(this, "nodeHover", 7);
     }

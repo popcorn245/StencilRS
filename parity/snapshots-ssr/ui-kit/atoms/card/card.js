@@ -3,7 +3,8 @@ import { h } from "@stencil/core/runtime/server";
 import PopCardStyle0 from "./ui-kit/atoms/card/card.css?tag=pop-card&encapsulation=scoped";
 export class Card {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === Card)
+            __stencil_registerInstance(this, hostRef);
     }
     variant = 'default';
     href;

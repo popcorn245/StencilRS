@@ -10,7 +10,8 @@ import PopResearchMessageStyle0 from "./ui-kit/organisms/research-message/resear
  */
 export class PopResearchMessage {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopResearchMessage)
+            __stencil_registerInstance(this, hostRef);
     }
     /** Who sent the message */
     role = 'user';

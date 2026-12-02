@@ -3,7 +3,8 @@ import { h } from "@stencil/core/runtime/client/standalone";
 import PopTabbedChatStyle0 from "./ui-kit/organisms/tabbed-chat/tabbed-chat.css?tag=pop-tabbed-chat&encapsulation=scoped";
 export const PopTabbedChat = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopTabbedChat)
+            __stencil_registerInstance(this, hostRef);
         this.popSessionSelected = __stencil_createEvent(this, "popSessionSelected", 7);
         this.popSessionCreated = __stencil_createEvent(this, "popSessionCreated", 7);
         this.popSessionDeleted = __stencil_createEvent(this, "popSessionDeleted", 7);

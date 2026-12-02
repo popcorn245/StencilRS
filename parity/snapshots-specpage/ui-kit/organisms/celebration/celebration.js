@@ -2,7 +2,8 @@ import { registerInstance as __stencil_registerInstance, createEvent as __stenci
 import { h } from "@stencil/core/testing";
 export const PopCelebration = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopCelebration)
+            __stencil_registerInstance(this, hostRef);
         this.celebrationDone = __stencil_createEvent(this, "celebrationDone", 7);
     }
     /** Trigger the animation */
@@ -115,6 +116,7 @@ export const PopCelebration = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "active",
@@ -238,7 +240,6 @@ export const PopCelebration = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": true,
-        "hasElement": false,
         "hasEvent": true,
         "hasLifecycle": true,
         "hasListener": false,
@@ -277,6 +278,7 @@ export const PopCelebration = class {
         "hasSignalsImport": false,
         "hasWatchCallback": true,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["class", "onClick", "key", "style"],
         "htmlTagNames": ["div", "h2", "span", "p"],
         "htmlParts": [],

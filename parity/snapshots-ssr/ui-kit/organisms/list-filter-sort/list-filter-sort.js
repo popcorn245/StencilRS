@@ -34,7 +34,8 @@ import PopListFilterSortStyle0 from "./ui-kit/organisms/list-filter-sort/list-fi
  */
 export class PopListFilterSort {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopListFilterSort)
+            __stencil_registerInstance(this, hostRef);
         this.searchChange = __stencil_createEvent(this, "searchChange", 7);
         this.filterChange = __stencil_createEvent(this, "filterChange", 7);
         this.clearFilters = __stencil_createEvent(this, "clearFilters", 7);

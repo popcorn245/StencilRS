@@ -3,7 +3,8 @@ import { h } from "@stencil/core/runtime/client/standalone";
 import PopAvatarStyle0 from "./ui-kit/atoms/avatar/avatar.css?tag=pop-avatar&encapsulation=scoped";
 export const Avatar = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === Avatar)
+            __stencil_registerInstance(this, hostRef);
     }
     src;
     initials;

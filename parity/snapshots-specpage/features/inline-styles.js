@@ -2,7 +2,8 @@ import { registerInstance as __stencil_registerInstance } from "@stencil/core/te
 import { h } from "@stencil/core/testing";
 export const InlineStylesCmp = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === InlineStylesCmp)
+            __stencil_registerInstance(this, hostRef);
     }
     render() {
         return h("div", { key: '0', class: "a" }, "styled");
@@ -20,6 +21,7 @@ export const InlineStylesCmp = class {
         "shadowSerializable": false,
         "shadowMode": "open",
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [],
         "virtualProperties": [],
@@ -52,7 +54,6 @@ export const InlineStylesCmp = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": false,
         "hasLifecycle": false,
         "hasListener": false,
@@ -91,6 +92,7 @@ export const InlineStylesCmp = class {
         "hasSignalsImport": false,
         "hasWatchCallback": false,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["key", "class"],
         "htmlTagNames": ["div"],
         "htmlParts": [],

@@ -4,7 +4,8 @@ import { ACTIVITY_OFF_ID, REMOTE_CALIBRATE_MIN, REMOTE_CALIBRATE_MAX, activityIc
 import PopRemotePanelStyle0 from "./ui-kit/organisms/remote-panel/remote-panel.css?tag=pop-remote-panel&encapsulation=scoped";
 export const PopRemotePanel = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopRemotePanel)
+            __stencil_registerInstance(this, hostRef);
         this.popActivityStart = __stencil_createEvent(this, "popActivityStart", 7);
         this.popPowerOff = __stencil_createEvent(this, "popPowerOff", 7);
         this.popVolumeStep = __stencil_createEvent(this, "popVolumeStep", 7);

@@ -3,7 +3,8 @@ import { h } from "@stencil/core/testing";
 import { floorSvg, FLOOR_VIEWBOX, roomDimsCaption, } from '@popcorn245/floorplan-core';
 export const PopFloorMap = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopFloorMap)
+            __stencil_registerInstance(this, hostRef);
         this.roomSelect = __stencil_createEvent(this, "roomSelect", 7);
         this.deviceSelect = __stencil_createEvent(this, "deviceSelect", 7);
         this.planChange = __stencil_createEvent(this, "planChange", 7);
@@ -631,6 +632,7 @@ export const PopFloorMap = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "plan",
@@ -935,7 +937,6 @@ export const PopFloorMap = class {
         "hasConnectedCallbackFn": true,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": true,
-        "hasElement": false,
         "hasEvent": true,
         "hasLifecycle": true,
         "hasListener": false,
@@ -974,6 +975,7 @@ export const PopFloorMap = class {
         "hasSignalsImport": false,
         "hasWatchCallback": true,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["class", "onClick", "onPointerDown", "x", "y", "width", "height", "rx", "fill", "stroke", "stroke-width", "data-room-drop", "text-anchor", "dominant-baseline", "transform", "r", "x1", "y1", "x2", "y2", "type", "value", "onInput", "onChange", "selected", "placeholder", "aria-label", "onKeyDown", "innerHTML", "viewBox", "preserveAspectRatio", "ref", "onPointerMove", "onPointerUp", "onDblClick"],
         "htmlTagNames": ["g", "rect", "text", "circle", "style", "line", "div", "strong", "button", "label", "span", "input", "select", "option", "svg"],
         "htmlParts": [],

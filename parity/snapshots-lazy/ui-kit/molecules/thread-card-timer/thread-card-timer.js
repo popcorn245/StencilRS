@@ -4,7 +4,8 @@ import { CARD_FALLBACK_TEXT, formatDuration, readCard, visibleActions, } from '.
 import PopThreadCardTimerStyle0 from "./ui-kit/molecules/thread-card-timer/thread-card-timer.css?tag=pop-thread-card-timer&encapsulation=scoped";
 export const PopThreadCardTimer = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopThreadCardTimer)
+            __stencil_registerInstance(this, hostRef);
         this.popCardAction = __stencil_createEvent(this, "popCardAction", 7);
     }
     /** The validated card payload object (set as a PROPERTY, not an attribute). */

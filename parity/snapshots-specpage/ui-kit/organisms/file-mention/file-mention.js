@@ -23,7 +23,8 @@ function shortLabel(path) {
 }
 export const PopFileMention = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopFileMention)
+            __stencil_registerInstance(this, hostRef);
         this.mentionChange = __stencil_createEvent(this, "mentionChange", 7);
         this.mentionSubmit = __stencil_createEvent(this, "mentionSubmit", 7);
         this.filesReferenced = __stencil_createEvent(this, "filesReferenced", 7);
@@ -162,6 +163,7 @@ export const PopFileMention = class {
         "shadowSerializable": false,
         "shadowMode": "open",
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "files",
@@ -357,7 +359,6 @@ export const PopFileMention = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": true,
         "hasLifecycle": false,
         "hasListener": false,
@@ -396,6 +397,7 @@ export const PopFileMention = class {
         "hasSignalsImport": false,
         "hasWatchCallback": true,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["key", "class", "part", "value", "placeholder", "disabled", "onInput", "onKeyDown", "ref", "rows", "role", "aria-selected", "title", "onMouseDown", "onMouseEnter"],
         "htmlTagNames": ["div", "textarea", "span"],
         "htmlParts": ["textarea"],

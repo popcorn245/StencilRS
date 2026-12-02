@@ -4,7 +4,8 @@ import { CARD_CONDITIONS, formatPrice, identityParts, isResolving, parseCardMode
 import PopCardDetailStyle0 from "./ui-kit/organisms/card-detail/card-detail.css?tag=pop-card-detail&encapsulation=scoped";
 export const PopCardDetail = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopCardDetail)
+            __stencil_registerInstance(this, hostRef);
         this.popCardAction = __stencil_createEvent(this, "popCardAction", 7);
         this.popCardClose = __stencil_createEvent(this, "popCardClose", 7);
     }

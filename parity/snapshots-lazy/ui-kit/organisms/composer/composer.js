@@ -4,7 +4,8 @@ import { MIC_DEVICE_KEY, TALKBACK_KEY } from './composer-keys';
 import PopComposerStyle0 from "./ui-kit/organisms/composer/composer.css?tag=pop-composer&encapsulation=scoped";
 export const PopComposer = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopComposer)
+            __stencil_registerInstance(this, hostRef);
         this.popSend = __stencil_createEvent(this, "popSend", 7);
         this.popSendAction = __stencil_createEvent(this, "popSendAction", 7);
         this.popValueChange = __stencil_createEvent(this, "popValueChange", 7);

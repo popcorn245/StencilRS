@@ -2,7 +2,8 @@ import { registerInstance as __stencil_registerInstance, createEvent as __stenci
 import { h } from "@stencil/core/testing";
 export const PopThreadSummary = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopThreadSummary)
+            __stencil_registerInstance(this, hostRef);
         this.popThreadOpened = __stencil_createEvent(this, "popThreadOpened", 7);
     }
     messageId = '';
@@ -49,6 +50,7 @@ export const PopThreadSummary = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "messageId",
@@ -206,7 +208,6 @@ export const PopThreadSummary = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": true,
         "hasLifecycle": false,
         "hasListener": false,
@@ -245,6 +246,7 @@ export const PopThreadSummary = class {
         "hasSignalsImport": false,
         "hasWatchCallback": false,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["class", "onClick", "src", "alt"],
         "htmlTagNames": ["div", "img", "span"],
         "htmlParts": [],

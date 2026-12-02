@@ -21,7 +21,8 @@ import PopUserSelectStyle0 from "./ui-kit/molecules/user-select/user-select.css?
  */
 export class PopUserSelect {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopUserSelect)
+            __stencil_registerInstance(this, hostRef);
         this.valueChanged = __stencil_createEvent(this, "valueChanged", 7);
     }
     get el() { return __stencil_getElement(this); }

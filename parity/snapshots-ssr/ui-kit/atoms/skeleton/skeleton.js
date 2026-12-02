@@ -14,7 +14,8 @@ import PopSkeletonStyle0 from "./ui-kit/atoms/skeleton/skeleton.css?tag=pop-skel
  */
 export class PopSkeleton {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopSkeleton)
+            __stencil_registerInstance(this, hostRef);
     }
     /** Width (any CSS length). Ignored when `circle`. Default 100%. */
     w;

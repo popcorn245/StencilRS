@@ -6,7 +6,8 @@ import { createFrameDecoder } from '../../helpers/frame-decode';
 import PopCardScannerStyle0 from "./ui-kit/organisms/card-scanner/card-scanner.css?tag=pop-card-scanner&encapsulation=scoped";
 export const PopCardScanner = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopCardScanner)
+            __stencil_registerInstance(this, hostRef);
         this.streamingChange = __stencil_createEvent(this, "streamingChange", 7);
         this.modeChange = __stencil_createEvent(this, "modeChange", 7);
         this.cardDetect = __stencil_createEvent(this, "cardDetect", 7);

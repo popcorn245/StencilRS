@@ -3,7 +3,8 @@ import { h } from "@stencil/core/runtime/client/standalone";
 import PopChipStyle0 from "./ui-kit/atoms/chip/chip.css?tag=pop-chip&encapsulation=scoped";
 export const Chip = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === Chip)
+            __stencil_registerInstance(this, hostRef);
         this.popChipSelect = __stencil_createEvent(this, "popChipSelect", 7);
         this.popChipRemove = __stencil_createEvent(this, "popChipRemove", 7);
     }

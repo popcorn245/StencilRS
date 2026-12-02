@@ -13,7 +13,8 @@ import PopIconStyle0 from "./ui-kit/atoms/icon/icon.css?tag=pop-icon&encapsulati
  */
 export class Icon {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === Icon)
+            __stencil_registerInstance(this, hostRef);
     }
     /** The ionicon name (e.g. "close", "checkmark", "add"). */
     name;

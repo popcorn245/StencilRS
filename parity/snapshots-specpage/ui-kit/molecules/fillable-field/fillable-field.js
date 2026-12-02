@@ -2,7 +2,8 @@ import { registerInstance as __stencil_registerInstance, createEvent as __stenci
 import { h, Host } from "@stencil/core/testing";
 export const PopFillableField = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopFillableField)
+            __stencil_registerInstance(this, hostRef);
         this.valueChange = __stencil_createEvent(this, "valueChange", 7);
         this.askChange = __stencil_createEvent(this, "askChange", 7);
     }
@@ -64,6 +65,7 @@ export const PopFillableField = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "label",
@@ -321,7 +323,6 @@ export const PopFillableField = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": true,
         "hasLifecycle": false,
         "hasListener": false,
@@ -360,6 +361,7 @@ export const PopFillableField = class {
         "hasSignalsImport": false,
         "hasWatchCallback": false,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["key", "class", "onInput", "value", "selected", "type", "placeholder", "aria-pressed", "aria-label", "title", "onClick", "viewBox", "width", "height", "aria-hidden", "fill", "d"],
         "htmlTagNames": ["label", "span", "div", "select", "option", "slot", "input", "button", "svg", "path"],
         "htmlParts": [],

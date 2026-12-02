@@ -4,7 +4,8 @@ import { axisDomain, scaleX, scaleY, scaleStep, scaleVal, linePath, areaPath, vL
 import PopLineChartStyle0 from "./ui-kit/molecules/line-chart/line-chart.css?tag=pop-line-chart&encapsulation=scoped";
 export const PopLineChart = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopLineChart)
+            __stencil_registerInstance(this, hostRef);
     }
     /** Series to plot. Area series (kind:'area') render filled-from-baseline. */
     series = [];

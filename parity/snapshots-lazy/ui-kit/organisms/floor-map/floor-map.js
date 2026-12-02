@@ -4,7 +4,8 @@ import { floorSvg, FLOOR_VIEWBOX, roomDimsCaption, } from '@popcorn245/floorplan
 import PopFloorMapStyle0 from "./ui-kit/organisms/floor-map/floor-map.css?tag=pop-floor-map&encapsulation=scoped";
 export const PopFloorMap = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopFloorMap)
+            __stencil_registerInstance(this, hostRef);
         this.roomSelect = __stencil_createEvent(this, "roomSelect", 7);
         this.deviceSelect = __stencil_createEvent(this, "deviceSelect", 7);
         this.planChange = __stencil_createEvent(this, "planChange", 7);

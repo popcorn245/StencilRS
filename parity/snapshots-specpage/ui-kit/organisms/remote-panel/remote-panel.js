@@ -3,7 +3,8 @@ import { h, Host } from "@stencil/core/testing";
 import { ACTIVITY_OFF_ID, REMOTE_CALIBRATE_MIN, REMOTE_CALIBRATE_MAX, activityIcon, clampLevel, clampNumber, playToggleIcon, REMOTE_APPS, TRANSPORT_BUTTONS, } from './remote-panel.helpers';
 export const PopRemotePanel = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopRemotePanel)
+            __stencil_registerInstance(this, hostRef);
         this.popActivityStart = __stencil_createEvent(this, "popActivityStart", 7);
         this.popPowerOff = __stencil_createEvent(this, "popPowerOff", 7);
         this.popVolumeStep = __stencil_createEvent(this, "popVolumeStep", 7);
@@ -477,6 +478,7 @@ export const PopRemotePanel = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "activities",
@@ -1063,7 +1065,6 @@ export const PopRemotePanel = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": true,
-        "hasElement": false,
         "hasEvent": true,
         "hasLifecycle": true,
         "hasListener": false,
@@ -1102,6 +1103,7 @@ export const PopRemotePanel = class {
         "hasSignalsImport": false,
         "hasWatchCallback": false,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["class", "onKeyDown", "type", "aria-haspopup", "aria-expanded", "aria-label", "title", "ref", "onClick", "name", "role", "key", "aria-checked", "aria-hidden", "aria-pressed", "style", "aria-valuemin", "aria-valuemax", "aria-valuenow", "onPointerDown", "onPointerMove", "onPointerUp", "onPointerCancel", "onPointerLeave", "spec", "value", "onValueChange", "disabled", "aria-disabled"],
         "htmlTagNames": ["div", "button", "span", "pop-icon", "small", "pop-field", "ul", "li", "section"],
         "htmlParts": [],

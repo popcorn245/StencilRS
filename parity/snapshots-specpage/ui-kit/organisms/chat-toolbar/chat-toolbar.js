@@ -19,7 +19,8 @@ function lsSet(key, val) {
 }
 export const PopChatToolbar = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopChatToolbar)
+            __stencil_registerInstance(this, hostRef);
         this.popModelChanged = __stencil_createEvent(this, "popModelChanged", 7);
         this.popModeChanged = __stencil_createEvent(this, "popModeChanged", 7);
         this.popToolToggled = __stencil_createEvent(this, "popToolToggled", 7);
@@ -160,6 +161,7 @@ export const PopChatToolbar = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "models",
@@ -434,7 +436,6 @@ export const PopChatToolbar = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": true,
         "hasLifecycle": true,
         "hasListener": false,
@@ -473,6 +474,7 @@ export const PopChatToolbar = class {
         "hasSignalsImport": false,
         "hasWatchCallback": true,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["class", "key", "onClick", "name", "models", "selectedModel", "selectedMode", "onPopModelChanged", "onPopModeChanged", "title", "width", "height", "viewBox", "fill", "stroke", "stroke-width", "stroke-linecap", "points", "onMouseDown", "onMouseUp", "onTouchStart", "onTouchEnd", "stroke-linejoin", "d", "x1", "y1", "x2", "y2"],
         "htmlTagNames": ["div", "button", "span", "slot", "pop-model-selector", "svg", "polyline", "path", "line"],
         "htmlParts": [],

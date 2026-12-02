@@ -32,9 +32,9 @@
   },
   "devDependencies": {
     "@popcorn245/stencilrs": "file:../..",
-    "@stencil/cli": "5.0.0-beta.25",
-    "@stencil/core": "5.0.0-beta.25",
-    "@stencil/unplugin": "5.0.0-beta.25",
+    "@stencil/cli": "5.0.0-rc.18",
+    "@stencil/core": "5.0.0-rc.18",
+    "@stencil/unplugin": "5.0.0-rc.18",
     "@vitest/browser-playwright": "5.0.4",
     "cross-env": "10.1.0",
     "happy-dom": "21.0.1",

@@ -16,7 +16,8 @@ import PopBulkBarStyle0 from "./ui-kit/molecules/bulk-bar/bulk-bar.css?tag=pop-b
  */
 export class PopBulkBar {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopBulkBar)
+            __stencil_registerInstance(this, hostRef);
         this.popBulkDone = __stencil_createEvent(this, "popBulkDone", 7);
     }
     /** How many items are selected (the count pill). */

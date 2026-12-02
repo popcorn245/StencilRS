@@ -2,7 +2,8 @@ import { registerInstance as __stencil_registerInstance, createEvent as __stenci
 import { h } from "@stencil/core/testing";
 export const ReferenceOrderMembers = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === ReferenceOrderMembers)
+            __stencil_registerInstance(this, hostRef);
         this.e0 = __stencil_createEvent(this, "e0", 7);
         this.e1 = __stencil_createEvent(this, "e1", 7);
         this.e2 = __stencil_createEvent(this, "e2", 7);
@@ -59,6 +60,7 @@ export const ReferenceOrderMembers = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "p0",
@@ -872,7 +874,6 @@ export const ReferenceOrderMembers = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": true,
         "hasLifecycle": false,
         "hasListener": false,
@@ -911,6 +912,7 @@ export const ReferenceOrderMembers = class {
         "hasSignalsImport": false,
         "hasWatchCallback": false,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["key"],
         "htmlTagNames": ["div"],
         "htmlParts": [],

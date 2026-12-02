@@ -4,7 +4,8 @@ export const AttachInternalsStates = class {
     internals;
     count = 0;
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === AttachInternalsStates)
+            __stencil_registerInstance(this, hostRef);
         if (hostRef.$hostElement$["s-ei"]) {
             this.internals = hostRef.$hostElement$["s-ei"];
         }
@@ -64,6 +65,7 @@ export const AttachInternalsStates = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [],
         "virtualProperties": [],
@@ -92,7 +94,6 @@ export const AttachInternalsStates = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": false,
         "hasLifecycle": false,
         "hasListener": false,
@@ -131,6 +132,7 @@ export const AttachInternalsStates = class {
         "hasSignalsImport": false,
         "hasWatchCallback": false,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["key", "onClick"],
         "htmlTagNames": ["button"],
         "htmlParts": [],

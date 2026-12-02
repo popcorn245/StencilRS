@@ -2,7 +2,8 @@ import { registerInstance as __stencil_registerInstance, createEvent as __stenci
 import { h } from "@stencil/core/testing";
 export const EventsCmp = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === EventsCmp)
+            __stencil_registerInstance(this, hostRef);
         this.valueChanged = __stencil_createEvent(this, "valueChanged", 7);
         this.custom = __stencil_createEvent(this, "my-custom-event", 7);
         this.quiet = __stencil_createEvent(this, "quiet", 0);
@@ -29,6 +30,7 @@ export const EventsCmp = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [],
         "virtualProperties": [],
@@ -119,7 +121,6 @@ export const EventsCmp = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": true,
         "hasLifecycle": false,
         "hasListener": false,
@@ -158,6 +159,7 @@ export const EventsCmp = class {
         "hasSignalsImport": false,
         "hasWatchCallback": false,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["key", "onClick"],
         "htmlTagNames": ["button"],
         "htmlParts": [],

@@ -2,7 +2,8 @@ import { registerInstance as __stencil_registerInstance } from "@stencil/core/te
 import { h } from "@stencil/core/testing";
 export const ValheimStandingsBoard = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === ValheimStandingsBoard)
+            __stencil_registerInstance(this, hostRef);
     }
     /** JSON array of ValheimStandingRow, rank order. */
     standings = '[]';
@@ -123,6 +124,7 @@ export const ValheimStandingsBoard = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "standings",
@@ -249,7 +251,6 @@ export const ValheimStandingsBoard = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": false,
         "hasLifecycle": false,
         "hasListener": false,
@@ -288,6 +289,7 @@ export const ValheimStandingsBoard = class {
         "hasSignalsImport": false,
         "hasWatchCallback": false,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["class", "title", "key", "name", "onClick"],
         "htmlTagNames": ["div", "table", "thead", "tr", "th", "tbody", "td", "span", "pop-icon", "section", "h3", "button"],
         "htmlParts": [],

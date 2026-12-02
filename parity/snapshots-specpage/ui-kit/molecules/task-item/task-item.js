@@ -2,7 +2,8 @@ import { registerInstance as __stencil_registerInstance, createEvent as __stenci
 import { h } from "@stencil/core/testing";
 export const PopTaskItem = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopTaskItem)
+            __stencil_registerInstance(this, hostRef);
         this.taskChanged = __stencil_createEvent(this, "taskChanged", 7);
         this.taskChecked = __stencil_createEvent(this, "taskChecked", 7);
         this.taskDeleted = __stencil_createEvent(this, "taskDeleted", 7);
@@ -347,6 +348,7 @@ export const PopTaskItem = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "taskId",
@@ -806,7 +808,6 @@ export const PopTaskItem = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": true,
         "hasLifecycle": true,
         "hasListener": false,
@@ -845,6 +846,7 @@ export const PopTaskItem = class {
         "hasSignalsImport": false,
         "hasWatchCallback": false,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["key", "class", "type", "onClick", "disabled", "aria-label", "width", "height", "viewBox", "fill", "d", "stroke", "stroke-width", "stroke-linecap", "stroke-linejoin", "aria-hidden", "title", "contentEditable", "ref", "onBlur", "onKeyDown", "onPointerDown", "onPointerUp", "onPointerCancel", "onPointerLeave", "onDblClick", "cx", "cy", "r", "points", "src", "alt", "name", "x1", "y1", "x2", "y2"],
         "htmlTagNames": ["div", "button", "svg", "path", "span", "circle", "polyline", "img", "slot", "line"],
         "htmlParts": [],

@@ -15,7 +15,8 @@ import PopThreadCardTimerStyle0 from "./ui-kit/molecules/thread-card-timer/threa
  */
 export class PopThreadCardTimer {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopThreadCardTimer)
+            __stencil_registerInstance(this, hostRef);
         this.popCardAction = __stencil_createEvent(this, "popCardAction", 7);
     }
     /** The validated card payload object (set as a PROPERTY, not an attribute). */

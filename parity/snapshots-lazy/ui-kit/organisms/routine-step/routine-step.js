@@ -3,7 +3,8 @@ import { h } from "@stencil/core/runtime/client/standalone";
 import PopRoutineStepStyle0 from "./ui-kit/organisms/routine-step/routine-step.css?tag=pop-routine-step&encapsulation=scoped";
 export const PopRoutineStep = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopRoutineStep)
+            __stencil_registerInstance(this, hostRef);
         this.stepComplete = __stencil_createEvent(this, "stepComplete", 7);
         this.stepSkip = __stencil_createEvent(this, "stepSkip", 7);
     }

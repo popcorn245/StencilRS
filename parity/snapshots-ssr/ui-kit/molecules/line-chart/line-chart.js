@@ -14,7 +14,8 @@ import PopLineChartStyle0 from "./ui-kit/molecules/line-chart/line-chart.css?tag
  */
 export class PopLineChart {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopLineChart)
+            __stencil_registerInstance(this, hostRef);
     }
     /** Series to plot. Area series (kind:'area') render filled-from-baseline. */
     series = [];

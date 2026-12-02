@@ -2,7 +2,8 @@ import { registerInstance as __stencil_registerInstance, getElement as __stencil
 import { h } from "@stencil/core/testing";
 export const Toast = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === Toast)
+            __stencil_registerInstance(this, hostRef);
     }
     get el() { return __stencil_getElement(this); }
     position = 'bottom-center';
@@ -77,6 +78,7 @@ export const Toast = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "position",
@@ -219,7 +221,6 @@ export const Toast = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": false,
         "hasLifecycle": false,
         "hasListener": false,
@@ -258,6 +259,7 @@ export const Toast = class {
         "hasSignalsImport": false,
         "hasWatchCallback": false,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["key", "class", "aria-live", "aria-atomic", "data-toast-id", "type", "onClick", "href"],
         "htmlTagNames": ["div", "button", "a"],
         "htmlParts": [],

@@ -3,8 +3,9 @@ import { h, Mixin } from "@stencil/core/testing";
 import { withCount, withLabel, withTheme } from './bases/mixins';
 export const CmpMixin = class extends Mixin(withCount, withLabel, withTheme) {
     constructor(hostRef) {
-        super();
-        __stencil_registerInstance(this, hostRef);
+        super(...arguments);
+        if (new.target === CmpMixin)
+            __stencil_registerInstance(this, hostRef);
     }
     suffix = '!';
     render() {
@@ -27,6 +28,7 @@ export const CmpMixin = class extends Mixin(withCount, withLabel, withTheme) {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "theme",
@@ -161,7 +163,6 @@ export const CmpMixin = class extends Mixin(withCount, withLabel, withTheme) {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": false,
         "hasLifecycle": false,
         "hasListener": false,
@@ -200,6 +201,7 @@ export const CmpMixin = class extends Mixin(withCount, withLabel, withTheme) {
         "hasSignalsImport": false,
         "hasWatchCallback": true,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["key", "class"],
         "htmlTagNames": ["span"],
         "htmlParts": [],

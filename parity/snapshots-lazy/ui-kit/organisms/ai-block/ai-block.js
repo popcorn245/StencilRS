@@ -3,7 +3,8 @@ import { h } from "@stencil/core/runtime/client/standalone";
 import PopAiBlockStyle0 from "./ui-kit/organisms/ai-block/ai-block.css?tag=pop-ai-block&encapsulation=scoped";
 export const PopAiBlock = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopAiBlock)
+            __stencil_registerInstance(this, hostRef);
         this.aiGenerate = __stencil_createEvent(this, "aiGenerate", 7);
         this.aiCancel = __stencil_createEvent(this, "aiCancel", 7);
         this.aiModelChange = __stencil_createEvent(this, "aiModelChange", 7);

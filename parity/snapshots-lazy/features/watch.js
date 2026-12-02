@@ -2,7 +2,8 @@ import { registerInstance as __stencil_registerInstance } from "@stencil/core/ru
 import { h } from "@stencil/core/runtime/client/standalone";
 export const WatchCmp = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === WatchCmp)
+            __stencil_registerInstance(this, hostRef);
     }
     value;
     count = 0;

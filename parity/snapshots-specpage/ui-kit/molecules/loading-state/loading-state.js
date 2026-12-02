@@ -2,7 +2,8 @@ import { registerInstance as __stencil_registerInstance } from "@stencil/core/te
 import { h } from "@stencil/core/testing";
 export const LoadingState = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === LoadingState)
+            __stencil_registerInstance(this, hostRef);
     }
     /** `spinner` (default) or `card-skeleton`. */
     variant = 'spinner';
@@ -45,6 +46,7 @@ export const LoadingState = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "variant",
@@ -186,7 +188,6 @@ export const LoadingState = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": false,
         "hasLifecycle": false,
         "hasListener": false,
@@ -225,6 +226,7 @@ export const LoadingState = class {
         "hasSignalsImport": false,
         "hasWatchCallback": false,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["class", "aria-hidden", "role", "aria-busy", "aria-label"],
         "htmlTagNames": ["div", "span"],
         "htmlParts": [],

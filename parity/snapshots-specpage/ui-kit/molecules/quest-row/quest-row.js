@@ -2,7 +2,8 @@ import { registerInstance as __stencil_registerInstance, createEvent as __stenci
 import { h } from "@stencil/core/testing";
 export const PopQuestRow = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopQuestRow)
+            __stencil_registerInstance(this, hostRef);
         this.questSelect = __stencil_createEvent(this, "questSelect", 7);
     }
     /** Quest document ID */
@@ -64,6 +65,7 @@ export const PopQuestRow = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "questId",
@@ -242,7 +244,6 @@ export const PopQuestRow = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": true,
         "hasLifecycle": false,
         "hasListener": false,
@@ -281,6 +282,7 @@ export const PopQuestRow = class {
         "hasSignalsImport": false,
         "hasWatchCallback": false,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["key", "class", "role", "tabIndex", "onClick", "onKeyDown", "style"],
         "htmlTagNames": ["div", "span"],
         "htmlParts": [],

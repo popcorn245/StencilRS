@@ -2,7 +2,8 @@ import { registerInstance as __stencil_registerInstance } from "@stencil/core/te
 import { h } from "@stencil/core/testing";
 export const StatusBadge = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === StatusBadge)
+            __stencil_registerInstance(this, hostRef);
     }
     variant = 'chip';
     color;
@@ -27,6 +28,7 @@ export const StatusBadge = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "variant",
@@ -126,7 +128,6 @@ export const StatusBadge = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": false,
         "hasLifecycle": false,
         "hasListener": false,
@@ -165,6 +166,7 @@ export const StatusBadge = class {
         "hasSignalsImport": false,
         "hasWatchCallback": false,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["key", "class", "style"],
         "htmlTagNames": ["span", "slot"],
         "htmlParts": [],

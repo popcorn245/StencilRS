@@ -27,7 +27,8 @@ import PopFieldStyle0 from "./ui-kit/molecules/field/field.css?tag=pop-field&enc
  */
 export class PopField {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopField)
+            __stencil_registerInstance(this, hostRef);
         this.valueChange = __stencil_createEvent(this, "valueChange", 7);
     }
     get el() { return __stencil_getElement(this); }

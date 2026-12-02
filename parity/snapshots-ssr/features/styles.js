@@ -4,7 +4,8 @@ import StylesCmpStyle0 from "./features/styles-a.css?tag=styles-cmp&encapsulatio
 import StylesCmpStyle1 from "./features/styles-b.css?tag=styles-cmp&encapsulation=shadow";
 export class StylesCmp {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === StylesCmp)
+            __stencil_registerInstance(this, hostRef);
     }
     render() {
         return h("div", { key: '0', class: "a" }, "styled");

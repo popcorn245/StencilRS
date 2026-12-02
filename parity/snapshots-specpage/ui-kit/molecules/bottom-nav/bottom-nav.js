@@ -2,7 +2,8 @@ import { registerInstance as __stencil_registerInstance, createEvent as __stenci
 import { h } from "@stencil/core/testing";
 export const BottomNav = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === BottomNav)
+            __stencil_registerInstance(this, hostRef);
         this.centerpress = __stencil_createEvent(this, "centerpress", 7);
         this.tabselect = __stencil_createEvent(this, "tabselect", 7);
     }
@@ -95,6 +96,7 @@ export const BottomNav = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "items",
@@ -331,7 +333,6 @@ export const BottomNav = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": true,
         "hasLifecycle": false,
         "hasListener": false,
@@ -370,6 +371,7 @@ export const BottomNav = class {
         "hasSignalsImport": false,
         "hasWatchCallback": false,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["type", "class", "disabled", "aria-label", "aria-current", "onClick", "name", "key", "aria-hidden"],
         "htmlTagNames": ["button", "span", "pop-icon", "div", "nav", "slot"],
         "htmlParts": [],

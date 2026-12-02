@@ -41,7 +41,8 @@ import PopSnoutWorkStyle0 from "./ui-kit/organisms/snout-work/snout-work.css?tag
  */
 export class PopSnoutWork {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopSnoutWork)
+            __stencil_registerInstance(this, hostRef);
         this.popTabChange = __stencil_createEvent(this, "popTabChange", 7);
         this.popAutoAccept = __stencil_createEvent(this, "popAutoAccept", 7);
         this.popRefresh = __stencil_createEvent(this, "popRefresh", 7);

@@ -7,7 +7,8 @@ export var Color;
 })(Color || (Color = {}));
 export const MOne = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === MOne)
+            __stencil_registerInstance(this, hostRef);
     }
     async a1(x, y, ...rest) { }
     async a2(opts, cb) { return null; }
@@ -37,6 +38,7 @@ export const MOne = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [],
         "virtualProperties": [],
@@ -461,7 +463,6 @@ export const MOne = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": false,
         "hasLifecycle": false,
         "hasListener": false,
@@ -500,6 +501,7 @@ export const MOne = class {
         "hasSignalsImport": false,
         "hasWatchCallback": false,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["key"],
         "htmlTagNames": ["div"],
         "htmlParts": [],

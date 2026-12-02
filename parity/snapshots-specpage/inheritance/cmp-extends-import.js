@@ -1,10 +1,11 @@
-import { registerInstance as __stencil_registerInstance, createEvent as __stencil_createEvent } from "@stencil/core/testing";
+import { registerInstance as __stencil_registerInstance, createEvent as __stencil_createEvent, getElement as __stencil_getElement } from "@stencil/core/testing";
 import { h } from "@stencil/core/testing";
 import { BaseProps } from './bases/base-props';
 export const CmpExtendsImport = class extends BaseProps {
     constructor(hostRef) {
-        super();
-        __stencil_registerInstance(this, hostRef);
+        super(...arguments);
+        if (new.target === CmpExtendsImport)
+            __stencil_registerInstance(this, hostRef);
         this.baseClicked = __stencil_createEvent(this, "baseClicked", 7);
     }
     name = 'World';
@@ -20,13 +21,14 @@ export const CmpExtendsImport = class extends BaseProps {
         "formAssociated": false,
         "tagName": "cmp-extends-import",
         "componentClassName": "CmpExtendsImport",
-        "elementRef": null,
+        "elementRef": "el",
         "encapsulation": "shadow",
         "shadowDelegatesFocus": false,
         "shadowClonable": false,
         "shadowSerializable": false,
         "shadowMode": "open",
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "greeting",
@@ -183,7 +185,6 @@ export const CmpExtendsImport = class extends BaseProps {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": true,
         "hasLifecycle": true,
         "hasListener": true,
@@ -222,6 +223,7 @@ export const CmpExtendsImport = class extends BaseProps {
         "hasSignalsImport": false,
         "hasWatchCallback": true,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["key", "disabled"],
         "htmlTagNames": ["button"],
         "htmlParts": [],
@@ -235,6 +237,7 @@ export const CmpExtendsImport = class extends BaseProps {
         "hasPatchClone": false,
         "hasPatchInsert": false
     }; }
+    get el() { return __stencil_getElement(this); }
     static get watchers() { return {
         "greeting": [{
                 "greetingChanged": 0

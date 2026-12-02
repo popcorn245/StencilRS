@@ -11,7 +11,8 @@ import PopFilterBarStyle0 from "./ui-kit/molecules/filter-bar/filter-bar.css?tag
  */
 export class PopFilterBar {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopFilterBar)
+            __stencil_registerInstance(this, hostRef);
         this.popFilterChange = __stencil_createEvent(this, "popFilterChange", 7);
     }
     get el() { return __stencil_getElement(this); }
@@ -101,7 +102,8 @@ export class PopFilterBar {
             "filters": [1],
             "iconSrc": [1, "icon-src"],
             "iconSvg": [1, "icon-svg"],
-            "isOpen": [32]
+            "isOpen": [32],
+            "_filters": [32]
         },
         "$listeners$": undefined,
         "$lazyBundleId$": "-",

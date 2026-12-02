@@ -3,7 +3,8 @@ import { h } from "@stencil/core/runtime/client/standalone";
 import PopNavItemStyle0 from "./ui-kit/atoms/nav-item/nav-item.css?tag=pop-nav-item&encapsulation=scoped";
 export const NavItem = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === NavItem)
+            __stencil_registerInstance(this, hostRef);
     }
     href;
     icon;

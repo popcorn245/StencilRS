@@ -7,7 +7,8 @@ export var Color;
 })(Color || (Color = {}));
 export class MOne {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === MOne)
+            __stencil_registerInstance(this, hostRef);
     }
     async a1(x, y, ...rest) { }
     async a2(opts, cb) { return null; }

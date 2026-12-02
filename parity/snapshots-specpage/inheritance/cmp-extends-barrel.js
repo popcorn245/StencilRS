@@ -1,10 +1,11 @@
-import { registerInstance as __stencil_registerInstance, createEvent as __stencil_createEvent } from "@stencil/core/testing";
+import { registerInstance as __stencil_registerInstance, createEvent as __stencil_createEvent, getElement as __stencil_getElement } from "@stencil/core/testing";
 import { h } from "@stencil/core/testing";
 import { BaseProps } from './bases/barrel';
 export const CmpExtendsBarrel = class extends BaseProps {
     constructor(hostRef) {
-        super();
-        __stencil_registerInstance(this, hostRef);
+        super(...arguments);
+        if (new.target === CmpExtendsBarrel)
+            __stencil_registerInstance(this, hostRef);
         this.baseClicked = __stencil_createEvent(this, "baseClicked", 7);
     }
     render() {
@@ -16,13 +17,14 @@ export const CmpExtendsBarrel = class extends BaseProps {
         "formAssociated": false,
         "tagName": "cmp-extends-barrel",
         "componentClassName": "CmpExtendsBarrel",
-        "elementRef": null,
+        "elementRef": "el",
         "encapsulation": "none",
         "shadowDelegatesFocus": false,
         "shadowClonable": false,
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "greeting",
@@ -158,7 +160,6 @@ export const CmpExtendsBarrel = class extends BaseProps {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": true,
         "hasLifecycle": true,
         "hasListener": true,
@@ -197,6 +198,7 @@ export const CmpExtendsBarrel = class extends BaseProps {
         "hasSignalsImport": false,
         "hasWatchCallback": true,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["key"],
         "htmlTagNames": ["b"],
         "htmlParts": [],
@@ -210,6 +212,7 @@ export const CmpExtendsBarrel = class extends BaseProps {
         "hasPatchClone": false,
         "hasPatchInsert": false
     }; }
+    get el() { return __stencil_getElement(this); }
     static get watchers() { return {
         "greeting": [{
                 "greetingChanged": 0

@@ -3,7 +3,8 @@ import { Host, h } from "@stencil/core/testing";
 import { ICON_PATHS } from './icons';
 export const BrandIcon = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === BrandIcon)
+            __stencil_registerInstance(this, hostRef);
     }
     /** The registered icon name (e.g. "star", "link", "trash"). */
     name;
@@ -61,6 +62,7 @@ export const BrandIcon = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "name",
@@ -186,7 +188,6 @@ export const BrandIcon = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": false,
         "hasLifecycle": false,
         "hasListener": false,
@@ -225,6 +226,7 @@ export const BrandIcon = class {
         "hasSignalsImport": false,
         "hasWatchCallback": false,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["key", "class", "style", "role", "aria-label", "aria-hidden", "innerHTML"],
         "htmlTagNames": ["span"],
         "htmlParts": [],

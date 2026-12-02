@@ -3,7 +3,8 @@ import { h } from "@stencil/core/runtime/client/standalone";
 import PopToastStyle0 from "./ui-kit/atoms/toast/toast.css?tag=pop-toast&encapsulation=scoped";
 export const Toast = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === Toast)
+            __stencil_registerInstance(this, hostRef);
     }
     get el() { return __stencil_getElement(this); }
     position = 'bottom-center';

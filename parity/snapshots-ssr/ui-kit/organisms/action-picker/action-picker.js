@@ -11,7 +11,8 @@ const TYPE_ICONS = {
 };
 export class PopActionPicker {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopActionPicker)
+            __stencil_registerInstance(this, hostRef);
         this.actionSelected = __stencil_createEvent(this, "actionSelected", 7);
         this.pickerDismiss = __stencil_createEvent(this, "pickerDismiss", 7);
     }

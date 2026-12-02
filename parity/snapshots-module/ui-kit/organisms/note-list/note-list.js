@@ -78,7 +78,8 @@ __stencil_proxyCustomElement(PopNoteList, [774, "pop-note-list", {
         "view": [513],
         "sectioned": [4],
         "loading": [4],
-        "selectedId": [1, "selected-id"]
+        "selectedId": [1, "selected-id"],
+        "_notes": [32]
     }, undefined, {
         "notes": [{
                 "notesChanged": 0

@@ -3,7 +3,8 @@ import { h } from "@stencil/core/runtime/client/standalone";
 import PopErrorStateStyle0 from "./ui-kit/molecules/error-state/error-state.css?tag=pop-error-state&encapsulation=scoped";
 export const ErrorState = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === ErrorState)
+            __stencil_registerInstance(this, hostRef);
         this.popRetry = __stencil_createEvent(this, "popRetry", 7);
     }
     /** `pop-brand-icon` name for the illustration. */

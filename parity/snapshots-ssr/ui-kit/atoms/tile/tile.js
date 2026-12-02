@@ -25,7 +25,8 @@ import PopTileStyle0 from "./ui-kit/atoms/tile/tile.css?tag=pop-tile&encapsulati
  */
 export class PopTile {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopTile)
+            __stencil_registerInstance(this, hostRef);
         this.popTap = __stencil_createEvent(this, "popTap", 7);
         this.popDelete = __stencil_createEvent(this, "popDelete", 7);
     }

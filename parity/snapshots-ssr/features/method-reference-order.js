@@ -16,7 +16,8 @@ class K {
  */
 export class MethodReferenceOrder {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === MethodReferenceOrder)
+            __stencil_registerInstance(this, hostRef);
     }
     async m0(p, q = null) {
         return null;

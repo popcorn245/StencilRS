@@ -18,7 +18,8 @@ var Events;
 })(Events || (Events = {}));
 export const ConstArgs = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === ConstArgs)
+            __stencil_registerInstance(this, hostRef);
         this.changed = __stencil_createEvent(this, "changed", 7);
     }
     value;
@@ -53,6 +54,7 @@ export const ConstArgs = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "value",
@@ -298,7 +300,6 @@ export const ConstArgs = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": true,
         "hasLifecycle": false,
         "hasListener": true,
@@ -337,6 +338,7 @@ export const ConstArgs = class {
         "hasSignalsImport": false,
         "hasWatchCallback": true,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["key"],
         "htmlTagNames": ["div"],
         "htmlParts": [],

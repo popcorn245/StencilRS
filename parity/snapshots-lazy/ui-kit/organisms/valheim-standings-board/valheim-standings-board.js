@@ -4,7 +4,8 @@ import ValheimStandingsBoardStyle0 from "./ui-kit/organisms/valheim-base.css?tag
 import ValheimStandingsBoardStyle1 from "./ui-kit/organisms/valheim-standings-board/valheim-standings-board.css?tag=valheim-standings-board&encapsulation=scoped";
 export const ValheimStandingsBoard = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === ValheimStandingsBoard)
+            __stencil_registerInstance(this, hostRef);
     }
     /** JSON array of ValheimStandingRow, rank order. */
     standings = '[]';

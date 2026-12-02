@@ -2,7 +2,8 @@ import { registerInstance as __stencil_registerInstance, createEvent as __stenci
 import { Host, h } from "@stencil/core/runtime/client/standalone";
 export const EmailButton = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === EmailButton)
+            __stencil_registerInstance(this, hostRef);
         this.buttonChange = __stencil_createEvent(this, "buttonChange", 7);
     }
     /** Button label text */

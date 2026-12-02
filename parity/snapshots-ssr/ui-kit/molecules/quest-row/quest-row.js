@@ -3,7 +3,8 @@ import { h } from "@stencil/core/runtime/server";
 import PopQuestRowStyle0 from "./ui-kit/molecules/quest-row/quest-row.css?tag=pop-quest-row&encapsulation=scoped";
 export class PopQuestRow {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopQuestRow)
+            __stencil_registerInstance(this, hostRef);
         this.questSelect = __stencil_createEvent(this, "questSelect", 7);
     }
     /** Quest document ID */

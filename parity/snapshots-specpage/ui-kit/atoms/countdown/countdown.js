@@ -2,7 +2,8 @@ import { registerInstance as __stencil_registerInstance, createEvent as __stenci
 import { h } from "@stencil/core/testing";
 export const PopCountdown = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopCountdown)
+            __stencil_registerInstance(this, hostRef);
         this.popCountdownDone = __stencil_createEvent(this, "popCountdownDone", 7);
     }
     /** Target instant — epoch MILLISECONDS on the local clock. null/0 = idle. */
@@ -85,6 +86,7 @@ export const PopCountdown = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "deadline",
@@ -227,7 +229,6 @@ export const PopCountdown = class {
         "hasConnectedCallbackFn": true,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": true,
-        "hasElement": false,
         "hasEvent": true,
         "hasLifecycle": true,
         "hasListener": false,
@@ -266,6 +267,7 @@ export const PopCountdown = class {
         "hasSignalsImport": false,
         "hasWatchCallback": true,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["class", "role", "aria-live"],
         "htmlTagNames": ["span"],
         "htmlParts": [],

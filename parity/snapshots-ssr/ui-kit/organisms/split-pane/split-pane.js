@@ -3,7 +3,8 @@ import { h } from "@stencil/core/runtime/server";
 import PopSplitPaneStyle0 from "./ui-kit/organisms/split-pane/split-pane.css?tag=pop-split-pane&encapsulation=scoped";
 export class PopSplitPane {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopSplitPane)
+            __stencil_registerInstance(this, hostRef);
         this.widthsChanged = __stencil_createEvent(this, "widthsChanged", 7);
         this.activeScreenChanged = __stencil_createEvent(this, "activeScreenChanged", 7);
         this.activeTabChanged = __stencil_createEvent(this, "activeTabChanged", 7);

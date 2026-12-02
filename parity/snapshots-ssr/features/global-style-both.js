@@ -3,7 +3,8 @@ import { h } from "@stencil/core/runtime/server";
 import GlobalStyleBothCmpStyle0 from "./features/global-style-both.css?tag=global-style-both-cmp&encapsulation=shadow";
 export class GlobalStyleBothCmp {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === GlobalStyleBothCmp)
+            __stencil_registerInstance(this, hostRef);
     }
     name;
     onName() { }

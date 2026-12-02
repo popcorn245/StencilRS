@@ -28,8 +28,8 @@
     "@capacitor/status-bar": "8.0.4",
     "@ionic/core": "9.0.12",
     "@popcorn245/stencilrs": "file:../..",
-    "@stencil/cli": "5.0.0-beta.25",
-    "@stencil/core": "5.0.0-beta.25",
+    "@stencil/cli": "5.0.0-rc.18",
+    "@stencil/core": "5.0.0-rc.18",
     "@stencil/sass": "3.3.3",
     "autocannon": "9.0.0",
     "express": "5.3.0",
@@ -40,5 +40,10 @@
     "tslib": "2.8.1",
     "typescript": "6.0.3",
     "vite": "8.4.0"
+  },
+  "overrides": {
+    "@stencil/sass": {
+      "@stencil/core": "$@stencil/core"
+    }
   }
 }

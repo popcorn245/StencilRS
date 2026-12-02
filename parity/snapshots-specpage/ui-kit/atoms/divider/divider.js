@@ -2,7 +2,8 @@ import { registerInstance as __stencil_registerInstance } from "@stencil/core/te
 import { Host, h } from "@stencil/core/testing";
 export const EmailDivider = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === EmailDivider)
+            __stencil_registerInstance(this, hostRef);
     }
     /** Line style: solid, dashed, dotted */
     lineStyle = 'solid';
@@ -34,6 +35,7 @@ export const EmailDivider = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "lineStyle",
@@ -144,7 +146,6 @@ export const EmailDivider = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": false,
         "hasLifecycle": false,
         "hasListener": false,
@@ -183,6 +184,7 @@ export const EmailDivider = class {
         "hasSignalsImport": false,
         "hasWatchCallback": false,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["key", "style"],
         "htmlTagNames": ["hr"],
         "htmlParts": [],

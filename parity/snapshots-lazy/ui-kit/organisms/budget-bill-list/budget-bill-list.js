@@ -9,7 +9,8 @@ const STATUS_COLORS = {
 };
 export const PopBudgetBillList = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopBudgetBillList)
+            __stencil_registerInstance(this, hostRef);
         this.popBillEdit = __stencil_createEvent(this, "popBillEdit", 7);
         this.popBillAdd = __stencil_createEvent(this, "popBillAdd", 7);
     }

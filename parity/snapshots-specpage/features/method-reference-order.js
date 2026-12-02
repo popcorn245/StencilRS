@@ -10,7 +10,8 @@ class K {
 }
 export const MethodReferenceOrder = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === MethodReferenceOrder)
+            __stencil_registerInstance(this, hostRef);
     }
     async m0(p, q = null) {
         return null;
@@ -262,6 +263,7 @@ export const MethodReferenceOrder = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [],
         "virtualProperties": [],
@@ -3336,7 +3338,6 @@ export const MethodReferenceOrder = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": false,
         "hasLifecycle": false,
         "hasListener": false,
@@ -3375,6 +3376,7 @@ export const MethodReferenceOrder = class {
         "hasSignalsImport": false,
         "hasWatchCallback": false,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["key"],
         "htmlTagNames": ["div"],
         "htmlParts": [],

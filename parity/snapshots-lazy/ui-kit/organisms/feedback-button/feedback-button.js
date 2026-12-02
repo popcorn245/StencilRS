@@ -4,7 +4,8 @@ import { FEEDBACK_CATEGORY_FIELD, FEEDBACK_DESCRIPTION_FIELD, buildFeedbackSubmi
 import PopFeedbackButtonStyle0 from "./ui-kit/organisms/feedback-button/feedback-button.css?tag=pop-feedback-button&encapsulation=scoped";
 export const PopFeedbackButton = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopFeedbackButton)
+            __stencil_registerInstance(this, hostRef);
         this.popFeedbackSubmit = __stencil_createEvent(this, "popFeedbackSubmit", 7);
     }
     /** Which app is submitting. Defaults to the auto-captured page context

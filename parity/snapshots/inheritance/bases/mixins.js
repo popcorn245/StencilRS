@@ -2,7 +2,7 @@
 export const withCount = (Base) => {
     class WithCount extends Base {
         constructor() {
-            super();
+            super(...arguments);
         }
         count = 0;
         step = 1;
@@ -23,7 +23,7 @@ export const withLabel = (Base) => class extends Base {
 export function withTheme(Base) {
     class WithTheme extends Base {
         constructor() {
-            super();
+            super(...arguments);
         }
         theme = 'light';
     }

@@ -3,7 +3,8 @@ import { h } from "@stencil/core/runtime/client/standalone";
 import PopNotePropertiesStyle0 from "./ui-kit/organisms/note-properties/note-properties.css?tag=pop-note-properties&encapsulation=scoped";
 export const PopNoteProperties = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopNoteProperties)
+            __stencil_registerInstance(this, hostRef);
         this.titleChange = __stencil_createEvent(this, "titleChange", 7);
         this.tagsChange = __stencil_createEvent(this, "tagsChange", 7);
         this.noteVisibilityChange = __stencil_createEvent(this, "noteVisibilityChange", 7);

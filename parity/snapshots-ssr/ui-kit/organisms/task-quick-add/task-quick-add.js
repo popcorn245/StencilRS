@@ -3,7 +3,8 @@ import { h } from "@stencil/core/runtime/server";
 import PopTaskQuickAddStyle0 from "./ui-kit/organisms/task-quick-add/task-quick-add.css?tag=pop-task-quick-add&encapsulation=scoped";
 export class PopTaskQuickAdd {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopTaskQuickAdd)
+            __stencil_registerInstance(this, hostRef);
         this.taskCreate = __stencil_createEvent(this, "taskCreate", 7);
         this.quickAddClose = __stencil_createEvent(this, "quickAddClose", 7);
     }

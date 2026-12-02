@@ -2,7 +2,8 @@ import { registerInstance as __stencil_registerInstance, createEvent as __stenci
 import { h } from "@stencil/core/testing";
 export const ValheimShop = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === ValheimShop)
+            __stencil_registerInstance(this, hostRef);
         this.valheimShopAction = __stencil_createEvent(this, "valheimShopAction", 7);
     }
     /** JSON ValheimShopTier ('' = no tier yet). */
@@ -104,6 +105,7 @@ export const ValheimShop = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "tier",
@@ -271,7 +273,6 @@ export const ValheimShop = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": true,
         "hasLifecycle": false,
         "hasListener": false,
@@ -310,6 +311,7 @@ export const ValheimShop = class {
         "hasSignalsImport": false,
         "hasWatchCallback": false,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["class", "name", "onClick", "key"],
         "htmlTagNames": ["div", "pop-icon", "span", "small", "button", "section", "h3"],
         "htmlParts": [],

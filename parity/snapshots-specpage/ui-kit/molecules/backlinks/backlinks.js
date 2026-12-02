@@ -2,7 +2,8 @@ import { registerInstance as __stencil_registerInstance, createEvent as __stenci
 import { h } from "@stencil/core/testing";
 export const PopBacklinks = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopBacklinks)
+            __stencil_registerInstance(this, hostRef);
         this.open = __stencil_createEvent(this, "open", 7);
     }
     /**
@@ -56,6 +57,7 @@ export const PopBacklinks = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "items",
@@ -156,7 +158,6 @@ export const PopBacklinks = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": true,
         "hasLifecycle": false,
         "hasListener": false,
@@ -195,6 +196,7 @@ export const PopBacklinks = class {
         "hasSignalsImport": false,
         "hasWatchCallback": false,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["class", "aria-busy", "aria-label", "key", "role", "type", "title", "onClick", "aria-hidden", "name"],
         "htmlTagNames": ["ul", "li", "span", "p", "button", "pop-brand-icon"],
         "htmlParts": [],

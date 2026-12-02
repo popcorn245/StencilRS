@@ -17,7 +17,8 @@ const LOAD_OLDER_THRESHOLD = 48;
  */
 export class PopThreadTimeline {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopThreadTimeline)
+            __stencil_registerInstance(this, hostRef);
         this.popItemAction = __stencil_createEvent(this, "popItemAction", 7);
         this.popItemReply = __stencil_createEvent(this, "popItemReply", 7);
         this.popItemStatus = __stencil_createEvent(this, "popItemStatus", 7);

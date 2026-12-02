@@ -3,7 +3,8 @@ import { Host, h } from "@stencil/core/runtime/client/standalone";
 import PopTokenPillStyle0 from "./ui-kit/organisms/token-pill/token-pill.css?tag=pop-token-pill&encapsulation=shadow";
 export const PopTokenPill = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopTokenPill)
+            __stencil_registerInstance(this, hostRef);
     }
     /** The text string to calculate tokens from (estimation) */
     text = '';

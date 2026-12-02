@@ -2,7 +2,8 @@ import { registerInstance as __stencil_registerInstance } from "@stencil/core/te
 import { jsx as _jsx, jsxs as _jsxs } from "@stencil/core/jsx-runtime";
 export const JsxDecoratorsOnly = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === JsxDecoratorsOnly)
+            __stencil_registerInstance(this, hostRef);
     }
     name = 'world';
     render() {
@@ -21,6 +22,7 @@ export const JsxDecoratorsOnly = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "name",
@@ -68,7 +70,6 @@ export const JsxDecoratorsOnly = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": false,
         "hasLifecycle": false,
         "hasListener": false,
@@ -107,6 +108,7 @@ export const JsxDecoratorsOnly = class {
         "hasSignalsImport": false,
         "hasWatchCallback": false,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["children"],
         "htmlTagNames": ["p", "strong"],
         "htmlParts": [],

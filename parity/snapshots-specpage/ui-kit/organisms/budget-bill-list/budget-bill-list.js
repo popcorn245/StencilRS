@@ -8,7 +8,8 @@ const STATUS_COLORS = {
 };
 export const PopBudgetBillList = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopBudgetBillList)
+            __stencil_registerInstance(this, hostRef);
         this.popBillEdit = __stencil_createEvent(this, "popBillEdit", 7);
         this.popBillAdd = __stencil_createEvent(this, "popBillAdd", 7);
     }
@@ -93,6 +94,7 @@ export const PopBudgetBillList = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "bills",
@@ -238,7 +240,6 @@ export const PopBudgetBillList = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": true,
         "hasLifecycle": false,
         "hasListener": false,
@@ -277,6 +278,7 @@ export const PopBudgetBillList = class {
         "hasSignalsImport": false,
         "hasWatchCallback": false,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["key", "class", "onClick", "style"],
         "htmlTagNames": ["div", "button", "table", "thead", "tr", "th", "tbody", "td", "span"],
         "htmlParts": [],

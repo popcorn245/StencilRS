@@ -11,7 +11,8 @@ import PopErrorStateStyle0 from "./ui-kit/molecules/error-state/error-state.css?
  */
 export class ErrorState {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === ErrorState)
+            __stencil_registerInstance(this, hostRef);
         this.popRetry = __stencil_createEvent(this, "popRetry", 7);
     }
     /** `pop-brand-icon` name for the illustration. */

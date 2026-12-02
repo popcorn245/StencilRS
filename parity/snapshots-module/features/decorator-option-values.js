@@ -20,7 +20,7 @@ export const DecoratorOptionValues = class extends HTMLElement {
     }
 };
 __stencil_proxyCustomElement(DecoratorOptionValues, [512, "decorator-option-values", {
-        "nullAttribute": [1, "null-attribute"],
+        "nullAttribute": [1],
         "undefinedAttribute": [1, "undefined-attribute"],
         "identifierAttribute": [1, "identifier-attribute"],
         "templateAttribute": [1, "tpl-attr"],

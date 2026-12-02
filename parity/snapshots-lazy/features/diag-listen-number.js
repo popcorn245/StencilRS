@@ -1,15 +1,15 @@
-import { Component, Listen, Prop, Watch, h, resolveVar } from '@stencil/core';
-import { IMPORTED } from './somewhere';
+import { registerInstance as __stencil_registerInstance } from "@stencil/core/runtime/client/standalone";
+import { h } from "@stencil/core/runtime/client/standalone";
 const NUM = 3;
-
-@Component({ tag: 'diag-listen-number' })
-export class Diag {
-  @Prop() value: string;
-
-  @Listen(NUM)
-  onValue() {}
-
-  render() {
-    return <div />;
-  }
-}
+export const Diag = class {
+    constructor(hostRef) {
+        if (new.target === Diag)
+            __stencil_registerInstance(this, hostRef);
+    }
+    value;
+    onValue() { }
+    render() {
+        return h("div", { key: '0' });
+    }
+};
+//# sourceMappingURL=diag-listen-number.js.map

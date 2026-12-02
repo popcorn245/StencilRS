@@ -34,7 +34,8 @@ import PopPresenterStyle0 from "./ui-kit/organisms/presenter/presenter.css?tag=p
  */
 export class PopPresenter {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopPresenter)
+            __stencil_registerInstance(this, hostRef);
         this.tierChange = __stencil_createEvent(this, "tierChange", 7);
         this.popClose = __stencil_createEvent(this, "popClose", 7);
         this.popRedock = __stencil_createEvent(this, "popRedock", 7);

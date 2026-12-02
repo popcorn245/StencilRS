@@ -2,7 +2,8 @@ import { registerInstance as __stencil_registerInstance, createEvent as __stenci
 import { h } from "@stencil/core/runtime/client/standalone";
 export const TOne = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === TOne)
+            __stencil_registerInstance(this, hostRef);
         this.ev1 = __stencil_createEvent(this, "ev1", 7);
         this.ev2 = __stencil_createEvent(this, "ev2", 7);
         this.ev3 = __stencil_createEvent(this, "ev3", 7);

@@ -25,7 +25,8 @@ const VIEW_META = {
  */
 export class PopViewSwitcher {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopViewSwitcher)
+            __stencil_registerInstance(this, hostRef);
         this.viewChange = __stencil_createEvent(this, "viewChange", 7);
     }
     /** JSON array of views to offer, from 'list' | 'card' | 'kanban' | 'table'. */

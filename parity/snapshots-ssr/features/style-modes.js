@@ -5,7 +5,8 @@ import StyleModesCmpIosStyle1 from "./features/style-modes-extra.ios.css?tag=sty
 import StyleModesCmpMdStyle0 from "./features/style-modes.md.css?tag=style-modes-cmp&mode=md&encapsulation=shadow";
 export class StyleModesCmp {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === StyleModesCmp)
+            __stencil_registerInstance(this, hostRef);
     }
     render() {
         return h("div", { key: '0' }, "modes");

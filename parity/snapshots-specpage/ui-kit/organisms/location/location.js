@@ -3,7 +3,8 @@ import { h } from "@stencil/core/testing";
 import { readLocation, writeLocation, LOCATION_EVENT, mapPhoton, mapNominatimReverse, mapIpapi, } from './location-store';
 export const PopLocation = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopLocation)
+            __stencil_registerInstance(this, hostRef);
         this.popLocationChange = __stencil_createEvent(this, "popLocationChange", 7);
     }
     get el() { return __stencil_getElement(this); }
@@ -268,6 +269,7 @@ export const PopLocation = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "value",
@@ -467,7 +469,6 @@ export const PopLocation = class {
         "hasConnectedCallbackFn": true,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": true,
-        "hasElement": false,
         "hasEvent": true,
         "hasLifecycle": true,
         "hasListener": false,
@@ -506,6 +507,7 @@ export const PopLocation = class {
         "hasSignalsImport": false,
         "hasWatchCallback": false,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["key", "class", "type", "aria-expanded", "aria-label", "onClick", "name", "aria-hidden", "role", "ref", "inputMode", "placeholder", "autocomplete", "aria-activedescendant", "value", "onInput", "onKeyDown", "title", "disabled", "id", "aria-selected", "onMouseEnter"],
         "htmlTagNames": ["div", "button", "span", "ion-icon", "input", "ul", "li"],
         "htmlParts": [],

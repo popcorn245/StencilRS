@@ -2,7 +2,8 @@ import { registerInstance as __stencil_registerInstance, createEvent as __stenci
 import { h } from "@stencil/core/testing";
 export const ErrorState = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === ErrorState)
+            __stencil_registerInstance(this, hostRef);
         this.popRetry = __stencil_createEvent(this, "popRetry", 7);
     }
     /** `pop-brand-icon` name for the illustration. */
@@ -37,6 +38,7 @@ export const ErrorState = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "iconName",
@@ -215,7 +217,6 @@ export const ErrorState = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": true,
         "hasLifecycle": false,
         "hasListener": false,
@@ -254,6 +255,7 @@ export const ErrorState = class {
         "hasSignalsImport": false,
         "hasWatchCallback": false,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["key", "class", "role", "aria-hidden", "name", "type", "onClick"],
         "htmlTagNames": ["div", "pop-brand-icon", "h3", "p", "button"],
         "htmlParts": [],

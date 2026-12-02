@@ -3,7 +3,8 @@ import { h } from "@stencil/core/runtime/server";
 import PopKanbanStyle0 from "./ui-kit/organisms/kanban/kanban.css?tag=pop-kanban&encapsulation=scoped";
 export class PopKanban {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopKanban)
+            __stencil_registerInstance(this, hostRef);
         this.popCardMoved = __stencil_createEvent(this, "popCardMoved", 7);
         this.popCardClicked = __stencil_createEvent(this, "popCardClicked", 7);
         this.popCreateTask = __stencil_createEvent(this, "popCreateTask", 7);

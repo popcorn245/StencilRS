@@ -2,7 +2,8 @@ import { registerInstance as __stencil_registerInstance } from "@stencil/core/te
 import { h } from "@stencil/core/testing";
 export const ProgressBar = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === ProgressBar)
+            __stencil_registerInstance(this, hostRef);
     }
     value = 0;
     max = 100;
@@ -29,6 +30,7 @@ export const ProgressBar = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "value",
@@ -170,7 +172,6 @@ export const ProgressBar = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": false,
         "hasLifecycle": false,
         "hasListener": false,
@@ -209,6 +210,7 @@ export const ProgressBar = class {
         "hasSignalsImport": false,
         "hasWatchCallback": false,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["key", "class", "role", "aria-valuenow", "aria-valuemin", "aria-valuemax", "aria-label", "style"],
         "htmlTagNames": ["div"],
         "htmlParts": [],

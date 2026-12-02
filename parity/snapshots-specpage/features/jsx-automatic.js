@@ -3,7 +3,8 @@ import { jsx as _jsx } from "@stencil/core/jsx-runtime";
 import { Host } from "@stencil/core/testing";
 export const JsxAutomatic = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === JsxAutomatic)
+            __stencil_registerInstance(this, hostRef);
     }
     items = [];
     render() {
@@ -22,6 +23,7 @@ export const JsxAutomatic = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "items",
@@ -69,7 +71,6 @@ export const JsxAutomatic = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": false,
         "hasLifecycle": false,
         "hasListener": false,
@@ -108,6 +109,7 @@ export const JsxAutomatic = class {
         "hasSignalsImport": false,
         "hasWatchCallback": false,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["children"],
         "htmlTagNames": ["ul", "li"],
         "htmlParts": [],

@@ -6,7 +6,8 @@ const LazyConstructor = class {
     value = 'a';
     get el() { return __stencil_getElement(this); }
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === LazyConstructor)
+            __stencil_registerInstance(this, hostRef);
         this.changed = __stencil_createEvent(this, "changed", 7);
         if (hostRef.$hostElement$["s-ei"]) {
             this.internals = hostRef.$hostElement$["s-ei"];
@@ -44,6 +45,7 @@ const LazyConstructor = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "value",
@@ -107,7 +109,6 @@ const LazyConstructor = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": true,
         "hasLifecycle": false,
         "hasListener": false,
@@ -146,6 +147,7 @@ const LazyConstructor = class {
         "hasSignalsImport": false,
         "hasWatchCallback": false,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["key"],
         "htmlTagNames": ["div"],
         "htmlParts": [],

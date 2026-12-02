@@ -16,7 +16,8 @@ renderer.code = ({ text, lang }) => {
 marked.use({ renderer });
 export const PopMessageBubble = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopMessageBubble)
+            __stencil_registerInstance(this, hostRef);
         this.popThreadOpened = __stencil_createEvent(this, "popThreadOpened", 7);
         this.popMessageEdited = __stencil_createEvent(this, "popMessageEdited", 7);
         this.popMessageDeleted = __stencil_createEvent(this, "popMessageDeleted", 7);
@@ -228,6 +229,7 @@ export const PopMessageBubble = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "role",
@@ -757,7 +759,6 @@ export const PopMessageBubble = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": true,
         "hasLifecycle": true,
         "hasListener": false,
@@ -796,6 +797,7 @@ export const PopMessageBubble = class {
         "hasSignalsImport": false,
         "hasWatchCallback": true,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["class", "src", "alt", "innerHTML", "key", "value", "onInput", "onKeyDown", "onClick", "aria-hidden", "title", "width", "height", "viewBox", "fill", "stroke", "stroke-width", "stroke-linecap", "stroke-linejoin", "points", "x", "y", "rx", "d", "role", "aria-label", "style", "messageId", "threadCount", "threadPreview", "threadAvatarUrl", "threadLastAt", "onPopThreadOpened", "isOwn", "isAdmin", "isThread", "onPopEditRequested", "onPopDeleteRequested"],
         "htmlTagNames": ["div", "img", "span", "textarea", "button", "svg", "polyline", "rect", "path", "polygon", "pop-thread-summary", "pop-message-actions"],
         "htmlParts": [],

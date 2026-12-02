@@ -27,7 +27,8 @@ import PopAppShellStyle0 from "./ui-kit/organisms/app-shell/app-shell.css?tag=po
  */
 export class AppShell {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === AppShell)
+            __stencil_registerInstance(this, hostRef);
     }
     /** Page title rendered in the header. */
     heading;

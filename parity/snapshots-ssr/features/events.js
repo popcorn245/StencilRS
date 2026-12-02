@@ -2,7 +2,8 @@ import { registerInstance as __stencil_registerInstance, createEvent as __stenci
 import { h } from "@stencil/core/runtime/server";
 export class EventsCmp {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === EventsCmp)
+            __stencil_registerInstance(this, hostRef);
         this.valueChanged = __stencil_createEvent(this, "valueChanged", 7);
         this.custom = __stencil_createEvent(this, "my-custom-event", 7);
         this.quiet = __stencil_createEvent(this, "quiet", 0);

@@ -2,7 +2,8 @@ import { registerInstance as __stencil_registerInstance } from "@stencil/core/te
 import { Host, h } from "@stencil/core/testing";
 export const EmailColumns = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === EmailColumns)
+            __stencil_registerInstance(this, hostRef);
     }
     /** JSON stringified column definitions with widths */
     columns = '[]';
@@ -41,6 +42,7 @@ export const EmailColumns = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "columns",
@@ -88,7 +90,6 @@ export const EmailColumns = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": false,
         "hasLifecycle": false,
         "hasListener": false,
@@ -127,6 +128,7 @@ export const EmailColumns = class {
         "hasSignalsImport": false,
         "hasWatchCallback": false,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["key", "style"],
         "htmlTagNames": ["div"],
         "htmlParts": [],
