@@ -9,8 +9,10 @@ import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 
 import { Window } from 'happy-dom';
+import { build } from 'vite';
 
 import { transpile } from '../index.js';
+import stencilrs from '../vite.js';
 
 const here = (f) => pathToFileURL(join(import.meta.dirname, '..', f)).href;
 const polyfill = pathToFileURL(createRequire(import.meta.url).resolve('signal-polyfill')).href;
@@ -77,3 +79,49 @@ test('track(proto) is idempotent', async () => {
   track(proto);
   assert.equal(proto.render, patched);
 });
+
+let chromium;
+try {
+  ({ chromium } = createRequire(import.meta.url)('playwright'));
+} catch {
+  // no browser here
+}
+
+// Both runtimes, in Chromium: a production Vite build of the same component and decorator.
+for (const runtime of ['stencil', 'stencilrs']) {
+  test(`track(proto) from a field decorator re-renders in a browser build (${runtime} runtime)`, { skip: !chromium && 'playwright not installed', timeout: 120000 }, async () => {
+    const fixture = join(import.meta.dirname, 'fixtures/signals-track');
+    const result = await build({
+      root: fixture,
+      configFile: false,
+      logLevel: 'silent',
+      plugins: [stencilrs({ runtime, signals: true })],
+      build: { write: false, minify: false, lib: { entry: join(fixture, 'main.ts'), formats: ['es'], fileName: 'out' } },
+    });
+    const files = new Map([result].flat().flatMap((r) => r.output).filter((o) => o.type === 'chunk').map((o) => [`/${o.fileName}`, o.code]));
+    const browser = await chromium.launch();
+    try {
+      const page = await browser.newPage();
+      const errors = [];
+      page.on('pageerror', (e) => errors.push(e.message));
+      await page.route('http://trk.test/**', (route) => {
+        const path = new URL(route.request().url()).pathname;
+        if (path === '/') return route.fulfill({ contentType: 'text/html', body: '<!doctype html><body><trk-card></trk-card><script type="module" src="/out.js"></script>' });
+        return files.has(path) ? route.fulfill({ contentType: 'text/javascript', body: files.get(path) }) : route.fulfill({ status: 404, body: '' });
+      });
+      await page.goto('http://trk.test/');
+      const text = () => page.evaluate(() => {
+        const el = document.querySelector('trk-card');
+        return (el.shadowRoot ?? el).textContent;
+      });
+      await page.waitForFunction(() => document.querySelector('trk-card')?.textContent === 'a' || document.querySelector('trk-card')?.shadowRoot?.textContent === 'a');
+      assert.equal(await text(), 'a');
+      await page.evaluate(() => window.store.set('b'));
+      await page.waitForFunction(() => (document.querySelector('trk-card').shadowRoot ?? document.querySelector('trk-card')).textContent === 'b', null, { timeout: 5000 });
+      assert.equal(await text(), 'b');
+      assert.deepEqual(errors, []);
+    } finally {
+      await browser.close();
+    }
+  });
+}
