@@ -261,6 +261,62 @@ This is Qwik's resumability, adapted: Qwik also skips running components on load
 events. Unlike Qwik, the component's code is already loaded (9.5 KB gzip for the whole runtime, less when `runtimeFeatures` leaves parts out),
 so waking it costs a render, not a network round trip.
 
+### Lazy define: `lazyDefine: 'wake'` (opt-in, deviates from the web platform)
+
+On a resumed page, most of the load-time JavaScript is the browser upgrading every server-rendered card when
+`customElements.define` runs (500 cards: define plus constructors plus `connectedCallback`, about two thirds of the load
+script). `createRenderer(load, { lazyDefine: 'wake' })` (or per render: `render(html, { lazyDefine: 'wake' })`; both
+renderers) writes `ld="wake"` and `lt="tag1,tag2"` on the state script. `lt` lists the tags with no instance that must
+hydrate on load. The client does not call `customElements.define` for those tags; it defines a tag the first time
+something needs it:
+
+1. an event whose path contains an instance of the tag (including events replayed from before the runtime loaded, and
+   events a child emits);
+2. a template or node part the runtime renders that contains the tag;
+3. a call of `componentOnReady()`, `forceUpdate(el)` or one of the component's public methods on an instance;
+4. an element of the tag that app code connects to the document (`createElement`, `innerHTML`, `importNode`, a framework).
+
+Defining upgrades every instance of the tag at once, so the cost moves to that moment. Measured on the 500-card load
+page (median of 15 loads, desktop / mobile profile = 4x CPU, 150 ms RTT; `docs/spike-lazy-define.md`): main-thread JS
+during load 5 to 2 ms / 23 to 11 ms (Qwik 2 / 9), interactive time unchanged, first click to DOM about +4 ms desktop and
++8 ms mobile (about 55 ms against Qwik's 83 ms), next clicks unchanged. Without the option the output is byte-identical to
+before.
+
+**Recommended mode: `'wake'`.** `'idle'` (define one held-back tag per background task when the browser is idle) still works but
+does not remove work, it moves it: the load figure does not change (25 to 25 ms mobile), only the first click gets cheaper. It is
+not worth the deviations below on its own, so `'wake'` is the mode to use. Keep both off in development (hot reload expects
+the tag to be registered when the module runs).
+
+What differs from the platform while a tag is held back (everything the page can observe):
+
+- `customElements.get(tag)` is `undefined`, `customElements.whenDefined(tag)` stays pending, and `:defined` does not match its
+  instances. A rule such as `:not(:defined) { visibility: hidden }` would keep the cards hidden: the server warns once per
+  process when a `<style>` of the rendered page (component styles included) uses `:defined`. Stylesheets loaded with `<link>` are
+  not checked. Pages without such a rule are unaffected.
+- Methods before the first wake: `componentOnReady`, and the public methods of the class (every own method that is not a
+  lifecycle hook, listener, watcher or starts with `_`, so `@Method`s and also public helper methods) are installed on
+  `HTMLElement.prototype` as accessors that return a forwarding function for a held-back tag and `undefined` for every other
+  element. Calling one defines the tag, upgrades the element and calls the real method, so `await el.componentOnReady()` and
+  `await el.bump(1)` work as on a defined element and resolve after the upgrade. The accessors are removed when the tag is
+  defined. Side effects: `'bump' in anyHtmlElement` is true while the tag is held back, and assigning `el.bump = x` on another
+  element creates an own property as usual. `forceUpdate(el)` defines the tag itself.
+- Client-created instances: one `MutationObserver` on the document (childList, subtree) runs while any tag is held back and
+  defines the tag of an element that gets connected, then disconnects when nothing is held back. It is cheaper and less
+  intrusive than patching `document.createElement`/`importNode`/`innerHTML`, which would not cover the parser, a framework's
+  templates or `cloneNode`. The element is upgraded in the microtask after it is connected, not synchronously: code that
+  creates and appends an element and then reads a getter in the same task sees a plain element (methods still work, see above;
+  properties set before the upgrade are kept). An element that is only created and never connected, or created inside another
+  shadow root by code outside the runtime, is not watched. The observer starts at `DOMContentLoaded` so the parser's own
+  instances are not mistaken for new ones.
+- Property sets on an unupgraded element become an own property that the constructor captures on upgrade; getters of computed
+  properties are `undefined` before. Attribute changes made before the upgrade are replayed by the upgrade.
+- A user capture listener on `document` registered before the runtime's runs before the upgrade and sees the card without its
+  methods.
+- `whenDefined` in app code or a third-party loader hangs until a wake, so do not wait for a tag that nothing touches.
+
+It stays opt-in because of the list above. Only Chromium and happy-dom are tested for it, not Firefox or WebKit
+(the browser APIs used are standard: `MutationObserver`, `customElements.upgrade`).
+
 ## Page-load benchmark against Qwik
 
 `examples/starter/bench/load`: a page of 500 product cards, each with a like button, and a header
