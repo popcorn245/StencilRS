@@ -3,7 +3,8 @@ import { h } from "@stencil/core/runtime/client/standalone";
 import PopChipInputStyle0 from "./ui-kit/molecules/chip-input/chip-input.css?tag=pop-chip-input&encapsulation=scoped";
 export const PopChipInput = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopChipInput)
+            __stencil_registerInstance(this, hostRef);
         this.valueChanged = __stencil_createEvent(this, "valueChanged", 7);
         this.createChip = __stencil_createEvent(this, "createChip", 7);
     }

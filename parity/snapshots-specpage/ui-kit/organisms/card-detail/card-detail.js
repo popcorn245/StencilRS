@@ -3,7 +3,8 @@ import { h } from "@stencil/core/testing";
 import { CARD_CONDITIONS, formatPrice, identityParts, isResolving, parseCardModel, parseContainers, relativeTime, } from './card-detail-logic';
 export const PopCardDetail = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopCardDetail)
+            __stencil_registerInstance(this, hostRef);
         this.popCardAction = __stencil_createEvent(this, "popCardAction", 7);
         this.popCardClose = __stencil_createEvent(this, "popCardClose", 7);
     }
@@ -232,6 +233,7 @@ export const PopCardDetail = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "open",
@@ -455,7 +457,6 @@ export const PopCardDetail = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": true,
         "hasLifecycle": false,
         "hasListener": false,
@@ -494,6 +495,7 @@ export const PopCardDetail = class {
         "hasSignalsImport": false,
         "hasWatchCallback": true,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["class", "src", "alt", "loading", "aria-hidden", "type", "aria-pressed", "aria-label", "title", "onClick", "role", "disabled", "onChange", "value", "selected", "name", "aria-live", "aria-expanded", "key", "open", "sheetTitle", "onPopClose", "ref", "confirmTitle", "message", "confirmLabel", "danger"],
         "htmlTagNames": ["div", "img", "button", "h3", "span", "label", "select", "option", "pop-icon", "slot", "pop-bottom-sheet", "pop-confirm-dialog"],
         "htmlParts": [],

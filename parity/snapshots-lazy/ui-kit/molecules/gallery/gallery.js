@@ -3,7 +3,8 @@ import { h } from "@stencil/core/runtime/client/standalone";
 import PopGalleryStyle0 from "./ui-kit/molecules/gallery/gallery.css?tag=pop-gallery";
 export const PopGallery = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopGallery)
+            __stencil_registerInstance(this, hostRef);
     }
     get el() { return __stencil_getElement(this); }
     /** When true, starts collapsed. Click the strip to expand. */

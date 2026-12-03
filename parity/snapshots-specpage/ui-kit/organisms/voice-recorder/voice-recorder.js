@@ -2,7 +2,8 @@ import { registerInstance as __stencil_registerInstance, createEvent as __stenci
 import { h } from "@stencil/core/testing";
 export const PopVoiceRecorder = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopVoiceRecorder)
+            __stencil_registerInstance(this, hostRef);
         this.recordingComplete = __stencil_createEvent(this, "recordingComplete", 7);
         this.recordingCancel = __stencil_createEvent(this, "recordingCancel", 7);
     }
@@ -247,6 +248,7 @@ export const PopVoiceRecorder = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "mode",
@@ -405,7 +407,6 @@ export const PopVoiceRecorder = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": true,
-        "hasElement": false,
         "hasEvent": true,
         "hasLifecycle": true,
         "hasListener": false,
@@ -444,6 +445,7 @@ export const PopVoiceRecorder = class {
         "hasSignalsImport": false,
         "hasWatchCallback": true,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["class", "onClick", "title", "type", "aria-hidden", "key", "style", "viewBox", "width", "height", "id", "x1", "y1", "x2", "y2", "offset", "stop-color", "cx", "cy", "r", "stroke", "stroke-dasharray", "stroke-dashoffset", "transform"],
         "htmlTagNames": ["div", "button", "svg", "defs", "lineargradient", "stop", "circle"],
         "htmlParts": [],

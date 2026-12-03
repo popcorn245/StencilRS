@@ -4,7 +4,7 @@ import { NotExported } from './bases/plain-base';
 import { byReference } from './bases/factories';
 const CmpExtendsMissing = class extends Mixin(NotExported, byReference) {
     constructor(registerHost) {
-        super();
+        super(...arguments);
         if (registerHost !== false) {
             this.__registerHost();
         }

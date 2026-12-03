@@ -3,7 +3,8 @@ import { Host, h } from "@stencil/core/runtime/server";
 import PopSearchStyle0 from "./ui-kit/organisms/search/pop-search.css?tag=pop-search&encapsulation=shadow";
 export class PopSearch {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopSearch)
+            __stencil_registerInstance(this, hostRef);
         this.queryChange = __stencil_createEvent(this, "queryChange", 7);
         this.resultSelect = __stencil_createEvent(this, "resultSelect", 7);
         this.agentQuery = __stencil_createEvent(this, "agentQuery", 7);

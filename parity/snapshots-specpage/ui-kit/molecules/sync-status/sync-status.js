@@ -2,7 +2,8 @@ import { registerInstance as __stencil_registerInstance, createEvent as __stenci
 import { h } from "@stencil/core/testing";
 export const PopSyncStatus = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopSyncStatus)
+            __stencil_registerInstance(this, hostRef);
         this.popRefresh = __stencil_createEvent(this, "popRefresh", 7);
     }
     /** Last successful fetch time — epoch ms or an ISO string. */
@@ -100,6 +101,7 @@ export const PopSyncStatus = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "syncedAt",
@@ -238,7 +240,6 @@ export const PopSyncStatus = class {
         "hasConnectedCallbackFn": true,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": true,
-        "hasElement": false,
         "hasEvent": true,
         "hasLifecycle": true,
         "hasListener": false,
@@ -277,6 +278,7 @@ export const PopSyncStatus = class {
         "hasSignalsImport": false,
         "hasWatchCallback": false,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["class", "title", "name", "aria-hidden", "type", "aria-label", "disabled", "onClick"],
         "htmlTagNames": ["span", "ion-icon", "button", "div"],
         "htmlParts": [],

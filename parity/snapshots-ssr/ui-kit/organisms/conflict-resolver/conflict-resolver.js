@@ -3,7 +3,8 @@ import { h } from "@stencil/core/runtime/server";
 import PopConflictResolverStyle0 from "./ui-kit/organisms/conflict-resolver/conflict-resolver.css?tag=pop-conflict-resolver&encapsulation=scoped";
 export class PopConflictResolver {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopConflictResolver)
+            __stencil_registerInstance(this, hostRef);
         this.resolve = __stencil_createEvent(this, "resolve", 7);
         this.dismissConflict = __stencil_createEvent(this, "dismissConflict", 7);
     }

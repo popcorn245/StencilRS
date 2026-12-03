@@ -3,7 +3,8 @@ import { h } from "@stencil/core/runtime/client/standalone";
 import PopAiChatStyle0 from "./ui-kit/organisms/ai-chat/ai-chat.css?tag=pop-ai-chat&encapsulation=scoped";
 export const PopAiChat = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopAiChat)
+            __stencil_registerInstance(this, hostRef);
         this.popMessageSent = __stencil_createEvent(this, "popMessageSent", 7);
         this.popResponseComplete = __stencil_createEvent(this, "popResponseComplete", 7);
         this.popError = __stencil_createEvent(this, "popError", 7);

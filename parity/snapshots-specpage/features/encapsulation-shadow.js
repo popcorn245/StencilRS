@@ -2,7 +2,8 @@ import { registerInstance as __stencil_registerInstance } from "@stencil/core/te
 import { h } from "@stencil/core/testing";
 export const ShadowCmp = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === ShadowCmp)
+            __stencil_registerInstance(this, hostRef);
     }
     render() {
         return h("slot", { key: '0' });
@@ -21,6 +22,7 @@ export const ShadowCmp = class {
         "shadowSerializable": false,
         "shadowMode": "open",
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [],
         "virtualProperties": [],
@@ -47,7 +49,6 @@ export const ShadowCmp = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": false,
         "hasLifecycle": false,
         "hasListener": false,
@@ -86,6 +87,7 @@ export const ShadowCmp = class {
         "hasSignalsImport": false,
         "hasWatchCallback": false,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["key"],
         "htmlTagNames": ["slot"],
         "htmlParts": [],

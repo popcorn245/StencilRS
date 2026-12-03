@@ -2,7 +2,8 @@ import { registerInstance as __stencil_registerInstance } from "@stencil/core/te
 import { h, Host } from "@stencil/core/testing";
 export const CellOutput = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === CellOutput)
+            __stencil_registerInstance(this, hostRef);
     }
     /** Cell run status. */
     status = 'idle';
@@ -96,6 +97,7 @@ export const CellOutput = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "status",
@@ -228,7 +230,6 @@ export const CellOutput = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": false,
         "hasLifecycle": false,
         "hasListener": false,
@@ -267,6 +268,7 @@ export const CellOutput = class {
         "hasSignalsImport": false,
         "hasWatchCallback": false,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["key", "class", "sandbox", "srcdoc", "title", "loading", "aria-hidden", "name", "role", "aria-label", "aria-busy", "aria-live", "aria-atomic"],
         "htmlTagNames": ["iframe", "div", "span", "pop-brand-icon", "details", "summary", "pre"],
         "htmlParts": [],

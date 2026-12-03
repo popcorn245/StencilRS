@@ -2,7 +2,8 @@ import { registerInstance as __stencil_registerInstance, createEvent as __stenci
 import { h } from "@stencil/core/testing";
 export const PopFilePreview = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopFilePreview)
+            __stencil_registerInstance(this, hostRef);
         this.popFileRemove = __stencil_createEvent(this, "popFileRemove", 7);
     }
     /** JSON array of {name, url, type} objects */
@@ -38,6 +39,7 @@ export const PopFilePreview = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "files",
@@ -111,7 +113,6 @@ export const PopFilePreview = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": true,
         "hasLifecycle": false,
         "hasListener": false,
@@ -150,6 +151,7 @@ export const PopFilePreview = class {
         "hasSignalsImport": false,
         "hasWatchCallback": false,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["class", "key", "src", "alt", "onClick"],
         "htmlTagNames": ["div", "img", "button"],
         "htmlParts": [],

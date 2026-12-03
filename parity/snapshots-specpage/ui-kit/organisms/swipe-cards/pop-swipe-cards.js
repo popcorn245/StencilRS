@@ -2,7 +2,8 @@ import { registerInstance as __stencil_registerInstance, createEvent as __stenci
 import { Host, h } from "@stencil/core/testing";
 export const PopSwipeCards = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopSwipeCards)
+            __stencil_registerInstance(this, hostRef);
         this.popSwipeYes = __stencil_createEvent(this, "popSwipeYes", 7);
         this.popSwipeNo = __stencil_createEvent(this, "popSwipeNo", 7);
     }
@@ -210,6 +211,7 @@ export const PopSwipeCards = class {
         "shadowSerializable": false,
         "shadowMode": "open",
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "hideControls",
@@ -383,7 +385,6 @@ export const PopSwipeCards = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": true,
         "hasLifecycle": true,
         "hasListener": false,
@@ -422,6 +423,7 @@ export const PopSwipeCards = class {
         "hasSignalsImport": false,
         "hasWatchCallback": false,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["key", "class", "ref", "onPointerDown", "onPointerMove", "onPointerUp", "onPointerCancel", "onSlotchange", "part", "onClick", "aria-label", "width", "height", "viewBox", "fill", "stroke", "stroke-width", "stroke-linecap", "stroke-linejoin", "d"],
         "htmlTagNames": ["div", "slot", "button", "svg", "path"],
         "htmlParts": ["controls"],

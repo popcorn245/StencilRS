@@ -2,7 +2,8 @@ import { registerInstance as __stencil_registerInstance } from "@stencil/core/te
 import { h, Host } from "@stencil/core/testing";
 export const PopSkeleton = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopSkeleton)
+            __stencil_registerInstance(this, hostRef);
     }
     /** Width (any CSS length). Ignored when `circle`. Default 100%. */
     w;
@@ -34,6 +35,7 @@ export const PopSkeleton = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "w",
@@ -154,7 +156,6 @@ export const PopSkeleton = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": false,
         "hasLifecycle": false,
         "hasListener": false,
@@ -193,6 +194,7 @@ export const PopSkeleton = class {
         "hasSignalsImport": false,
         "hasWatchCallback": false,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["key", "class", "aria-hidden", "style"],
         "htmlTagNames": [],
         "htmlParts": [],

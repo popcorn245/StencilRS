@@ -12,7 +12,8 @@ var Index;
 })(Index || (Index = {}));
 export const WatchConstNumber = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === WatchConstNumber)
+            __stencil_registerInstance(this, hostRef);
     }
     value;
     onSeven() { }
@@ -23,15 +24,6 @@ export const WatchConstNumber = class {
         return h("div", { key: '0' });
     }
     static get watchers() { return {
-        "[object Object]": [{
-                "onSeven": 0
-            }, {
-                "onMore": 0
-            }, {
-                "onMore": 0
-            }, {
-                "onShifted": 0
-            }],
         "value": [{
                 "onValue": 0
             }]

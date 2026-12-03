@@ -3,7 +3,8 @@ import { h } from "@stencil/core/runtime/client/standalone";
 import PopNoteListStyle0 from "./ui-kit/organisms/note-list/note-list.css?tag=pop-note-list&encapsulation=scoped";
 export const PopNoteList = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopNoteList)
+            __stencil_registerInstance(this, hostRef);
         this.noteSelect = __stencil_createEvent(this, "noteSelect", 7);
         this.notePin = __stencil_createEvent(this, "notePin", 7);
     }

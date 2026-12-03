@@ -12,7 +12,7 @@ test('componentExport picks the output', () => {
   assert.match(transpile(source, options).code, /defineCustomElement\(CmpA/);
   assert.match(transpile(source, { ...options, componentExport: 'module' }).code, /export const CmpA = class extends HTMLElement[\s\S]*proxyCustomElement\(CmpA/);
   const lazy = transpile(source, { ...options, componentExport: 'lazy' }).code;
-  assert.match(lazy, /export const CmpA = class \{\s*constructor\(hostRef\) \{\s*__stencil_registerInstance\(this, hostRef\)/);
+  assert.match(lazy, /export const CmpA = class \{\s*constructor\(hostRef\) \{\s*if \(new\.target === CmpA\) __stencil_registerInstance\(this, hostRef\)/);
 });
 
 test('componentExport: null is the lazy output, as in Stencil', () => {

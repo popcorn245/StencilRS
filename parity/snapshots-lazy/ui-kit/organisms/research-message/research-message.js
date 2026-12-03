@@ -4,7 +4,8 @@ import { marked } from 'marked';
 import PopResearchMessageStyle0 from "./ui-kit/organisms/research-message/research-message.css?tag=pop-research-message&encapsulation=scoped";
 export const PopResearchMessage = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopResearchMessage)
+            __stencil_registerInstance(this, hostRef);
     }
     /** Who sent the message */
     role = 'user';

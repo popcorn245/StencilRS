@@ -1,6 +1,5 @@
 /** A decorated base class: every member decorator, plus lifecycle. */
 export class BaseProps {
-    el;
     /** Shown before the name. */
     greeting = 'Hello';
     size = 'small';

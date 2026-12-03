@@ -17,7 +17,8 @@ var Index;
 })(Index || (Index = {}));
 export class ComputedNames {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === ComputedNames)
+            __stencil_registerInstance(this, hostRef);
     }
     [FIRST];
     [Names.Last] = 'x';

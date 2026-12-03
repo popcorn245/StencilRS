@@ -2,7 +2,8 @@ import { registerInstance as __stencil_registerInstance } from "@stencil/core/te
 import { h } from "@stencil/core/testing";
 export const PropsGetterSetter = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PropsGetterSetter)
+            __stencil_registerInstance(this, hostRef);
     }
     _value = 'initial';
     _count = 0;
@@ -31,6 +32,7 @@ export const PropsGetterSetter = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "value",
@@ -99,7 +101,6 @@ export const PropsGetterSetter = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": false,
         "hasLifecycle": false,
         "hasListener": false,
@@ -138,6 +139,7 @@ export const PropsGetterSetter = class {
         "hasSignalsImport": false,
         "hasWatchCallback": false,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["key"],
         "htmlTagNames": ["div"],
         "htmlParts": [],

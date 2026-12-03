@@ -4,7 +4,8 @@ import { clampNumber, DEPTH_STOPS, DEPTH_PRESET_SOURCES, depthStopFromValues, de
 import PopFieldStyle0 from "./ui-kit/molecules/field/field.css?tag=pop-field&encapsulation=scoped";
 export const PopField = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopField)
+            __stencil_registerInstance(this, hostRef);
         this.valueChange = __stencil_createEvent(this, "valueChange", 7);
     }
     get el() { return __stencil_getElement(this); }

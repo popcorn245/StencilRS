@@ -2,7 +2,8 @@ import { registerInstance as __stencil_registerInstance, createEvent as __stenci
 import { h } from "@stencil/core/testing";
 export const PopMessage = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopMessage)
+            __stencil_registerInstance(this, hostRef);
         this.popThreadOpened = __stencil_createEvent(this, "popThreadOpened", 7);
         this.popMessageEdited = __stencil_createEvent(this, "popMessageEdited", 7);
         this.popMessageDeleted = __stencil_createEvent(this, "popMessageDeleted", 7);
@@ -201,6 +202,7 @@ export const PopMessage = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "message",
@@ -379,7 +381,6 @@ export const PopMessage = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": true,
         "hasLifecycle": true,
         "hasListener": false,
@@ -418,6 +419,7 @@ export const PopMessage = class {
         "hasSignalsImport": false,
         "hasWatchCallback": true,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["class", "key", "src", "alt", "style", "onError", "value", "onInput", "onKeyDown", "onClick", "title", "xmlns", "width", "height", "viewBox", "d", "points"],
         "htmlTagNames": ["div", "img", "span", "textarea", "button", "svg", "path", "polygon"],
         "htmlParts": [],

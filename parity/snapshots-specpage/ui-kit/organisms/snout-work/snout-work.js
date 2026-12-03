@@ -4,7 +4,8 @@ import { SNOUT_LOGO_SVG, verbsForTask, statusChip, prChips, commandsByTask, filt
 import { filterTasks, tabCounts, needsReviewerCount, filterOptions, issueGroups, STATUS_CHOICES, EMPTY_FILTERS, } from './snout-search';
 export const PopSnoutWork = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopSnoutWork)
+            __stencil_registerInstance(this, hostRef);
         this.popTabChange = __stencil_createEvent(this, "popTabChange", 7);
         this.popAutoAccept = __stencil_createEvent(this, "popAutoAccept", 7);
         this.popRefresh = __stencil_createEvent(this, "popRefresh", 7);
@@ -417,6 +418,7 @@ export const PopSnoutWork = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "tasks",
@@ -945,7 +947,6 @@ export const PopSnoutWork = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": true,
         "hasLifecycle": false,
         "hasListener": false,
@@ -984,6 +985,7 @@ export const PopSnoutWork = class {
         "hasSignalsImport": false,
         "hasWatchCallback": true,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["class", "title", "label", "checked", "onPopChange", "innerHTML", "bare", "syncedAt", "loading", "onPopRefresh", "compact", "tabs", "activeTab", "onPopTabChange", "value", "placeholder", "filters", "views", "show-clear", "onSearchChange", "onFilterChange", "onClearFilters", "slot", "type", "aria-pressed", "onClick", "name", "aria-hidden", "key", "aria-expanded", "aria-label", "circle", "h", "w", "radius", "aria-haspopup", "role", "aria-selected", "href", "target", "rel", "disabled", "onInput", "onKeyDown", "state", "errorLabel", "retryLabel", "onPopRetry", "aria-busy"],
         "htmlTagNames": ["label", "span", "pop-switch", "div", "pop-sync-status", "pop-tab-bar", "pop-list-filter-sort", "button", "pop-icon", "pop-skeleton", "a", "pre", "input", "ul", "li", "p", "section", "pop-async-view"],
         "htmlParts": [],

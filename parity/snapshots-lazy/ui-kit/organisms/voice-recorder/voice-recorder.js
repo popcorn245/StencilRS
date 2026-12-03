@@ -3,7 +3,8 @@ import { h } from "@stencil/core/runtime/client/standalone";
 import PopVoiceRecorderStyle0 from "./ui-kit/organisms/voice-recorder/voice-recorder.css?tag=pop-voice-recorder&encapsulation=scoped";
 export const PopVoiceRecorder = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopVoiceRecorder)
+            __stencil_registerInstance(this, hostRef);
         this.recordingComplete = __stencil_createEvent(this, "recordingComplete", 7);
         this.recordingCancel = __stencil_createEvent(this, "recordingCancel", 7);
     }

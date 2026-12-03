@@ -4,7 +4,8 @@ import PopThreadSearchStyle0 from "./ui-kit/organisms/thread-search/thread-searc
 const EMPTY_ACTIVE = { cardType: [], sourcePanel: [] };
 export const PopThreadSearch = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopThreadSearch)
+            __stencil_registerInstance(this, hostRef);
         this.popSearch = __stencil_createEvent(this, "popSearch", 7);
         this.popResultOpen = __stencil_createEvent(this, "popResultOpen", 7);
     }

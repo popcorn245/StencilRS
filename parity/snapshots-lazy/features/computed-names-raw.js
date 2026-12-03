@@ -4,7 +4,8 @@ const EV = 'ping';
 let KEY = 'value';
 export const ComputedNamesRaw = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === ComputedNamesRaw)
+            __stencil_registerInstance(this, hostRef);
     }
     [KEY];
     [EV + 'Changed']() { }

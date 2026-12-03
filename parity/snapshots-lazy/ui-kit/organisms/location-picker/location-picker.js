@@ -3,7 +3,8 @@ import { h } from "@stencil/core/runtime/client/standalone";
 import PopLocationPickerStyle0 from "./ui-kit/organisms/location-picker/location-picker.css?tag=pop-location-picker&encapsulation=scoped";
 export const PopLocationPicker = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopLocationPicker)
+            __stencil_registerInstance(this, hostRef);
         this.locationChange = __stencil_createEvent(this, "locationChange", 7);
         this.spaceValueChanged = __stencil_createEvent(this, "spaceValueChanged", 7);
         this.spaceCreateRequested = __stencil_createEvent(this, "spaceCreateRequested", 7);

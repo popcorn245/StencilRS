@@ -3,7 +3,8 @@ import { h } from "@stencil/core/runtime/server";
 /** Custom prop ↔ attribute translation. */
 export class SerializersCmp {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === SerializersCmp)
+            __stencil_registerInstance(this, hostRef);
     }
     when = new Date(0);
     tags = [];

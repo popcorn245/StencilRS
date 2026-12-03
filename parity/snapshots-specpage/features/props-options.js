@@ -2,7 +2,8 @@ import { registerInstance as __stencil_registerInstance } from "@stencil/core/te
 import { h } from "@stencil/core/testing";
 export const PropsOptions = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PropsOptions)
+            __stencil_registerInstance(this, hostRef);
     }
     reflected;
     mutated;
@@ -32,6 +33,7 @@ export const PropsOptions = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "reflected",
@@ -141,7 +143,7 @@ export const PropsOptions = class {
             }, {
                 "name": "noAttribute",
                 "type": "string",
-                "attribute": "no-attribute",
+                "attribute": undefined,
                 "reflect": false,
                 "mutable": false,
                 "required": false,
@@ -310,7 +312,6 @@ export const PropsOptions = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": false,
         "hasLifecycle": false,
         "hasListener": false,
@@ -349,6 +350,7 @@ export const PropsOptions = class {
         "hasSignalsImport": false,
         "hasWatchCallback": false,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["key"],
         "htmlTagNames": ["div"],
         "htmlParts": [],

@@ -279,16 +279,21 @@ pub fn analyze_program<'s>(
     };
     others.visit_program(program);
 
-    // A thrown error fails the whole transform: no components, only that message.
+    // A thrown error fails the class (`convertDecoratorsToStatic` catches it per class): no
+    // components, the file's other diagnostics kept, and the message added unless already there.
     if let Some(message) = ctx.thrown {
-        return Analysis {
-            components: Vec::new(),
-            diagnostics: vec![Diagnostic {
+        let mut diagnostics = ctx.diagnostics;
+        if !diagnostics.iter().any(|d| d.message == message) {
+            diagnostics.push(Diagnostic {
                 level: Level::Error,
                 message,
                 start: 0,
                 end: 0,
-            }],
+            });
+        }
+        return Analysis {
+            components: Vec::new(),
+            diagnostics,
             failed: true,
         };
     }
@@ -550,6 +555,10 @@ fn analyze_class(
                 |w| w.method_name.clone(),
             );
             cmp.class_methods.extend(parent.class_methods);
+            // `elementRef ??= parentMeta.elementRef`: the class's own, else the nearest ancestor's.
+            if cmp.element_ref.is_none() {
+                cmp.element_ref = parent.element_ref;
+            }
         }
         cmp.base_class_files = found.files;
     }
@@ -602,8 +611,51 @@ pub(crate) fn foreign_class_members<'s>(
     members
 }
 
+/// `validateComputedMemberNames` (`validate-computed-names.ts`): a computed name on `@Element`,
+/// `@Event`, `@Listen`, `@Method` or `@Watch` is an error; on `@Prop`, `@State` or
+/// `@AttachInternals` it must resolve to a literal.
+fn validate_computed_names(ctx: &mut Ctx, class: &Class, locals: &Locals) {
+    const NO_COMPUTED_NAME: [&str; 5] = ["Element", "Event", "Listen", "Method", "Watch"];
+    const RESOLVED_COMPUTED_NAME: [&str; 3] = ["Prop", "State", "AttachInternals"];
+    for el in &class.body.body {
+        let (decorators, key, computed) = match el {
+            ClassElement::PropertyDefinition(p) => (&p.decorators, &p.key, p.computed),
+            ClassElement::MethodDefinition(m) => (&m.decorators, &m.key, m.computed),
+            ClassElement::AccessorProperty(a) => (&a.decorators, &a.key, a.computed),
+            _ => continue,
+        };
+        if !computed || decorators.is_empty() {
+            continue;
+        }
+        let uses = |list: &[&'static str]| {
+            list.iter()
+                .copied()
+                .find(|dec| !decorator_calls(decorators, &ctx.name(dec)).is_empty())
+        };
+        let text = computed_key_text(key, ctx.source);
+        if let Some(dec) = uses(&NO_COMPUTED_NAME) {
+            ctx.push(
+                Level::Error,
+                format!("@{dec}() does not support a computed member name (`{text}`). Use a plain name."),
+                key.span(),
+            );
+            continue;
+        }
+        if let Some(dec) = uses(&RESOLVED_COMPUTED_NAME) {
+            if key.as_expression().and_then(|e| literal(e, locals)).is_none() {
+                ctx.push(
+                    Level::Error,
+                    format!("The computed name `{text}` of this @{dec}() can't be resolved at compile time. Use a `const` string or enum member."),
+                    key.span(),
+                );
+            }
+        }
+    }
+}
+
 fn class_members(ctx: &mut Ctx, class: &Class, locals: &Locals) -> Members {
     locals.enter_class(class.id.as_ref().map(|id| id.name.as_str()));
+    validate_computed_names(ctx, class, locals);
     let mut cmp = Members {
         properties: Vec::new(),
         states: Vec::new(),
@@ -966,7 +1018,7 @@ fn class_members(ctx: &mut Ctx, class: &Class, locals: &Locals) -> Members {
                     }
                     for call in decorator_calls(&m.decorators, &watch_n) {
                         let arg = ctx.arg(call, 0, locals);
-                        if let Some(prop_name) = watch_key(ctx, arg) {
+                        if let Some(prop_name) = watch_key(ctx, arg, call.span) {
                             cmp.watchers.push(WatcherMeta {
                                 prop_name,
                                 method_name: name.clone(),
@@ -976,11 +1028,11 @@ fn class_members(ctx: &mut Ctx, class: &Class, locals: &Locals) -> Members {
                     for call in decorator_calls(&m.decorators, &listen_n) {
                         let event = match ctx.arg(call, 0, locals) {
                             Some(Value::String(event)) => event,
-                            Some(Value::Number(_)) => {
-                                ctx.throw("TypeError: listenText.split is not a function");
+                            Some(other) => {
+                                ctx.push(Level::Error, format!("@Listen() expects an event name as a string, received {}.", json_stringify(&other)), call.span);
                                 continue;
                             }
-                            _ => continue,
+                            None => continue,
                         };
                         if event.split(',').count() > 1 {
                             ctx.push(Level::Error, "Please use multiple @Listen() decorators instead of comma-separated names.", call.span);
@@ -1067,7 +1119,7 @@ fn translators(
         };
         for call in decorator_calls(&m.decorators, &local) {
             let arg = ctx.arg(call, 0, locals);
-            if let Some(prop_name) = watch_key(ctx, arg) {
+            if let Some(prop_name) = serializer_key(ctx, arg) {
                 if props.contains(&prop_name) {
                     out.push(WatcherMeta {
                         prop_name,
@@ -1264,6 +1316,15 @@ fn component_options(
         Some("scoped") => Encapsulation::Scoped,
         _ => Encapsulation::None,
     };
+    // `validateComponent`: a `referenceTarget` that is set must be a non-empty string.
+    if encapsulation == Encapsulation::Shadow {
+        if let Some(target) = opts.pointer("/encapsulation/referenceTarget") {
+            if !target.as_str().is_some_and(|t| !t.trim().is_empty()) {
+                ctx.push(Level::Error, "The \"referenceTarget\" option must be a non-empty string matching the id of an element in the component's shadow root.", call.span);
+                return None;
+            }
+        }
+    }
 
     let style_urls = style_url_modes(&opts)
         .into_iter()
@@ -1407,14 +1468,14 @@ fn build_prop(
     // known, it reflects, or it has a deserializer. `parseStaticProps` defaults reflect to false.
     let reflect = (prop_type != PropType::Unknown || serialized)
         && opt_bool(opts, "reflect").unwrap_or(serialized);
-    let attribute = (prop_type != PropType::Unknown || reflect || deserialized).then(|| match opts
-        .as_ref()
-        .and_then(|o| o.get("attribute"))
-    {
-        // `attribute: null` never reaches here as null (see eval.rs), so this is the only branch.
-        Some(Value::String(a)) if !a.trim().is_empty() => a.trim().to_lowercase(),
-        _ => to_dash_case(&name),
-    });
+    // `getAttributeName`: `attribute: null` means no attribute.
+    let attribute = (prop_type != PropType::Unknown || reflect || deserialized)
+        .then(|| match opts.as_ref().and_then(|o| o.get("attribute")) {
+            Some(Value::Null) => None,
+            Some(Value::String(a)) if !a.trim().is_empty() => Some(a.trim().to_lowercase()),
+            _ => Some(to_dash_case(&name)),
+        })
+        .flatten();
 
     PropMeta {
         required: definite && name != "mode",
@@ -1437,7 +1498,7 @@ fn build_prop(
 }
 
 /// What TypeScript's `createNumericLiteral` throws for a negative number.
-pub(crate) const NEGATIVE_NUMBER_ERROR: &str = "Error: Debug Failure. False expression: Negative numbers should be created in combination with createPrefixUnaryExpression";
+pub(crate) const NEGATIVE_NUMBER_ERROR: &str = "Debug Failure. False expression: Negative numbers should be created in combination with createPrefixUnaryExpression";
 
 /// The `@Method` return check (`method-decorator.ts:82-97`), as the single-file program sees
 /// it: without the lib, `Promise` is unresolved, so only a written `Promise<...>` annotation
@@ -1450,6 +1511,10 @@ fn check_method(ctx: &mut Ctx, m: &MethodDefinition, name: &str, full_program: b
         Some(TSAccessibility::Private | TSAccessibility::Protected)
     ) {
         ctx.push(Level::Error, "Methods decorated with the @Method() decorator cannot be \"private\" nor \"protected\". More info: https://stenciljs.com/docs/methods", m.span);
+    }
+    // `isAsync`: an `async` method is never checked, whatever its annotation says.
+    if m.value.r#async {
+        return;
     }
     let returns = match &m.value.return_type {
         Some(t) => match &t.type_annotation {
@@ -1598,10 +1663,10 @@ pub(crate) fn returns_value(func: &Function) -> bool {
     finder.0
 }
 
-/// The key a `@Watch()` (or serializer) argument becomes. A number goes through as a numeric
-/// literal node, which the generated object turns into `"[object Object]"`; a negative one
-/// fails TypeScript's `createNumericLiteral` assertion.
-fn watch_key(ctx: &mut Ctx, arg: Option<Value>) -> Option<String> {
+/// The key a serializer argument becomes. A number goes through as a numeric literal node,
+/// which the generated object turns into `"[object Object]"`; a negative one fails
+/// TypeScript's `createNumericLiteral` assertion.
+fn serializer_key(ctx: &mut Ctx, arg: Option<Value>) -> Option<String> {
     match arg? {
         Value::String(s) => Some(s),
         Value::Number(n) if n.as_f64().is_some_and(|n| n < 0.0) => {
@@ -1610,6 +1675,36 @@ fn watch_key(ctx: &mut Ctx, arg: Option<Value>) -> Option<String> {
         }
         Value::Number(_) => Some("[object Object]".into()),
         _ => None,
+    }
+}
+
+/// The key a `@Watch()` argument becomes: anything but a string is an error, and no watcher.
+fn watch_key(ctx: &mut Ctx, arg: Option<Value>, span: Span) -> Option<String> {
+    match arg? {
+        Value::String(s) => Some(s),
+        other => {
+            ctx.push(
+                Level::Error,
+                format!(
+                    "@Watch() expects the name of a member as a string, received {}.",
+                    json_stringify(&other)
+                ),
+                span,
+            );
+            None
+        }
+    }
+}
+
+/// `JSON.stringify` of a decorator argument, for a diagnostic.
+fn json_stringify(v: &Value) -> String {
+    match v {
+        // serde prints integral floats as `7.0`; JS prints `7`.
+        Value::Number(n) => match n.as_f64() {
+            Some(f) if f.fract() == 0.0 && f.abs() < 1e21 => format!("{}", f as i64),
+            _ => n.to_string(),
+        },
+        other => other.to_string(),
     }
 }
 

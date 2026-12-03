@@ -2,7 +2,8 @@ import { registerInstance as __stencil_registerInstance } from "@stencil/core/ru
 import { h } from "@stencil/core/runtime/server";
 export class GlobalStyleCmp {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === GlobalStyleCmp)
+            __stencil_registerInstance(this, hostRef);
     }
     render() {
         return h("div", { key: '0' }, "global");

@@ -5,7 +5,8 @@ import ValheimWarriorsStyle1 from "./ui-kit/organisms/valheim-warriors/valheim-w
 const RUNES = ['ᚦ', 'ᛗ', 'ᚱ', 'ᛖ', 'ᚨ', 'ᛟ', 'ᚹ', 'ᛒ', 'ᚴ', 'ᛚ'];
 export const ValheimWarriors = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === ValheimWarriors)
+            __stencil_registerInstance(this, hostRef);
         this.valheimServerAction = __stencil_createEvent(this, "valheimServerAction", 7);
     }
     /** JSON array of ValheimWarrior. */

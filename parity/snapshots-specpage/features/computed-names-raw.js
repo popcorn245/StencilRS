@@ -4,7 +4,8 @@ const EV = 'ping';
 let KEY = 'value';
 export const ComputedNamesRaw = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === ComputedNamesRaw)
+            __stencil_registerInstance(this, hostRef);
     }
     [KEY];
     [EV + 'Changed']() { }
@@ -25,6 +26,7 @@ export const ComputedNamesRaw = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "[KEY]",
@@ -82,7 +84,6 @@ export const ComputedNamesRaw = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": false,
         "hasLifecycle": false,
         "hasListener": true,
@@ -121,6 +122,7 @@ export const ComputedNamesRaw = class {
         "hasSignalsImport": false,
         "hasWatchCallback": true,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["key"],
         "htmlTagNames": ["div"],
         "htmlParts": [],

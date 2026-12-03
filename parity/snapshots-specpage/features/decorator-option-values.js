@@ -3,7 +3,8 @@ import { h } from "@stencil/core/testing";
 const NAME = 'from-const';
 export const DecoratorOptionValues = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === DecoratorOptionValues)
+            __stencil_registerInstance(this, hostRef);
         this.identifierEvent = __stencil_createEvent(this, "identifierEvent", 7);
     }
     nullAttribute;
@@ -28,11 +29,12 @@ export const DecoratorOptionValues = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "nullAttribute",
                 "type": "string",
-                "attribute": "null-attribute",
+                "attribute": undefined,
                 "reflect": false,
                 "mutable": false,
                 "required": false,
@@ -175,7 +177,6 @@ export const DecoratorOptionValues = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": true,
         "hasLifecycle": false,
         "hasListener": false,
@@ -214,6 +215,7 @@ export const DecoratorOptionValues = class {
         "hasSignalsImport": false,
         "hasWatchCallback": false,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["key"],
         "htmlTagNames": ["div"],
         "htmlParts": [],

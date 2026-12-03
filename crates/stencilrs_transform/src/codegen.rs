@@ -86,6 +86,10 @@ pub enum ComponentMetadata {
     None,
     /// `static get COMPILER_META()`: the metadata `newSpecPage` registers components with.
     CompilerStatic,
+    /// The same metadata, but beside the code instead of in it: the code is what `None` generates, and `Generated::meta` has each
+    /// component's `static get COMPILER_META()` member text. One analysis and one generation, for a caller (the Vite plugin's flag scan)
+    /// that needs the metadata of the very module it compiles.
+    Result,
 }
 
 #[derive(Debug, Clone)]
@@ -125,6 +129,10 @@ pub struct CodegenOptions2 {
 pub struct Generated {
     pub code: String,
     pub map: Option<String>,
+    /// `ComponentMetadata::Result`: the `COMPILER_META` getter of each component, in class order.
+    pub meta: Vec<String>,
+    /// What `meta` is built from, per component class: its name, `has_modern_property_decls`, `has_heritage`.
+    pub(crate) meta_inputs: Vec<(String, bool, bool)>,
 }
 
 const KEEP_IMPORTS: [&str; 24] = [
@@ -214,6 +222,24 @@ pub fn generate(
     if opts.component_metadata == ComponentMetadata::None {
         return generate_pass(program, source, components, opts, None);
     }
+    if opts.component_metadata == ComponentMetadata::Result {
+        // The code is the plain pass; the facts about its `h()` calls are read off it, and the getters made from them.
+        let mut generated = generate_pass(program, source, components, opts, None)?;
+        for (name, has_modern_property_decls, has_heritage) in std::mem::take(&mut generated.meta_inputs) {
+            let Some(cmp) = components.iter().find(|c| c.component_class_name == name) else {
+                continue;
+            };
+            let vdom = scan_vdom(&generated.code, &name);
+            generated.meta.push(compiler_meta::getter(&MetaInput {
+                cmp,
+                vdom: &vdom,
+                file: &opts.file,
+                has_modern_property_decls,
+                has_heritage,
+            }));
+        }
+        return Ok(generated);
+    }
     // The metadata holds facts about the vdom calls, which Stencil reads off the `h()` calls its
     // JSX transform wrote. So: generate once, read those calls from the output, then again with
     // the metadata in the class.
@@ -264,6 +290,7 @@ fn generate_pass(
         .unwrap_or_else(|| "Component".into());
     let is_custom = |d: &Decorator| is_custom_decorator(d, &remove_decorators, &component_decorator);
     let mut uses_decorate = false;
+    let mut meta_inputs: Vec<(String, bool, bool)> = Vec::new();
 
     // `updateStencilCoreImports`
     let mut last_import_end = None;
@@ -365,6 +392,10 @@ fn generate_pass(
             .get("Watch")
             .cloned()
             .unwrap_or_else(|| "Watch".into()),
+        element: aliases
+            .get("Element")
+            .cloned()
+            .unwrap_or_else(|| "Element".into()),
         members_of: &members_of,
         complex_types: opts.complex_types,
         html_element: false,
@@ -569,7 +600,11 @@ fn generate_pass(
                 &mut runtime_apis,
                 "registerInstance as __stencil_registerInstance",
             );
-            let mut stmts = vec!["__stencil_registerInstance(this, hostRef);".to_owned()];
+            // `registerInstanceStatement`: only the most-derived class registers, so a base component's
+            // `super()` doesn't wire up props before the derived class applies its defaults.
+            let mut stmts = vec![format!(
+                "if (new.target === {name}) __stencil_registerInstance(this, hostRef);"
+            )];
             for ev in &cmp.events {
                 add(&mut runtime_apis, "createEvent as __stencil_createEvent");
                 stmts.push(event_creation(ev));
@@ -607,7 +642,8 @@ fn generate_pass(
                             ed.remove(s.span().start, s.span().end);
                             text(s.span()).to_owned()
                         }
-                        None if class.heritage.is_some() => "super();".to_owned(),
+                        // `convertDecoratorsToStatic` already added `super(...arguments)`.
+                        None if class.heritage.is_some() => FORWARD_SUPER.to_owned(),
                         None => String::new(),
                     };
                     ed.insert(
@@ -617,7 +653,7 @@ fn generate_pass(
                 }
                 None => {
                     let super_call = if class.heritage.is_some() {
-                        "super();"
+                        FORWARD_SUPER
                     } else {
                         ""
                     };
@@ -656,8 +692,13 @@ fn generate_pass(
             }
             stmts.append(&mut field_assignments);
             // `super(false)` when an ancestor was found (`cmp.doesExtend`), not merely when the class has an `extends`.
+            // Otherwise the `super(...arguments)` `convertDecoratorsToStatic` wrote for a class that
+            // extends something stays, and a class extending nothing gets `extends HTMLElement`
+            // and `super()`.
             let super_call = if cmp.does_extend {
                 "super(false);"
+            } else if class.heritage.is_some() {
+                FORWARD_SUPER
             } else {
                 "super();"
             };
@@ -747,6 +788,9 @@ fn generate_pass(
         // `addComponentMetaStatic` appends the metadata to the static getters of
         // `convertDecoratorsToStatic`; the lazy and native transforms then remove some of those
         // and write them again (below), after it.
+        if opts.component_metadata == ComponentMetadata::Result {
+            meta_inputs.push((name.to_owned(), info.has_modern_property_decls, info.has_heritage));
+        }
         if let Some(vdom) = vdom.and_then(|v| v.get(name)) {
             let input = MetaInput {
                 cmp,
@@ -867,6 +911,8 @@ fn generate_pass(
                 ));
             }
             ComponentExport::CustomElement if plain => {
+                // `addDefineCustomElement` adds the import for plain components too.
+                add(&mut runtime_apis, "transformTag as __stencil_transformTag");
                 define_calls.push(format!(
                     "customElements.define(__stencil_transformTag({}), {name});",
                     json(&cmp.tag_name)
@@ -933,7 +979,12 @@ fn generate_pass(
             prefix_lines,
         )
     });
-    Ok(Generated { code, map })
+    Ok(Generated {
+        code,
+        map,
+        meta: Vec::new(),
+        meta_inputs,
+    })
 }
 
 pub(crate) fn has_decorator(decorators: &[Decorator], name: &str) -> bool {
@@ -1094,6 +1145,8 @@ struct BaseClasses<'e, 's, 'n> {
     /// decorated ones keep the static getters `convertDecoratorsToStatic` wrote (`members_of`).
     lazy: bool,
     watch: String,
+    /// The local name of `Element`.
+    element: String,
     members_of: &'n dyn Fn(&Class) -> Members,
     complex_types: bool,
     html_element: bool,
@@ -1112,6 +1165,18 @@ impl<'a> Visit<'a> for BaseClasses<'_, '_, '_> {
         let mut ctor = None;
         for el in &class.body.body {
             let decorators = match el {
+                // A base class's `@Element()` field would be an own property of every instance,
+                // shadowing the getter the extending component defines for it: it goes
+                // (`convertDecoratorsToStatic`'s `removeFields`).
+                ClassElement::PropertyDefinition(p)
+                    if !p.r#static
+                        && p.decorators.iter().any(|d| decorator_name(d) == Some(self.element.as_str())) =>
+                {
+                    decorated = true;
+                    has_stencil_decorator = true;
+                    self.ed.remove(p.span.start, p.span.end);
+                    continue;
+                }
                 ClassElement::PropertyDefinition(p) => &p.decorators,
                 ClassElement::MethodDefinition(m) => {
                     if m.kind == MethodDefinitionKind::Constructor && m.value.body.is_some() {
@@ -1140,15 +1205,7 @@ impl<'a> Visit<'a> for BaseClasses<'_, '_, '_> {
             // `convertDecoratorsToStatic` wrote (class expressions only lose their decorators).
             if class.is_declaration() && decorated {
                 if class.heritage.is_some() {
-                    match ctor.and_then(|m| m.value.body.as_ref()) {
-                        None => self
-                            .ed
-                            .insert(class.body.span.start + 1, " constructor() { super(); } "),
-                        Some(body) if !body.statements.iter().any(is_super_call) => {
-                            self.ed.insert(body.span.start + 1, " super(); ")
-                        }
-                        Some(_) => {}
-                    }
+                    self.ensure_super(class, ctor.map(|m| &**m), FORWARD_SUPER);
                 }
                 if has_stencil_decorator {
                     self.keep_getters(class);
@@ -1156,7 +1213,8 @@ impl<'a> Visit<'a> for BaseClasses<'_, '_, '_> {
             }
         } else if class.is_declaration() {
             let base = self.as_base || meta;
-            let mut extends = class.heritage.is_some();
+            let source_extends = class.heritage.is_some();
+            let mut extends = source_extends;
             // `implements` doesn't count: TypeScript has erased it by the time Stencil looks.
             if base && !extends {
                 // After the name and type parameters: `extends` has to come before `implements`.
@@ -1174,23 +1232,37 @@ impl<'a> Visit<'a> for BaseClasses<'_, '_, '_> {
                 self.html_element = true;
                 extends = true;
             }
-            if (decorated || base) && extends {
-                match ctor.and_then(|m| m.value.body.as_ref()) {
-                    None => self
-                        .ed
-                        .insert(class.body.span.start + 1, " constructor() { super(); } "),
-                    Some(body) if !body.statements.iter().any(is_super_call) => {
-                        self.ed.insert(body.span.start + 1, " super(); ")
-                    }
-                    Some(_) => {}
-                }
+            // `convertDecoratorsToStatic` runs first and forwards the constructor's arguments
+            // (`super(...arguments)`) for a decorated class that already extended something; the
+            // native base-class pass after it writes a plain `super()`.
+            if decorated && source_extends {
+                self.ensure_super(class, ctor.map(|m| &**m), FORWARD_SUPER);
+            } else if (decorated || base) && extends {
+                self.ensure_super(class, ctor.map(|m| &**m), "super();");
             }
         }
         walk::walk_class(self, class);
     }
 }
 
+/// `createConstructorBodyWithSuper("forward")`.
+const FORWARD_SUPER: &str = "super(...arguments);";
+
 impl BaseClasses<'_, '_, '_> {
+    /// `updateConstructor`: a constructor calling `call`, or `call` added to one without a `super()`.
+    fn ensure_super(&mut self, class: &Class, ctor: Option<&MethodDefinition>, call: &str) {
+        match ctor.and_then(|m| m.value.body.as_ref()) {
+            None => self.ed.insert(
+                class.body.span.start + 1,
+                format!(" constructor() {{ {call} }} "),
+            ),
+            Some(body) if !body.statements.iter().any(is_super_call) => {
+                self.ed.insert(body.span.start + 1, format!(" {call} "))
+            }
+            Some(_) => {}
+        }
+    }
+
     /// Append the static getters of a lazy class declaration with Stencil decorators.
     fn keep_getters(&mut self, class: &Class) {
         // What the member metadata does not carry: a computed `@Prop` / `@State` name
@@ -1457,6 +1529,9 @@ fn surviving_static_getters(cmp: &ComponentMeta) -> Vec<String> {
         }
         if e.get("serializable") == Some(&Value::Bool(true)) {
             out.push(getter("serializable", &Value::Bool(true)));
+        }
+        if let Some(target) = shadow_reference_target(cmp) {
+            out.push(getter("referenceTarget", &Value::String(target)));
         }
     } else if matches!(enc_type, Some("scoped") | Some("none")) {
         if let Some(Value::Array(p)) = enc.and_then(|e| e.get("patches")) {
@@ -1738,14 +1813,31 @@ fn ssr_cmp_meta(cmp: &ComponentMeta, info: &ClassInfo, styles: &[StyleMode]) -> 
             )
         })
         .collect();
+    // `if (compactMeta[7]) cmpMeta.$referenceTarget$ = compactMeta[7]`
+    let reference_target = shadow_reference_target(cmp)
+        .map(|t| format!(", \"$referenceTarget$\": {}", json(&t)))
+        .unwrap_or_default();
     format!(
-        "static get cmpMeta() {{ return {{ \"$flags$\": {}, \"$tagName$\": {}, \"$members$\": {}, \"$listeners$\": {}, \"$lazyBundleId$\": \"-\", \"$attrsToReflect$\": [{}] }}; }}",
+        "static get cmpMeta() {{ return {{ \"$flags$\": {}, \"$tagName$\": {}, \"$members$\": {}, \"$listeners$\": {}, \"$lazyBundleId$\": \"-\", \"$attrsToReflect$\": [{}]{reference_target} }}; }}",
         item(0),
         item(1),
         item(2),
         item(3),
         reflected.join(", ")
     )
+}
+
+/// `parseStaticShadowReferenceTarget`: a shadow component's `referenceTarget`, trimmed, when set.
+pub(crate) fn shadow_reference_target(cmp: &ComponentMeta) -> Option<String> {
+    if cmp.encapsulation != Encapsulation::Shadow {
+        return None;
+    }
+    cmp.options
+        .pointer("/encapsulation/referenceTarget")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .map(str::to_owned)
 }
 
 /// The array `formatComponentRuntimeMeta` returns, one printed item per slot (`None` where it
@@ -1883,7 +1975,9 @@ fn runtime_meta_items(
                 "{{ {} }}",
                 dedup
                     .iter()
-                    .filter(|(k, _)| !k.starts_with('_'))
+                    // `objectToObjectLiteral` drops only the compiler's own `_astNode`; `_`-prefixed
+                // member names (`@State() _filters`) are kept.
+                .filter(|(k, _)| k.as_str() != "_astNode")
                     .map(|(k, v)| format!("{}: {v}", json(k)))
                     .collect::<Vec<_>>()
                     .join(", ")
@@ -1893,6 +1987,7 @@ fn runtime_meta_items(
         (!cmp.watchers.is_empty()).then(|| js_value(&handlers_value(&cmp.watchers))),
         (!cmp.serializers.is_empty()).then(|| js_value(&handlers_value(&cmp.serializers))),
         (!cmp.deserializers.is_empty()).then(|| js_value(&handlers_value(&cmp.deserializers))),
+        shadow_reference_target(cmp).map(|t| json(&t)),
     ];
     // `trimFalsy`; `flags` 0 is falsy too, but the tag name always follows it.
     while matches!(items.last(), Some(None)) {
@@ -1907,7 +2002,9 @@ fn js_value(v: &Value) -> String {
         Value::Object(map) => format!(
             "{{ {} }}",
             map.iter()
-                .filter(|(k, _)| !k.starts_with('_'))
+                // `objectToObjectLiteral` drops only the compiler's own `_astNode`; `_`-prefixed
+                // member names (`@State() _filters`) are kept.
+                .filter(|(k, _)| k.as_str() != "_astNode")
                 .map(|(k, v)| format!("{}: {}", json(k), js_value(v)))
                 .collect::<Vec<_>>()
                 .join(", ")

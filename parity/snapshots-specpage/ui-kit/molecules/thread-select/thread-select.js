@@ -2,7 +2,8 @@ import { registerInstance as __stencil_registerInstance, createEvent as __stenci
 import { h } from "@stencil/core/testing";
 export const PopThreadSelect = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopThreadSelect)
+            __stencil_registerInstance(this, hostRef);
         this.popThreadChange = __stencil_createEvent(this, "popThreadChange", 7);
     }
     /** Threads the user may post into. */
@@ -55,6 +56,7 @@ export const PopThreadSelect = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "threads",
@@ -224,7 +226,6 @@ export const PopThreadSelect = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": true,
         "hasLifecycle": false,
         "hasListener": false,
@@ -263,6 +264,7 @@ export const PopThreadSelect = class {
         "hasSignalsImport": false,
         "hasWatchCallback": false,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["key", "class", "disabled", "aria-label", "onChange", "value", "label", "selected"],
         "htmlTagNames": ["label", "span", "select", "option", "optgroup"],
         "htmlParts": [],

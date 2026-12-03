@@ -3,7 +3,8 @@ import { h, Host } from "@stencil/core/runtime/client/standalone";
 import PopMetricCardStyle0 from "./ui-kit/molecules/metric-card/metric-card.css?tag=pop-metric-card&encapsulation=scoped";
 export const PopMetricCard = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopMetricCard)
+            __stencil_registerInstance(this, hostRef);
         this.popCardTap = __stencil_createEvent(this, "popCardTap", 7);
     }
     /** The emoji / glyph shown before the title (e.g. "⚖️"). Kept as a literal

@@ -31,10 +31,10 @@ export interface BuildHydrateOptions {
   plugins?: Plugin[];
   /** Minify component styles with Stencil's own minifier, as `stencil build` does outside dev mode. Default `true`. */
   minifyCss?: boolean;
-  /** Swap mock-doc's HTML serializer for stencilrs' single-pass one (`fastSerializerPlugin`). Default `true`; `false` keeps Stencil's own. */
+  /** Swap mock-doc's generator HTML serializer for stencilrs' single-pass one (`fastSerializerPlugin`). Default `true`; `false` keeps Stencil's own. Stencil 5.0.0-rc.18's serializer is already single-pass and is left as it is. */
   fastSerializer?: boolean;
   /**
-   * Byte-identical speed patches applied to Stencil's runtime text at bundle time (`ssr-patches.js`): `true` (default) is all of them, `false` none, `{ cssCache: false }` opts one out by name.
+   * Byte-identical speed patches applied to Stencil's runtime text at bundle time (`ssr-patches.js`): `true` (default) is all of them, `false` none, `{ selectorCache: false }` opts one out by name (`cssCache` is retired: Stencil caches its CSS rewrites itself since 5.0.0-rc.18, and the name is accepted and ignored).
    * Each fails the build when the code it patches is not found.
    */
   runtimePatches?: boolean | Partial<Record<'selectorCache' | 'attributes' | 'elementChildren' | 'cssCache' | 'idBase', boolean>>;
@@ -92,3 +92,16 @@ export interface RenderCache {
  * `true` is the defaults (`max` 500, `maxBytes` 64 MiB, `ttl` 0).
  */
 export function createRenderCache(renderToString: (html: string, options?: any) => Promise<{ html: string; diagnostics?: any[] }>, options?: true | RenderCacheOptions): RenderCache;
+
+export interface ShadowStyleStore {
+  base: string;
+  sheets: Map<string, string>;
+  add(id: string, css: string): string;
+  get(file: string): string | undefined;
+  /** Connect/Express middleware serving the sheets (`immutable`), mounted at `base`. */
+  middleware(): (req: { url?: string }, res: any, next?: () => void) => void;
+}
+/** Opt-in: a store of the shared sheets that `externalizeShadowStyles` links to. `base` (default `/c/`) starts and ends with `/`; `max` sheets are kept (default 5000). */
+export function createShadowStyleStore(options?: { base?: string; max?: number }): ShadowStyleStore;
+/** Replaces the `<style sty-id>` that start each declarative shadow root by `<link rel=stylesheet sty-id>` to a file of the store. `preload` adds `<link rel=preload as=style>` to the head. */
+export function externalizeShadowStyles(html: string, store: ShadowStyleStore, options?: { preload?: boolean; minUses?: number }): { html: string; files: string[] };

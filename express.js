@@ -22,10 +22,11 @@ import { availableParallelism } from 'node:os';
 import { Worker } from 'node:worker_threads';
 
 import { enableCompileCache, fragmentResult, hydrateHref, pickRenderToString } from './express-hydrate.js';
-import { createIslandPage, earlyHeadParts, IslandError, probedHtmlTag, splitIslands } from './express-islands.js';
+import { createIslandPage, earlyHeadParts, IslandError, probedHtmlTag, splitIslands, unwrap, withContext } from './express-islands.js';
 import { bootConfig, bootTag, insertBeforeBodyEnd, normalizeClient } from './islands-manifest.js';
 import { STREAM_MODES, streamPage, streamView } from './express-stream.js';
 import { createRenderCache } from './render-cache.js';
+import { createShadowStyleStore, externalizeShadowStyles } from './ssr-shadow-styles.js';
 
 /** A view that opens with a doctype or `<html>` is a document; anything else is rendered as a fragment. */
 const isDocument = (html) => /^\s*(?:<!--[\s\S]*?-->\s*)*<(?:!doctype\b|html[\s>])/i.test(html);
@@ -45,16 +46,17 @@ const mayBeScoped = (options) => options.serializeShadowRoot === 'scoped' || opt
 const normalizeIslands = (islands) => {
   if (islands === false || islands == null) return null;
   const o = islands === true ? {} : islands;
-  const KEYS = ['idStride', 'earlyHead', 'cache', 'stream', 'fallback', 'onError', 'client'];
+  const KEYS = ['idStride', 'earlyHead', 'cache', 'stream', 'fallback', 'onError', 'client', 'context'];
   if (typeof o !== 'object') throw new TypeError(`stencilEngine: \`islands\` must be true, false or { ${KEYS.join(', ')} }`);
   for (const key of Object.keys(o)) if (!KEYS.includes(key)) throw new TypeError(`stencilEngine: unknown \`islands\` option \`${key}\` (expected ${KEYS.join(', ')})`);
-  const { idStride = 1000, earlyHead = false, cache = true, stream = 'in-order', fallback, onError, client = false } = o;
+  const { idStride = 1000, earlyHead = false, cache = true, stream = 'in-order', fallback, onError, client = false, context = true } = o;
+  if (typeof context !== 'boolean') throw new TypeError('stencilEngine: `islands.context` must be a boolean');
   if (!(Number.isSafeInteger(idStride) && idStride >= 1)) throw new TypeError('stencilEngine: `islands.idStride` must be a positive integer');
   if (typeof earlyHead !== 'boolean') throw new TypeError('stencilEngine: `islands.earlyHead` must be a boolean');
   if (!(cache === false || cache === true || (cache && typeof cache === 'object'))) throw new TypeError('stencilEngine: `islands.cache` must be true, false or { max, maxBytes, ttl }');
   if (!STREAM_MODES.includes(stream)) throw new TypeError(`stencilEngine: \`islands.stream\` must be one of ${STREAM_MODES.join(', ')}`);
   for (const [key, fn] of [['fallback', fallback], ['onError', onError]]) if (fn !== undefined && typeof fn !== 'function') throw new TypeError(`stencilEngine: \`islands.${key}\` must be a function`);
-  return { idStride, earlyHead, cache, stream, fallback, onError, client: client ? normalizeClient(client, (file) => JSON.parse(readFileSync(file, 'utf8'))) : null };
+  return { idStride, earlyHead, cache, stream, fallback, onError, context, client: client ? normalizeClient(client, (file) => JSON.parse(readFileSync(file, 'utf8'))) : null };
 };
 
 const abortError = (signal) => Object.assign(new Error('stencilEngine: render cancelled'), { name: 'AbortError', code: 'ABORT_ERR', cause: signal.reason });
@@ -225,7 +227,7 @@ const createPool = ({ href, size, maxQueue, timeout, compileCache, warm, times }
  * @param [config.renderTimeout] ms a pooled render may take (default 30000, 0 = no limit); past it the worker is replaced and the render fails with `ESTENCIL_TIMEOUT`
  * @returns an Express engine: `app.engine('ext', stencilEngine({ ... }))`, with `ready` (a promise: the app is loaded and warmed up; resolves at once without `warmup` or a pool; rejects when the app cannot load or a warm-up render fails, the engine stays usable after a failed warm-up) and `close()` (stops the workers)
  */
-export const stencilEngine = ({ hydrate, engine, renderOptions = {}, onDiagnostic, workers = 0, maxQueue = 100, renderTimeout = 30_000, compileCache = true, warmup = false, renderCache = false, islands = false } = {}) => {
+export const stencilEngine = ({ hydrate, engine, renderOptions = {}, onDiagnostic, workers = 0, maxQueue = 100, renderTimeout = 30_000, compileCache = true, warmup = false, renderCache = false, islands = false, shadowStyleLinks = false } = {}) => {
   if (hydrate == null) throw new TypeError('stencilEngine: `hydrate` is required');
   const size = workers === 'auto' ? Math.max(1, availableParallelism() - 1) : workers;
   if (!Number.isInteger(size) || size < 0) throw new TypeError("stencilEngine: `workers` must be a non-negative integer or 'auto'");
@@ -236,6 +238,9 @@ export const stencilEngine = ({ hydrate, engine, renderOptions = {}, onDiagnosti
   if (!(typeof compileCache === 'boolean' || typeof compileCache === 'string')) throw new TypeError('stencilEngine: `compileCache` must be a boolean or a directory');
   if (!(renderCache === false || renderCache === true || (renderCache && typeof renderCache === 'object'))) throw new TypeError('stencilEngine: `renderCache` must be true, false or { max, maxBytes, ttl }');
   const islandsConfig = normalizeIslands(islands);
+  // Opt-in (docs/spike-dsd-styles.md): the per-root <style> of a declarative shadow DOM page becomes a <link> to a shared file in `engine.shadowStyles`.
+  const shadowStyles = shadowStyleLinks ? createShadowStyleStore(shadowStyleLinks === true ? {} : shadowStyleLinks) : null;
+  const shadowStyleOptions = { preload: !!(shadowStyleLinks && shadowStyleLinks.preload), minUses: (shadowStyleLinks && shadowStyleLinks.minUses) || 1 };
   // Before the hydrate app is imported (here or by a worker): the cache serves modules loaded after the call.
   enableCompileCache(compileCache);
   let pool = null;
@@ -369,10 +374,13 @@ export const stencilEngine = ({ hydrate, engine, renderOptions = {}, onDiagnosti
       shell: fragmentRender(split.shell, { ...base, idBase: 0 }, signal),
       parts: split.islands.map((isl, i) => {
         if (!isl.html.trim()) return null;
+        // The island inside its ancestors (as in the whole page), unless `islands.context` is off: the ancestors are in the html and the cache key
+        const ctx = islandsConfig.context ? withContext(isl) : { html: isl.html, ctx: [] };
         const opts = { ...base, fullDocument: false, idBase: (i + 1) * stride }; // the idBase of the slot is in the cache key: a hit keeps the ids of the slot
+        const out = (r) => unwrap(r, ctx, `${path}: island ${JSON.stringify(isl.name)}`);
         // `cache` marks an island as cacheable (`cache="0"` is not); `cache="60"` is its ttl in seconds, a bare `cache` uses the cache's own
-        if (islandCache && useCache && (isl.cache === true || isl.cache > 0)) return islandCache(isl.html, opts, isl.cache === true ? {} : { ttl: isl.cache * 1000 });
-        return fragmentRender(isl.html, opts, signal);
+        if (islandCache && useCache && (isl.cache === true || isl.cache > 0)) return islandCache(ctx.html, opts, isl.cache === true ? {} : { ttl: isl.cache * 1000 }).then(out);
+        return fragmentRender(ctx.html, opts, signal).then(out);
       }),
       earlyHead: early && probe(early.htmlTag, base).then((tag) => tag + early.rest),
       inspect: (label, result) => inspect(path, result.diagnostics, label),
@@ -414,7 +422,7 @@ export const stencilEngine = ({ hydrate, engine, renderOptions = {}, onDiagnosti
     }
     const result = await (cached ? cached(html, options, { cache: locals.stencilCache !== false }) : run(html, options));
     inspect(path, result.diagnostics);
-    return result.html;
+    return shadowStyles && !mayBeScoped(options) ? externalizeShadowStyles(result.html, shadowStyles, shadowStyleOptions).html : result.html;
   };
 
   // The page as chunks to write (express-stream.js): a view with islands as they come, any other view whole, as one chunk.
@@ -458,6 +466,7 @@ export const stencilEngine = ({ hydrate, engine, renderOptions = {}, onDiagnosti
   express.renderFragment = renderFragment;
   express.renderIslands = renderIslands;
   express.stream = stream;
+  express.shadowStyles = shadowStyles; // the sheets store (`app.use(store.base, store.middleware())`), or null
   express.renderCache = cached; // `.clear()` and `.stats()`, or null
   express.islandCache = islandCache; // the per-island cache: `.clear()` and `.stats()`, or null
   express.close = async () => void (await pool?.close());

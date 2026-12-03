@@ -17,7 +17,8 @@ var Index;
 })(Index || (Index = {}));
 export const ComputedNames = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === ComputedNames)
+            __stencil_registerInstance(this, hostRef);
     }
     [FIRST];
     [Names.Last] = 'x';
@@ -44,6 +45,7 @@ export const ComputedNames = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "1",
@@ -221,7 +223,6 @@ export const ComputedNames = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": false,
         "hasLifecycle": false,
         "hasListener": false,
@@ -260,6 +261,7 @@ export const ComputedNames = class {
         "hasSignalsImport": false,
         "hasWatchCallback": false,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["key"],
         "htmlTagNames": ["div"],
         "htmlParts": [],

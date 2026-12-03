@@ -3,8 +3,12 @@
   "diagnostics": [
     {
       "level": "error",
-      "messageText": "Error: resolveVar() can only be used with const variables or object properties. \"'value'\" is not supported."
+      "messageText": "resolveVar() can only be used with const variables or object properties. \"'value'\" is not supported."
     }
   ],
-  "imports": []
+  "imports": [
+    {
+      "path": "@stencil/core/runtime/server"
+    }
+  ]
 }

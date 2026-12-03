@@ -41,7 +41,8 @@ import PopSearchFilterStyle0 from "./ui-kit/molecules/search-filter/search-filte
  */
 export class PopSearchFilter {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopSearchFilter)
+            __stencil_registerInstance(this, hostRef);
         this.searchChange = __stencil_createEvent(this, "searchChange", 7);
         this.filterChange = __stencil_createEvent(this, "filterChange", 7);
         this.clearFilters = __stencil_createEvent(this, "clearFilters", 7);

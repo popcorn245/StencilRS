@@ -4,7 +4,8 @@ import { Host, h } from "@stencil/core/testing";
 const DRAG_SLOP = 4;
 export const BottomSheet = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === BottomSheet)
+            __stencil_registerInstance(this, hostRef);
         this.popClose = __stencil_createEvent(this, "popClose", 7);
     }
     get el() { return __stencil_getElement(this); }
@@ -154,6 +155,7 @@ export const BottomSheet = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "open",
@@ -300,7 +302,6 @@ export const BottomSheet = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": true,
-        "hasElement": false,
         "hasEvent": true,
         "hasLifecycle": true,
         "hasListener": true,
@@ -339,6 +340,7 @@ export const BottomSheet = class {
         "hasSignalsImport": false,
         "hasWatchCallback": false,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["key", "class", "onClick", "ref", "style", "onPointerDown", "name"],
         "htmlTagNames": ["div", "h2", "slot"],
         "htmlParts": [],

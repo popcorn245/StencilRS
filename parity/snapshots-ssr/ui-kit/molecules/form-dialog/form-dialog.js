@@ -3,7 +3,8 @@ import { Host, h } from "@stencil/core/runtime/server";
 import PopFormDialogStyle0 from "./ui-kit/molecules/form-dialog/form-dialog.css?tag=pop-form-dialog&encapsulation=scoped";
 export class FormDialog {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === FormDialog)
+            __stencil_registerInstance(this, hostRef);
         this.popSubmit = __stencil_createEvent(this, "popSubmit", 7);
         this.popClose = __stencil_createEvent(this, "popClose", 7);
     }

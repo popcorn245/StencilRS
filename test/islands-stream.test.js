@@ -70,7 +70,9 @@ for (const workers of [0, 2]) {
     const times = [];
     const chunks = await collect(engine.stream(view(PAGE), {}), times);
     const whole = chunks.join('');
-    assert.ok(times[0] < 100, `the first chunk (${times[0]} ms) does not wait for the slow island`);
+    // Measured against the chunk of the slow island (150 ms), not the clock: a cold runner's first render costs time of its own.
+    const slow = times[chunks.findIndex((c) => c.includes('id="pb"'))];
+    assert.ok(slow - times[0] >= 100, `the first chunk (${times[0]} ms) does not wait for the slow island (${slow} ms)`);
     assert.match(chunks[0], /<h1>shell<\/h1>/);
     assert.ok(!chunks[0].includes('id="pa"'), 'the first chunk is the shell up to the first island');
     assert.ok(whole.indexOf('id="pa"') < whole.indexOf('id="pb"') && whole.indexOf('id="pb"') < whole.indexOf('id="pc"'));

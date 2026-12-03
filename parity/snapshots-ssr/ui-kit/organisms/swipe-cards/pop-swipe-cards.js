@@ -7,7 +7,8 @@ import PopSwipeCardsStyle0 from "./ui-kit/organisms/swipe-cards/pop-swipe-cards.
  */
 export class PopSwipeCards {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopSwipeCards)
+            __stencil_registerInstance(this, hostRef);
         this.popSwipeYes = __stencil_createEvent(this, "popSwipeYes", 7);
         this.popSwipeNo = __stencil_createEvent(this, "popSwipeNo", 7);
     }

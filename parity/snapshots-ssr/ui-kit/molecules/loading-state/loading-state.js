@@ -17,7 +17,8 @@ import PopLoadingStateStyle0 from "./ui-kit/molecules/loading-state/loading-stat
  */
 export class LoadingState {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === LoadingState)
+            __stencil_registerInstance(this, hostRef);
     }
     /** `spinner` (default) or `card-skeleton`. */
     variant = 'spinner';

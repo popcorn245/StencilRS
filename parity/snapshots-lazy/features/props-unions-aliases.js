@@ -17,7 +17,8 @@ var Mixed;
 })(Mixed || (Mixed = {}));
 export const PropsUnionsAliases = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PropsUnionsAliases)
+            __stencil_registerInstance(this, hostRef);
     }
     size = 'md';
     count;

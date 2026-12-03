@@ -13,7 +13,8 @@ const EMPTY_ACTIVE = { cardType: [], sourcePanel: [] };
  */
 export class PopThreadSearch {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopThreadSearch)
+            __stencil_registerInstance(this, hostRef);
         this.popSearch = __stencil_createEvent(this, "popSearch", 7);
         this.popResultOpen = __stencil_createEvent(this, "popResultOpen", 7);
     }

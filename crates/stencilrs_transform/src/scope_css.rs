@@ -4,7 +4,8 @@
 //!
 //! JS regexes differ from Rust's in ways that matter here, so the patterns spell them out:
 //! `\s` is JS's whitespace set ([`WS`]), `\b` and the `i` flag are ASCII-only, `.` stops at
-//! all four JS line terminators, and string replacements expand `$&`, `` $` `` and `$'`.
+//! all four JS line terminators. Stencil's placeholder restores use function replacers, so
+//! no replacement expands `$&`, `` $` `` or `$'`.
 //! Lookaround needs `fancy-regex`. Regexes that rescanned the whole stylesheet, compiled once
 //! per call or backtracked at every character are matched by hand instead
 //! ([`replace_selector`], [`combinators`], [`ScopeMatcher`], [`next_rule`],
@@ -163,43 +164,6 @@ fn is_match(re: &Regex, hay: &str) -> Result<bool> {
 /// A capture as JS sees it: `undefined` (unmatched) reads as `""`.
 fn group<'h>(caps: &Captures<'h>, i: usize) -> &'h str {
     caps.get(i).map_or("", |m| m.as_str())
-}
-
-/// JS `GetSubstitution` for a replacement string with no capture groups: `$$`, `$&`, `` $` `` and `$'`.
-fn substitute(replacement: &str, hay: &str, start: usize, end: usize) -> String {
-    let mut out = String::with_capacity(replacement.len());
-    let mut chars = replacement.chars().peekable();
-    while let Some(c) = chars.next() {
-        if c != '$' {
-            out.push(c);
-            continue;
-        }
-        match chars.peek() {
-            Some('$') => out.push('$'),
-            Some('&') => out.push_str(&hay[start..end]),
-            Some('`') => out.push_str(&hay[..start]),
-            Some('\'') => out.push_str(&hay[end..]),
-            _ => {
-                out.push('$');
-                continue;
-            }
-        }
-        chars.next();
-    }
-    out
-}
-
-/// JS `str.replace(needle, replacement)` with a string needle: the first occurrence only.
-fn replace_first_str(hay: &str, needle: &str, replacement: &str) -> String {
-    match hay.find(needle) {
-        Some(i) => format!(
-            "{}{}{}",
-            &hay[..i],
-            substitute(replacement, hay, i, i + needle.len()),
-            &hay[i + needle.len()..]
-        ),
-        None => hay.to_string(),
-    }
 }
 
 /// JS `"".split(",")` keeps empty pieces, as does `str::split`; this is `split(/\s+/)` on a trimmed string.
@@ -484,7 +448,7 @@ fn insert_polyfill_host_in_css_text(css: &str) -> Result<String> {
     let css = replace_selector(&css, ":host", POLYFILL_HOST);
     let mut css = replace_selector(&css, "::slotted", POLYFILL_SLOTTED);
     for (i, original) in supports_blocks.iter().enumerate() {
-        css = replace_first_str(&css, &format!("__supports_{i}__"), original);
+        css = css.replacen(&format!("__supports_{i}__"), original, 1);
     }
     Ok(css)
 }
@@ -1027,20 +991,12 @@ pub fn scope_css(
         .collect::<Vec<_>>()
         .join("\n");
     for (placeholder, comment) in &org_selectors {
-        css = replace_first_str(&css, placeholder, comment);
+        css = css.replacen(placeholder.as_str(), comment, 1);
     }
     for s in &slotted {
         let re = re(&format!(r"{}(?=\s*[,{{]|$)", escape(&s.org_selector)));
         let hay = css.clone();
-        css = replace_all(&re, &hay, |m| {
-            let whole = m.get(0).unwrap();
-            Ok(substitute(
-                &s.updated_selector,
-                &hay,
-                whole.start(),
-                whole.end(),
-            ))
-        })?;
+        css = replace_all(&re, &hay, |_| Ok(s.updated_selector.clone()))?;
     }
     expand_part_selectors(&css)
 }

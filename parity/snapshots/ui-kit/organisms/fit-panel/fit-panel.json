@@ -13,6 +13,7 @@
       "shadowSerializable": false,
       "shadowMode": null,
       "slotAssignment": null,
+      "shadowReferenceTarget": null,
       "patches": null,
       "properties": [
         {
@@ -608,7 +609,6 @@
       "hasConnectedCallbackFn": false,
       "hasDeserializer": false,
       "hasDisconnectedCallbackFn": false,
-      "hasElement": false,
       "hasEvent": true,
       "hasLifecycle": false,
       "hasListener": false,
@@ -647,6 +647,7 @@
       "hasSignalsImport": false,
       "hasWatchCallback": true,
       "isPlain": false,
+      "isCssOnly": false,
       "htmlAttrNames": [
         "class",
         "type",

@@ -2,7 +2,8 @@ import { registerInstance as __stencil_registerInstance, createEvent as __stenci
 import { h } from "@stencil/core/testing";
 export const PopChat = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopChat)
+            __stencil_registerInstance(this, hostRef);
         this.popMessageSent = __stencil_createEvent(this, "popMessageSent", 7);
         this.popThreadOpened = __stencil_createEvent(this, "popThreadOpened", 7);
         this.popLoginRequested = __stencil_createEvent(this, "popLoginRequested", 7);
@@ -259,6 +260,7 @@ export const PopChat = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "messages",
@@ -607,7 +609,6 @@ export const PopChat = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": true,
-        "hasElement": false,
         "hasEvent": true,
         "hasLifecycle": true,
         "hasListener": false,
@@ -646,6 +647,7 @@ export const PopChat = class {
         "hasSignalsImport": false,
         "hasWatchCallback": false,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["key", "class", "name", "style", "onClick", "title", "xmlns", "width", "height", "viewBox", "d", "href", "target", "points", "x1", "y1", "x2", "y2", "message", "currentUserId", "isThread", "onPopThreadOpened", "onPopMessageEdited", "onPopMessageDeleted", "placeholder", "disabled", "onSend", "onValueChange"],
         "htmlTagNames": ["div", "header", "slot", "button", "svg", "path", "a", "polyline", "line", "pop-message", "footer", "pop-message-box"],
         "htmlParts": [],

@@ -3,7 +3,8 @@ import { h } from "@stencil/core/runtime/server";
 import PopEmptyStateStyle0 from "./ui-kit/molecules/empty-state/empty-state.css?tag=pop-empty-state&encapsulation=scoped";
 export class EmptyState {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === EmptyState)
+            __stencil_registerInstance(this, hostRef);
     }
     /**
      * A `pop-brand-icon` name (preferred — a themeable SVG). When set it renders

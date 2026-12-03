@@ -18,7 +18,8 @@ const PRIORITY_OPTIONS = [
 ];
 export class PopTaskAccordion {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopTaskAccordion)
+            __stencil_registerInstance(this, hostRef);
         this.taskUpdate = __stencil_createEvent(this, "taskUpdate", 7);
         this.taskDelete = __stencil_createEvent(this, "taskDelete", 7);
     }

@@ -3,7 +3,8 @@ import { Host, h } from "@stencil/core/runtime/client/standalone";
 import PopPollStyle0 from "./ui-kit/organisms/poll/pop-poll.css?tag=pop-poll";
 export const PopPoll = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopPoll)
+            __stencil_registerInstance(this, hostRef);
         this.pollVote = __stencil_createEvent(this, "pollVote", 7);
     }
     /** The poll question text */

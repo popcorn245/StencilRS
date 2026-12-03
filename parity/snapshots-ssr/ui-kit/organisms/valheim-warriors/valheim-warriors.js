@@ -16,7 +16,8 @@ const RUNES = ['ᚦ', 'ᛗ', 'ᚱ', 'ᛖ', 'ᚨ', 'ᛟ', 'ᚹ', 'ᛒ', 'ᚴ', '�
  */
 export class ValheimWarriors {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === ValheimWarriors)
+            __stencil_registerInstance(this, hostRef);
         this.valheimServerAction = __stencil_createEvent(this, "valheimServerAction", 7);
     }
     /** JSON array of ValheimWarrior. */

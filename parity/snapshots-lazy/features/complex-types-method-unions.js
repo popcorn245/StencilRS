@@ -2,7 +2,8 @@ import { registerInstance as __stencil_registerInstance, createEvent as __stenci
 import { h } from "@stencil/core/runtime/client/standalone";
 export const MThree = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === MThree)
+            __stencil_registerInstance(this, hostRef);
         this.e1 = __stencil_createEvent(this, "e1", 7);
     }
     async c1(y) { }

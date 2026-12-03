@@ -3,7 +3,8 @@ import { h, Host } from "@stencil/core/testing";
 import { REMINDER_FILTERS, SNOOZE_CHOICES, DEFAULT_ALARM_SETTINGS, DEFAULT_ALARM_SOUNDS, toLocalInputValue, formatWhen, relativeShort, heroCountdown, drainPct, isImminent, HERO_TICK_WINDOW_MS, } from './reminders-panel.helpers';
 export const PopRemindersPanel = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopRemindersPanel)
+            __stencil_registerInstance(this, hostRef);
         this.popCreate = __stencil_createEvent(this, "popCreate", 7);
         this.popSnooze = __stencil_createEvent(this, "popSnooze", 7);
         this.popDismiss = __stencil_createEvent(this, "popDismiss", 7);
@@ -331,6 +332,7 @@ export const PopRemindersPanel = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "reminders",
@@ -917,7 +919,6 @@ export const PopRemindersPanel = class {
         "hasConnectedCallbackFn": true,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": true,
-        "hasElement": false,
         "hasEvent": true,
         "hasLifecycle": true,
         "hasListener": false,
@@ -956,6 +957,7 @@ export const PopRemindersPanel = class {
         "hasSignalsImport": false,
         "hasWatchCallback": true,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["type", "class", "aria-label", "aria-pressed", "onClick", "name", "style", "aria-hidden", "role", "min", "max", "value", "onInput", "onChange", "label", "checked", "onPopChange", "placeholder", "onKeyDown", "key", "title", "onPointerDown"],
         "htmlTagNames": ["button", "pop-icon", "div", "span", "input", "pop-switch", "li", "section", "ion-icon", "ul"],
         "htmlParts": [],

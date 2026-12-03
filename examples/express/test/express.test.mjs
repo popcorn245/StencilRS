@@ -48,7 +48,9 @@ describe('views through Express', opts, () => {
 
   test('a fragment view renders without wrapping it in a document', async () => {
     const { text } = await get(await listen(createApp()), '/fragment');
-    assert.ok(text.startsWith('<section>'), text.slice(0, 80));
+    // Since Stencil 5.0.0-rc.18 a fragment carries the stylesheets of its scoped components in front of its markup.
+    assert.match(text, /^(?:<style sty-id="[^"]+">[^<]*<\/style>)*<section>/, text.slice(0, 80));
+    assert.match(text, /^<style sty-id="sc-pop-stat">/);
     assert.match(text, /Fragment/);
     assert.doesNotMatch(text, /<html/);
   });

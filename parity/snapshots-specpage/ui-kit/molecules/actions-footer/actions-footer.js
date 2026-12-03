@@ -2,7 +2,8 @@ import { registerInstance as __stencil_registerInstance, createEvent as __stenci
 import { Host, h } from "@stencil/core/testing";
 export const PopActionsFooter = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopActionsFooter)
+            __stencil_registerInstance(this, hostRef);
         this.popSubmit = __stencil_createEvent(this, "popSubmit", 7);
         this.popCancel = __stencil_createEvent(this, "popCancel", 7);
     }
@@ -36,6 +37,7 @@ export const PopActionsFooter = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "submitLabel",
@@ -209,7 +211,6 @@ export const PopActionsFooter = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": true,
         "hasLifecycle": false,
         "hasListener": false,
@@ -248,6 +249,7 @@ export const PopActionsFooter = class {
         "hasSignalsImport": false,
         "hasWatchCallback": false,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["key", "class", "type", "disabled", "onClick", "aria-busy", "aria-hidden"],
         "htmlTagNames": ["div", "button", "span"],
         "htmlParts": [],

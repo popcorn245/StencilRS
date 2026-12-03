@@ -3,7 +3,8 @@ import { h } from "@stencil/core/runtime/server";
 import PopThreadSummaryStyle0 from "./ui-kit/molecules/thread-summary/thread-summary.css?tag=pop-thread-summary&encapsulation=scoped";
 export class PopThreadSummary {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopThreadSummary)
+            __stencil_registerInstance(this, hostRef);
         this.popThreadOpened = __stencil_createEvent(this, "popThreadOpened", 7);
     }
     messageId = '';

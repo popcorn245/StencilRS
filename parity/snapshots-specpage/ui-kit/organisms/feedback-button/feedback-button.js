@@ -3,7 +3,8 @@ import { Host, h } from "@stencil/core/testing";
 import { FEEDBACK_CATEGORY_FIELD, FEEDBACK_DESCRIPTION_FIELD, buildFeedbackSubmission, capturePageContext, isFeedbackSubmittable, isFloatingFeedbackPosition, normalizeFeedbackResult, toFeedbackCategory, } from './feedback-button-logic';
 export const PopFeedbackButton = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopFeedbackButton)
+            __stencil_registerInstance(this, hostRef);
         this.popFeedbackSubmit = __stencil_createEvent(this, "popFeedbackSubmit", 7);
     }
     /** Which app is submitting. Defaults to the auto-captured page context
@@ -259,6 +260,7 @@ export const PopFeedbackButton = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "app",
@@ -522,7 +524,6 @@ export const PopFeedbackButton = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": true,
         "hasLifecycle": false,
         "hasListener": false,
@@ -561,6 +562,7 @@ export const PopFeedbackButton = class {
         "hasSignalsImport": false,
         "hasWatchCallback": false,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["class", "src", "alt", "type", "aria-label", "onClick", "name", "disabled", "aria-busy", "key", "aria-haspopup", "aria-expanded", "open", "heading", "onTierChange", "onPopClose", "state", "errorLabel", "retryLabel", "onPopRetry", "slot", "variant", "label", "spec", "value", "invalid", "onValueChange", "tier", "submitLabel", "submitDisabled", "busy", "onPopSubmit", "onPopCancel"],
         "htmlTagNames": ["video", "canvas", "div", "span", "img", "button", "pop-icon", "pop-presenter", "pop-async-view", "pop-loading-state", "pop-field", "pop-actions-footer"],
         "htmlParts": [],

@@ -3,7 +3,8 @@ import { h } from "@stencil/core/runtime/client/standalone";
 import PopLoadingStateStyle0 from "./ui-kit/molecules/loading-state/loading-state.css?tag=pop-loading-state&encapsulation=scoped";
 export const LoadingState = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === LoadingState)
+            __stencil_registerInstance(this, hostRef);
     }
     /** `spinner` (default) or `card-skeleton`. */
     variant = 'spinner';

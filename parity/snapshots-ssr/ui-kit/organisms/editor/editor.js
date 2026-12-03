@@ -41,7 +41,8 @@ import PopEditorStyle0 from "./ui-kit/organisms/editor/editor.css?tag=pop-editor
  */
 export class Editor {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === Editor)
+            __stencil_registerInstance(this, hostRef);
         this.editorChange = __stencil_createEvent(this, "editorChange", 7);
         this.queryData = __stencil_createEvent(this, "queryData", 7);
     }

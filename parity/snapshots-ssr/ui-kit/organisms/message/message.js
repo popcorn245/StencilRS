@@ -3,7 +3,8 @@ import { h } from "@stencil/core/runtime/server";
 import PopMessageStyle0 from "./ui-kit/organisms/message/message.css?tag=pop-message&encapsulation=scoped";
 export class PopMessage {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopMessage)
+            __stencil_registerInstance(this, hostRef);
         this.popThreadOpened = __stencil_createEvent(this, "popThreadOpened", 7);
         this.popMessageEdited = __stencil_createEvent(this, "popMessageEdited", 7);
         this.popMessageDeleted = __stencil_createEvent(this, "popMessageDeleted", 7);

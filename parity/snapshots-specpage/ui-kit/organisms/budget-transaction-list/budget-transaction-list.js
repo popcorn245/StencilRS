@@ -2,7 +2,8 @@ import { registerInstance as __stencil_registerInstance, createEvent as __stenci
 import { h } from "@stencil/core/testing";
 export const PopBudgetTransactionList = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopBudgetTransactionList)
+            __stencil_registerInstance(this, hostRef);
         this.popTransactionEdit = __stencil_createEvent(this, "popTransactionEdit", 7);
         this.popTransactionDelete = __stencil_createEvent(this, "popTransactionDelete", 7);
         this.popAddTransaction = __stencil_createEvent(this, "popAddTransaction", 7);
@@ -126,6 +127,7 @@ export const PopBudgetTransactionList = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "transactions",
@@ -293,7 +295,6 @@ export const PopBudgetTransactionList = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": true,
         "hasLifecycle": false,
         "hasListener": false,
@@ -332,6 +333,7 @@ export const PopBudgetTransactionList = class {
         "hasSignalsImport": false,
         "hasWatchCallback": false,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["key", "class", "onClick", "type", "placeholder", "value", "onInput"],
         "htmlTagNames": ["div", "button", "input", "table", "thead", "tr", "th", "tbody", "td", "span"],
         "htmlParts": [],

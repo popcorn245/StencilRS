@@ -3,7 +3,8 @@ import { h } from "@stencil/core/runtime/client/standalone";
 import PopTabBarStyle0 from "./ui-kit/molecules/tab-bar/tab-bar.css?tag=pop-tab-bar&encapsulation=scoped";
 export const TabBar = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === TabBar)
+            __stencil_registerInstance(this, hostRef);
         this.popTabChange = __stencil_createEvent(this, "popTabChange", 7);
     }
     tabs = '[]';

@@ -24,7 +24,8 @@ function shortLabel(path) {
 }
 export const PopFileMention = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopFileMention)
+            __stencil_registerInstance(this, hostRef);
         this.mentionChange = __stencil_createEvent(this, "mentionChange", 7);
         this.mentionSubmit = __stencil_createEvent(this, "mentionSubmit", 7);
         this.filesReferenced = __stencil_createEvent(this, "filesReferenced", 7);

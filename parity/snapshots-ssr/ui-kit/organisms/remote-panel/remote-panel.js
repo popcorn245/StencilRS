@@ -33,7 +33,8 @@ import PopRemotePanelStyle0 from "./ui-kit/organisms/remote-panel/remote-panel.c
  */
 export class PopRemotePanel {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopRemotePanel)
+            __stencil_registerInstance(this, hostRef);
         this.popActivityStart = __stencil_createEvent(this, "popActivityStart", 7);
         this.popPowerOff = __stencil_createEvent(this, "popPowerOff", 7);
         this.popVolumeStep = __stencil_createEvent(this, "popVolumeStep", 7);

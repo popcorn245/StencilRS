@@ -3,8 +3,15 @@
   "diagnostics": [
     {
       "level": "error",
-      "messageText": "Error: resolveVar() cannot find property \"value\" on object \"IMPORTED\" at compile time."
+      "messageText": "resolveVar() cannot find property \"value\" on object \"IMPORTED\" at compile time."
     }
   ],
-  "imports": []
+  "imports": [
+    {
+      "path": "@stencil/core/runtime/client/standalone"
+    },
+    {
+      "path": "./somewhere"
+    }
+  ]
 }

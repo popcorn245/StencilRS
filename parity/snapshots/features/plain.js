@@ -1,4 +1,4 @@
-import { HTMLElement } from "@stencil/core/runtime/client/standalone";
+import { transformTag as __stencil_transformTag, HTMLElement } from "@stencil/core/runtime/client/standalone";
 const PlainCmp = class extends HTMLElement {
     greeting = 'hello';
     render() {

@@ -21,7 +21,8 @@ function make() {
 }
 export class HelperClasses {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === HelperClasses)
+            __stencil_registerInstance(this, hostRef);
     }
     render() {
         return h("div", { key: '0' }, String(make().ready && new Child().ready && new WithConstructor().n));

@@ -11,7 +11,8 @@ import { h } from "@stencil/core/runtime/server";
  */
 export class DocsCmp {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === DocsCmp)
+            __stencil_registerInstance(this, hostRef);
         this.happened = __stencil_createEvent(this, "happened", 7);
     }
     /** One line. */

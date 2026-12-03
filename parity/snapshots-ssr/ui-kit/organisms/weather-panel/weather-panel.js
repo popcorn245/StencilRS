@@ -12,7 +12,8 @@ const WX_ROW_H = 44;
 const WX_CHART_W = 140;
 export class PopWeatherPanel {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopWeatherPanel)
+            __stencil_registerInstance(this, hostRef);
         this.popTabChange = __stencil_createEvent(this, "popTabChange", 7);
         this.popRefresh = __stencil_createEvent(this, "popRefresh", 7);
     }

@@ -2,7 +2,8 @@ import { registerInstance as __stencil_registerInstance, createEvent as __stenci
 import { h } from "@stencil/core/testing";
 export const Chip = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === Chip)
+            __stencil_registerInstance(this, hostRef);
         this.popChipSelect = __stencil_createEvent(this, "popChipSelect", 7);
         this.popChipRemove = __stencil_createEvent(this, "popChipRemove", 7);
     }
@@ -37,6 +38,7 @@ export const Chip = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "value",
@@ -189,7 +191,6 @@ export const Chip = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": true,
         "hasLifecycle": false,
         "hasListener": false,
@@ -228,6 +229,7 @@ export const Chip = class {
         "hasSignalsImport": false,
         "hasWatchCallback": false,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["key", "class", "style", "onClick"],
         "htmlTagNames": ["span", "slot", "button"],
         "htmlParts": [],

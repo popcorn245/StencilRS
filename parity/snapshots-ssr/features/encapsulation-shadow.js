@@ -2,7 +2,8 @@ import { registerInstance as __stencil_registerInstance } from "@stencil/core/ru
 import { h } from "@stencil/core/runtime/server";
 export class ShadowCmp {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === ShadowCmp)
+            __stencil_registerInstance(this, hostRef);
     }
     render() {
         return h("slot", { key: '0' });

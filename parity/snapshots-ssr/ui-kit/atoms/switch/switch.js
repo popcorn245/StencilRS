@@ -15,7 +15,8 @@ import PopSwitchStyle0 from "./ui-kit/atoms/switch/switch.css?tag=pop-switch&enc
  */
 export class PopSwitch {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopSwitch)
+            __stencil_registerInstance(this, hostRef);
         this.popChange = __stencil_createEvent(this, "popChange", 7);
     }
     /** Whether the switch is on. */

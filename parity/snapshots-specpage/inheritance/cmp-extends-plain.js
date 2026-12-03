@@ -3,8 +3,9 @@ import { h } from "@stencil/core/testing";
 import { PlainBase } from './bases/plain-base';
 export const CmpExtendsPlain = class extends PlainBase {
     constructor(hostRef) {
-        super();
-        __stencil_registerInstance(this, hostRef);
+        super(...arguments);
+        if (new.target === CmpExtendsPlain)
+            __stencil_registerInstance(this, hostRef);
     }
     ticks = 0;
     render() {
@@ -26,6 +27,7 @@ export const CmpExtendsPlain = class extends PlainBase {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [],
         "virtualProperties": [],
@@ -54,7 +56,6 @@ export const CmpExtendsPlain = class extends PlainBase {
         "hasConnectedCallbackFn": true,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": false,
         "hasLifecycle": true,
         "hasListener": false,
@@ -93,6 +94,7 @@ export const CmpExtendsPlain = class extends PlainBase {
         "hasSignalsImport": false,
         "hasWatchCallback": false,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["key"],
         "htmlTagNames": ["time"],
         "htmlParts": [],

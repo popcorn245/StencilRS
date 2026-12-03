@@ -17,7 +17,8 @@ import PopDateTimePickerStyle0 from "./ui-kit/molecules/date-time-picker/date-ti
  */
 export class PopDateTimePicker {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopDateTimePicker)
+            __stencil_registerInstance(this, hostRef);
         this.valueChanged = __stencil_createEvent(this, "valueChanged", 7);
     }
     /** ISO-ish string. `YYYY-MM-DDTHH:MM` when timed, `YYYY-MM-DD` when all-day, '' when unset. */

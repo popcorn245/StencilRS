@@ -2,7 +2,8 @@ import { registerInstance as __stencil_registerInstance, createEvent as __stenci
 import { Host, h } from "@stencil/core/testing";
 export const PopAsyncView = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopAsyncView)
+            __stencil_registerInstance(this, hostRef);
         this.popRetry = __stencil_createEvent(this, "popRetry", 7);
     }
     /** Which region shows. */
@@ -53,6 +54,7 @@ export const PopAsyncView = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "state",
@@ -189,7 +191,6 @@ export const PopAsyncView = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": true,
         "hasLifecycle": false,
         "hasListener": false,
@@ -228,6 +229,7 @@ export const PopAsyncView = class {
         "hasSignalsImport": false,
         "hasWatchCallback": false,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["key", "class", "role", "aria-hidden", "name", "variant", "label", "message", "size", "heading", "retryable", "retryLabel", "onPopRetry"],
         "htmlTagNames": ["div", "slot", "pop-loading-state", "pop-empty-state", "pop-error-state"],
         "htmlParts": [],

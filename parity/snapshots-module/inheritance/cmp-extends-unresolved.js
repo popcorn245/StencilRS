@@ -3,7 +3,7 @@ import { h } from "@stencil/core/runtime/client/standalone";
 import { LibraryBase } from 'some-ui-library';
 export const CmpExtendsUnresolved = class extends LibraryBase {
     constructor(registerHost) {
-        super();
+        super(...arguments);
         if (registerHost !== false) {
             this.__registerHost();
         }

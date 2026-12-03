@@ -3,7 +3,8 @@ import { h } from "@stencil/core/testing";
 import { MIC_DEVICE_KEY, TALKBACK_KEY } from './composer-keys';
 export const PopComposer = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopComposer)
+            __stencil_registerInstance(this, hostRef);
         this.popSend = __stencil_createEvent(this, "popSend", 7);
         this.popSendAction = __stencil_createEvent(this, "popSendAction", 7);
         this.popValueChange = __stencil_createEvent(this, "popValueChange", 7);
@@ -703,6 +704,7 @@ export const PopComposer = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "placeholder",
@@ -1181,7 +1183,6 @@ export const PopComposer = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": true,
-        "hasElement": false,
         "hasEvent": true,
         "hasLifecycle": true,
         "hasListener": false,
@@ -1220,6 +1221,7 @@ export const PopComposer = class {
         "hasSignalsImport": false,
         "hasWatchCallback": true,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["class", "name", "type", "aria-label", "disabled", "onClick", "aria-hidden", "onKeyDown", "role", "key", "onMouseEnter", "aria-haspopup", "aria-expanded", "onMouseDown", "onMouseUp", "onMouseLeave", "onTouchStart", "onTouchEnd", "onTouchCancel", "onContextMenu", "ref", "aria-checked", "aria-selected", "src", "alt", "contentEditable", "aria-multiline", "data-placeholder", "onInput", "onPaste", "onBlur", "accept", "multiple", "onChange"],
         "htmlTagNames": ["span", "pop-icon", "button", "div", "img", "input"],
         "htmlParts": [],

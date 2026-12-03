@@ -13,6 +13,7 @@
       "shadowSerializable": false,
       "shadowMode": null,
       "slotAssignment": null,
+      "shadowReferenceTarget": null,
       "patches": null,
       "properties": [],
       "virtualProperties": [],
@@ -157,7 +158,6 @@
       "hasConnectedCallbackFn": false,
       "hasDeserializer": false,
       "hasDisconnectedCallbackFn": false,
-      "hasElement": false,
       "hasEvent": false,
       "hasLifecycle": false,
       "hasListener": false,
@@ -196,6 +196,7 @@
       "hasSignalsImport": false,
       "hasWatchCallback": false,
       "isPlain": false,
+      "isCssOnly": false,
       "htmlAttrNames": [
         "key"
       ],
@@ -220,10 +221,6 @@
     }
   ],
   "diagnostics": [
-    {
-      "level": "error",
-      "messageText": "External @Method() asyncNoAnnotation() must return a Promise.\n\n Consider prefixing the method with async, such as @Method() async asyncNoAnnotation()."
-    },
     {
       "level": "warn",
       "messageText": "External @Method() annotatedVoid() must return a Promise.\n\n Consider prefixing the method with async, such as @Method() async annotatedVoid()."

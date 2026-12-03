@@ -11,7 +11,8 @@ import PopSyncStatusStyle0 from "./ui-kit/molecules/sync-status/sync-status.css?
  */
 export class PopSyncStatus {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopSyncStatus)
+            __stencil_registerInstance(this, hostRef);
         this.popRefresh = __stencil_createEvent(this, "popRefresh", 7);
     }
     /** Last successful fetch time — epoch ms or an ISO string. */

@@ -5,8 +5,9 @@ import { byReference } from './bases/factories';
 /** Two parents Stencil can't read: a name the module doesn't declare, and a factory returning a class by reference. */
 export class CmpExtendsMissing extends Mixin(NotExported, byReference) {
     constructor(hostRef) {
-        super();
-        __stencil_registerInstance(this, hostRef);
+        super(...arguments);
+        if (new.target === CmpExtendsMissing)
+            __stencil_registerInstance(this, hostRef);
     }
     render() {
         return h("hr", { key: '0' });

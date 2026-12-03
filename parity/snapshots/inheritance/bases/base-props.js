@@ -4,7 +4,6 @@ export class BaseProps extends HTMLElement {
     constructor() {
         super();
     }
-    el;
     /** Shown before the name. */
     greeting = 'Hello';
     size = 'small';

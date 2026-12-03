@@ -34,8 +34,9 @@ class LocalBase {
 }
 export class CmpExtendsSameFile extends LocalBase {
     constructor(hostRef) {
-        super();
-        __stencil_registerInstance(this, hostRef);
+        super(...arguments);
+        if (new.target === CmpExtendsSameFile)
+            __stencil_registerInstance(this, hostRef);
     }
     own = 1;
     render() {

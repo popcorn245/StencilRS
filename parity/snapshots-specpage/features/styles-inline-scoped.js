@@ -2,7 +2,8 @@ import { registerInstance as __stencil_registerInstance } from "@stencil/core/te
 import { h } from "@stencil/core/testing";
 export const InlineScoped = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === InlineScoped)
+            __stencil_registerInstance(this, hostRef);
     }
     render() {
         return (h("div", { key: '0', class: "panel" },
@@ -21,6 +22,7 @@ export const InlineScoped = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [],
         "virtualProperties": [],
@@ -53,7 +55,6 @@ export const InlineScoped = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": false,
         "hasLifecycle": false,
         "hasListener": false,
@@ -92,6 +93,7 @@ export const InlineScoped = class {
         "hasSignalsImport": false,
         "hasWatchCallback": false,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["key", "class"],
         "htmlTagNames": ["div", "slot"],
         "htmlParts": [],

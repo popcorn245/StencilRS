@@ -2,7 +2,8 @@ import { registerInstance as __stencil_registerInstance, createEvent as __stenci
 import { h } from "@stencil/core/testing";
 export const PopAiChat = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopAiChat)
+            __stencil_registerInstance(this, hostRef);
         this.popMessageSent = __stencil_createEvent(this, "popMessageSent", 7);
         this.popResponseComplete = __stencil_createEvent(this, "popResponseComplete", 7);
         this.popError = __stencil_createEvent(this, "popError", 7);
@@ -301,6 +302,7 @@ export const PopAiChat = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "endpoint",
@@ -1030,7 +1032,6 @@ export const PopAiChat = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": true,
-        "hasElement": false,
         "hasEvent": true,
         "hasLifecycle": true,
         "hasListener": false,
@@ -1069,6 +1070,7 @@ export const PopAiChat = class {
         "hasSignalsImport": false,
         "hasWatchCallback": true,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["class", "aria-label", "type", "key", "title", "onClick", "style", "role", "content", "message-id", "layout", "avatar-url", "avatar-initials", "user-name", "timestamp", "show-copy-button", "streaming", "streaming-mode", "ref", "placeholder", "disabled", "models", "selected-model", "selected-mode", "tools", "active-tools", "show-mic-button", "onSend", "onPopModelChanged", "onPopModeChanged", "onPopToolToggled", "name", "slot"],
         "htmlTagNames": ["div", "button", "span", "pop-message-bubble", "pop-message-box", "slot"],
         "htmlParts": [],

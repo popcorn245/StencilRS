@@ -3,7 +3,8 @@ import { h } from "@stencil/core/testing";
 const RUNES = ['ᚦ', 'ᛗ', 'ᚱ', 'ᛖ', 'ᚨ', 'ᛟ', 'ᚹ', 'ᛒ', 'ᚴ', 'ᛚ'];
 export const ValheimWarriors = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === ValheimWarriors)
+            __stencil_registerInstance(this, hostRef);
         this.valheimServerAction = __stencil_createEvent(this, "valheimServerAction", 7);
     }
     /** JSON array of ValheimWarrior. */
@@ -127,6 +128,7 @@ export const ValheimWarriors = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "players",
@@ -315,7 +317,6 @@ export const ValheimWarriors = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": true,
         "hasLifecycle": false,
         "hasListener": false,
@@ -354,6 +355,7 @@ export const ValheimWarriors = class {
         "hasSignalsImport": false,
         "hasWatchCallback": false,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["key", "class", "name", "title", "onClick"],
         "htmlTagNames": ["section", "div", "pop-icon", "h3", "span", "b", "button"],
         "htmlParts": [],

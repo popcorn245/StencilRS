@@ -19,7 +19,8 @@ import PopNoteListStyle0 from "./ui-kit/organisms/note-list/note-list.css?tag=po
  */
 export class PopNoteList {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopNoteList)
+            __stencil_registerInstance(this, hostRef);
         this.noteSelect = __stencil_createEvent(this, "noteSelect", 7);
         this.notePin = __stencil_createEvent(this, "notePin", 7);
     }
@@ -93,7 +94,8 @@ export class PopNoteList {
             "view": [513],
             "sectioned": [4],
             "loading": [4],
-            "selectedId": [1, "selected-id"]
+            "selectedId": [1, "selected-id"],
+            "_notes": [32]
         },
         "$listeners$": undefined,
         "$lazyBundleId$": "-",

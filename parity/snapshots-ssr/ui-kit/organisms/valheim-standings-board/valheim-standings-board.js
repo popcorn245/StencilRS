@@ -16,7 +16,8 @@ import ValheimStandingsBoardStyle1 from "./ui-kit/organisms/valheim-standings-bo
  */
 export class ValheimStandingsBoard {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === ValheimStandingsBoard)
+            __stencil_registerInstance(this, hostRef);
     }
     /** JSON array of ValheimStandingRow, rank order. */
     standings = '[]';

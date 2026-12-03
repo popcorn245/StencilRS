@@ -2,7 +2,8 @@ import { registerInstance as __stencil_registerInstance, createEvent as __stenci
 import { h } from "@stencil/core/testing";
 export const PopListFilterSort = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopListFilterSort)
+            __stencil_registerInstance(this, hostRef);
         this.searchChange = __stencil_createEvent(this, "searchChange", 7);
         this.filterChange = __stencil_createEvent(this, "filterChange", 7);
         this.clearFilters = __stencil_createEvent(this, "clearFilters", 7);
@@ -68,6 +69,7 @@ export const PopListFilterSort = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "value",
@@ -315,7 +317,6 @@ export const PopListFilterSort = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": true,
         "hasLifecycle": false,
         "hasListener": false,
@@ -354,6 +355,7 @@ export const PopListFilterSort = class {
         "hasSignalsImport": false,
         "hasWatchCallback": false,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["key", "class", "value", "placeholder", "filters", "debounce", "showClear", "onSearchChange", "onFilterChange", "onClearFilters", "name", "views", "onViewChange"],
         "htmlTagNames": ["div", "pop-search-filter", "slot", "pop-view-switcher"],
         "htmlParts": [],

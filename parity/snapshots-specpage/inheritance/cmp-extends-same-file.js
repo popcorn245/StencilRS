@@ -34,8 +34,9 @@ class LocalBase {
 }
 export const CmpExtendsSameFile = class extends LocalBase {
     constructor(hostRef) {
-        super();
-        __stencil_registerInstance(this, hostRef);
+        super(...arguments);
+        if (new.target === CmpExtendsSameFile)
+            __stencil_registerInstance(this, hostRef);
     }
     own = 1;
     render() {
@@ -59,6 +60,7 @@ export const CmpExtendsSameFile = class extends LocalBase {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "local",
@@ -129,7 +131,6 @@ export const CmpExtendsSameFile = class extends LocalBase {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": false,
         "hasLifecycle": true,
         "hasListener": false,
@@ -168,6 +169,7 @@ export const CmpExtendsSameFile = class extends LocalBase {
         "hasSignalsImport": false,
         "hasWatchCallback": false,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["key"],
         "htmlTagNames": ["p"],
         "htmlParts": [],

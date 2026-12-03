@@ -3,7 +3,8 @@ import { h } from "@stencil/core/runtime/server";
 import PopRadioGroupStyle0 from "./ui-kit/molecules/radio-group/radio-group.css?tag=pop-radio-group&encapsulation=scoped";
 export class PopRadioGroup {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopRadioGroup)
+            __stencil_registerInstance(this, hostRef);
         this.valueChanged = __stencil_createEvent(this, "valueChanged", 7);
     }
     value = '';

@@ -3,7 +3,8 @@ import { h } from "@stencil/core/runtime/server";
 const NAME = 'from-const';
 export class DecoratorOptionValues {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === DecoratorOptionValues)
+            __stencil_registerInstance(this, hostRef);
         this.identifierEvent = __stencil_createEvent(this, "identifierEvent", 7);
     }
     nullAttribute;
@@ -19,7 +20,7 @@ export class DecoratorOptionValues {
         "$flags$": 512,
         "$tagName$": "decorator-option-values",
         "$members$": {
-            "nullAttribute": [1, "null-attribute"],
+            "nullAttribute": [1],
             "undefinedAttribute": [1, "undefined-attribute"],
             "identifierAttribute": [1, "identifier-attribute"],
             "templateAttribute": [1, "tpl-attr"],

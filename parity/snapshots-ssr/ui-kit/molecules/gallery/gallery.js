@@ -20,7 +20,8 @@ import PopGalleryStyle0 from "./ui-kit/molecules/gallery/gallery.css?tag=pop-gal
  */
 export class PopGallery {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopGallery)
+            __stencil_registerInstance(this, hostRef);
     }
     get el() { return __stencil_getElement(this); }
     /** When true, starts collapsed. Click the strip to expand. */

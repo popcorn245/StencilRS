@@ -25,7 +25,8 @@ const NOTIFY_LEVELS = [
  */
 export class PopThreadSettingsSheet {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopThreadSettingsSheet)
+            __stencil_registerInstance(this, hostRef);
         this.popNotifyChange = __stencil_createEvent(this, "popNotifyChange", 7);
         this.popChannelToggle = __stencil_createEvent(this, "popChannelToggle", 7);
         this.popClose = __stencil_createEvent(this, "popClose", 7);

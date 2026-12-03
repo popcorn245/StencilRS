@@ -7,7 +7,7 @@ import { test } from 'node:test';
 
 import { rolldown } from 'rolldown';
 
-import { RUNTIME_PATCHES, patchRuntime, runtimePatchesPlugin, selectPatches } from '../ssr-patches.js';
+import { RETIRED_PATCHES, RUNTIME_PATCHES, patchRuntime, runtimePatchesPlugin, selectPatches } from '../ssr-patches.js';
 
 const require = createRequire(import.meta.url);
 const core = dirname(require.resolve('@stencil/core/package.json'));
@@ -27,8 +27,8 @@ const load = async (plugins) => {
   const { output } = await bundle.generate({ format: 'esm' });
   return import(`data:text/javascript;base64,${Buffer.from(output.find((o) => o.type === 'chunk').code).toString('base64')}`);
 };
-// The patches that target the runner module (the css cache targets the ssr factory, tested below).
-const MOCK_DOC = selectPatches({ cssCache: false });
+// Every patch targets the runner module.
+const MOCK_DOC = selectPatches(true);
 const plain = await load([expose]);
 // `expose` must append its export before the patches' regions; either order works since both only append.
 const patched = await load([runtimePatchesPlugin(MOCK_DOC), expose]);
@@ -108,12 +108,18 @@ test('the selector parse cache hands out a fresh array each time (nwsapi rewrite
 });
 
 test('every runtime patch has a name, a summary and an anchor, and selectPatches opts out by name', () => {
-  assert.deepEqual(RUNTIME_PATCHES.map((p) => p.name), ['selectorCache', 'attributes', 'elementChildren', 'cssCache', 'idBase']);
+  assert.deepEqual(RUNTIME_PATCHES.map((p) => p.name), ['selectorCache', 'attributes', 'elementChildren', 'idBase']);
   for (const p of RUNTIME_PATCHES) assert.ok(p.summary && p.anchor && typeof p.apply === 'function', p.name);
-  assert.equal(selectPatches(true).length, 5);
+  assert.equal(selectPatches(true).length, 4);
   assert.equal(selectPatches(false).length, 0);
-  assert.deepEqual(selectPatches({ cssCache: false, attributes: false }).map((p) => p.name), ['selectorCache', 'elementChildren', 'idBase']);
+  assert.deepEqual(selectPatches({ attributes: false }).map((p) => p.name), ['selectorCache', 'elementChildren', 'idBase']);
   assert.throws(() => selectPatches({ nope: false }), /unknown runtime patch "nope"/);
+});
+
+test('a retired patch (Stencil does it itself now) is still accepted by name, and changes nothing', () => {
+  assert.deepEqual(RETIRED_PATCHES, ['cssCache']);
+  assert.deepEqual(selectPatches({ cssCache: false }), RUNTIME_PATCHES);
+  assert.deepEqual(selectPatches({ cssCache: true, idBase: false }).map((p) => p.name), ['selectorCache', 'attributes', 'elementChildren']);
 });
 
 // ---- guards: a module that has the anchor but not the rest of the code throws, naming the patch ----
@@ -144,64 +150,32 @@ test('attributes throws when mock-doc\'s attribute map or element methods moved'
   assert.throws(() => patchRuntime(real.replace('const attributes = this.attributes;', 'const attributes = this.attributes();'), only('attributes')), /"attributes".*expected 2.*found 1/s);
 });
 
-test('elementChildren throws when a children getter changed', () => {
-  assert.throws(() => patchRuntime(real.replace('return this.children[0] || null;', 'return this.children.at(0) || null;'), only('elementChildren')), /"elementChildren".*firstElementChild|"elementChildren"/s);
-  assert.throws(() => patchRuntime('get childElementCount() {', only('elementChildren')), /"elementChildren"/);
+test('elementChildren throws when a tree walk changed', () => {
+  assert.throws(
+    () => patchRuntime(real.replace('function getElementsByClassName(elm, classNames, foundElms) {\n\tconst children = elm.children;', 'function getElementsByClassName(elm, classNames, foundElms) {\n\tconst children = elm.childNodes;'), only('elementChildren')),
+    /"elementChildren".*getElementsByClassName.*found 0/s,
+  );
+  assert.throws(() => patchRuntime('function getElementsByTagName(elm, tagName, foundElms) {', only('elementChildren')), /"elementChildren"/);
 });
 
 test('the plugin fails the build when an enabled patch found no module', async () => {
   const plugin = runtimePatchesPlugin(true);
   assert.equal(plugin.transform('const nothing = 1;'), null);
-  assert.throws(() => plugin.buildEnd(), /runtime patch\(es\) selectorCache, attributes, elementChildren, cssCache, idBase found no module/);
-  const ok = runtimePatchesPlugin({ selectorCache: false, attributes: false, elementChildren: false, cssCache: false, idBase: false });
+  assert.throws(() => plugin.buildEnd(), /runtime patch\(es\) selectorCache, attributes, elementChildren, idBase found no module/);
+  const ok = runtimePatchesPlugin({ selectorCache: false, attributes: false, elementChildren: false, idBase: false });
   assert.doesNotThrow(() => ok.buildEnd());
 });
 
-// ---- cssCache: lives in the ssr factory (the server runtime), whose text is built per project: tested on its call sites ----
-const FACTORY = `function init() {
-	if (cmpMeta.$flags$ & CMP_FLAGS.shadowNeedsScopedCss) style = scopeCss(style, scopeId, true);
-	else if (needsScopedSSR()) style = expandPartSelectors(style);
-}`;
-
-test('cssCache wraps both call sites and memoizes by style text and scope id', () => {
-  const { code, applied } = patchRuntime(FACTORY, only('cssCache'));
-  assert.deepEqual(applied, ['cssCache']);
-  assert.match(code, /style = \$stencilrsCssMemo\("scope", scopeCss, style, scopeId\);/);
-  assert.match(code, /style = \$stencilrsCssMemo\("parts", expandPartSelectors, style\);/);
-  const region = code.slice(code.indexOf('//#region stencilrs ssr patch: cssCache'));
-  const memo = new Function(`${region}\nreturn $stencilrsCssMemo;`)();
-  let calls = 0;
-  const scope = (css, id, comment) => (calls++, `${id}|${comment}|${css}`);
-  const parts = (css) => (calls++, `parts|${css}`);
-  assert.equal(memo('scope', scope, 'a{}', 'sc-x'), 'sc-x|true|a{}');
-  assert.equal(memo('scope', scope, 'a{}', 'sc-x'), 'sc-x|true|a{}');
-  assert.equal(memo('scope', scope, 'a{}', 'sc-y'), 'sc-y|true|a{}'); // another scope id is another entry
-  assert.equal(memo('scope', scope, 'b{}', 'sc-x'), 'sc-x|true|b{}'); // another style is another entry
-  assert.equal(memo('parts', parts, 'a{}'), 'parts|a{}'); // the two rewrites do not share entries
-  assert.equal(memo('parts', parts, 'a{}'), 'parts|a{}');
-  assert.equal(calls, 4);
-  // an empty result is cached too, and a non-string style is passed through, never cached
-  assert.equal(memo('parts', () => (calls++, ''), 'e{}'), '');
-  assert.equal(memo('parts', () => (calls++, 'NOT CALLED'), 'e{}'), '');
-  assert.equal(memo('parts', (s) => (calls++, `n:${s}`), undefined), 'n:undefined');
-  assert.equal(calls, 6);
-});
-
-test('cssCache throws when a call site is missing or duplicated', () => {
-  assert.throws(() => patchRuntime(FACTORY.replace('expandPartSelectors(style)', 'expandPartSelectors(style, 1)'), only('cssCache')), /"cssCache".*expandPartSelectors.*found 0/s);
-  assert.throws(() => patchRuntime(`${FACTORY}\n${FACTORY}`, only('cssCache')), /"cssCache".*expected 1.*found 2/s);
-});
-
-// ---- idBase: the runner's `initializeWindow` gives every document the module-level docData; with `idBase` it gets counters of its own ----
+// ---- idBase: the runner's `initializeWindow` gives a full document fresh docData and a fragment the shared one; with `idBase` it gets counters of its own ----
 test('idBase swaps the docData assignment for one that reads opts.idBase, and leaves the default path as it was', () => {
   const { code, applied } = patchRuntime(real, only('idBase'));
   assert.deepEqual(applied, ['idBase']);
-  assert.ok(code.includes('doc[STENCIL_DOC_DATA] = typeof opts.idBase === "number" ? { hostIds: opts.idBase, rootLevelIds: opts.idBase, staticComponents: new Set() } : docData;'));
+  assert.ok(code.includes('doc[STENCIL_DOC_DATA] = typeof opts.idBase === "number" ? { hostIds: opts.idBase, rootLevelIds: opts.idBase, staticComponents: new Set() } : opts.fullDocument === false ? fragmentDocData : createDocData();'));
   assert.equal(code.split('doc[STENCIL_DOC_DATA] =').length, 2);
 });
 
 test('idBase throws when the docData assignment moved or is there twice, and the build fails when no module has it', () => {
-  const assignment = '\tdoc[STENCIL_DOC_DATA] = docData;';
+  const assignment = '\tdoc[STENCIL_DOC_DATA] = opts.fullDocument === false ? fragmentDocData : createDocData();';
   assert.throws(() => patchRuntime(`${assignment}\n${assignment}`, only('idBase')), /"idBase".*expected 1.*found 2/s);
   // the anchor is the snippet itself: a runner that changed it is not patched, and `buildEnd` says which patch found nothing
   const moved = real.replace(assignment, '\tdoc[STENCIL_DOC_DATA] = sharedDocData;');

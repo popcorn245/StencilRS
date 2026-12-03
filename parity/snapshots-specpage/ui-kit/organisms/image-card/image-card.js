@@ -2,7 +2,8 @@ import { registerInstance as __stencil_registerInstance, createEvent as __stenci
 import { h } from "@stencil/core/testing";
 export const PopImageCard = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopImageCard)
+            __stencil_registerInstance(this, hostRef);
         this.cardSelect = __stencil_createEvent(this, "cardSelect", 7);
     }
     /** Image URL for the fallback <img> (ignored when the `media` slot is filled). */
@@ -71,6 +72,7 @@ export const PopImageCard = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "src",
@@ -270,7 +272,6 @@ export const PopImageCard = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": true,
         "hasLifecycle": false,
         "hasListener": false,
@@ -309,6 +310,7 @@ export const PopImageCard = class {
         "hasSignalsImport": false,
         "hasWatchCallback": false,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["class", "style", "name", "src", "alt", "loading", "href", "role", "tabIndex", "onClick", "onKeyDown"],
         "htmlTagNames": ["div", "slot", "img", "a"],
         "htmlParts": [],

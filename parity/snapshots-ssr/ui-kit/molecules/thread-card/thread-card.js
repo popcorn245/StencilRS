@@ -21,7 +21,8 @@ import PopThreadCardStyle0 from "./ui-kit/molecules/thread-card/thread-card.css?
  */
 export class PopThreadCard {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopThreadCard)
+            __stencil_registerInstance(this, hostRef);
         this.popCardAction = __stencil_createEvent(this, "popCardAction", 7);
     }
     /** The card's type key (`timer`, `task`, …). Shown as the chrome's type label. */

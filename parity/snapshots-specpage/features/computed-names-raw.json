@@ -13,6 +13,7 @@
       "shadowSerializable": false,
       "shadowMode": null,
       "slotAssignment": null,
+      "shadowReferenceTarget": null,
       "patches": null,
       "properties": [
         {
@@ -73,7 +74,6 @@
       "hasConnectedCallbackFn": false,
       "hasDeserializer": false,
       "hasDisconnectedCallbackFn": false,
-      "hasElement": false,
       "hasEvent": false,
       "hasLifecycle": false,
       "hasListener": true,
@@ -112,6 +112,7 @@
       "hasSignalsImport": false,
       "hasWatchCallback": true,
       "isPlain": false,
+      "isCssOnly": false,
       "htmlAttrNames": [
         "key"
       ],
@@ -135,7 +136,20 @@
       "styleDocs": []
     }
   ],
-  "diagnostics": [],
+  "diagnostics": [
+    {
+      "level": "error",
+      "messageText": "The computed name `[KEY]` of this @Prop() can't be resolved at compile time. Use a `const` string or enum member."
+    },
+    {
+      "level": "error",
+      "messageText": "@Watch() does not support a computed member name (`[EV + 'Changed']`). Use a plain name."
+    },
+    {
+      "level": "error",
+      "messageText": "@Listen() does not support a computed member name (`[EV + 'Click']`). Use a plain name."
+    }
+  ],
   "imports": [
     {
       "path": "@stencil/core/testing"

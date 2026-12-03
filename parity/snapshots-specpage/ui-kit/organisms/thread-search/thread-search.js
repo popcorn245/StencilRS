@@ -3,7 +3,8 @@ import { h } from "@stencil/core/testing";
 const EMPTY_ACTIVE = { cardType: [], sourcePanel: [] };
 export const PopThreadSearch = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopThreadSearch)
+            __stencil_registerInstance(this, hostRef);
         this.popSearch = __stencil_createEvent(this, "popSearch", 7);
         this.popResultOpen = __stencil_createEvent(this, "popResultOpen", 7);
     }
@@ -125,6 +126,7 @@ export const PopThreadSearch = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "results",
@@ -361,7 +363,6 @@ export const PopThreadSearch = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": true,
         "hasLifecycle": true,
         "hasListener": false,
@@ -400,6 +401,7 @@ export const PopThreadSearch = class {
         "hasSignalsImport": false,
         "hasWatchCallback": true,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["class", "key", "type", "aria-pressed", "onClick", "onSubmit", "placeholder", "aria-label", "value", "onInput", "title", "name", "aria-hidden", "role", "aria-live"],
         "htmlTagNames": ["div", "span", "button", "form", "input", "ion-icon", "p", "section", "h3"],
         "htmlParts": [],

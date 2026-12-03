@@ -3,7 +3,8 @@ import { h } from "@stencil/core/runtime/server";
 import PopStatStyle0 from "./ui-kit/atoms/stat/stat.css?tag=pop-stat&encapsulation=scoped";
 export class Stat {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === Stat)
+            __stencil_registerInstance(this, hostRef);
     }
     value;
     label;

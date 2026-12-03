@@ -17,7 +17,8 @@ renderer.code = ({ text, lang }) => {
 marked.use({ renderer });
 export class PopMessageBubble {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopMessageBubble)
+            __stencil_registerInstance(this, hostRef);
         this.popThreadOpened = __stencil_createEvent(this, "popThreadOpened", 7);
         this.popMessageEdited = __stencil_createEvent(this, "popMessageEdited", 7);
         this.popMessageDeleted = __stencil_createEvent(this, "popMessageDeleted", 7);

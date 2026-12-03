@@ -3,7 +3,8 @@ import { h } from "@stencil/core/runtime/client/standalone";
 import PopCaptureBarStyle0 from "./ui-kit/molecules/capture-bar/capture-bar.css?tag=pop-capture-bar&encapsulation=scoped";
 export const PopCaptureBar = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopCaptureBar)
+            __stencil_registerInstance(this, hostRef);
         this.capture = __stencil_createEvent(this, "capture", 7);
     }
     get el() { return __stencil_getElement(this); }

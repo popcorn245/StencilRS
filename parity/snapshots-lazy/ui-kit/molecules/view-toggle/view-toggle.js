@@ -3,7 +3,8 @@ import { h } from "@stencil/core/runtime/client/standalone";
 import PopViewToggleStyle0 from "./ui-kit/molecules/view-toggle/view-toggle.css?tag=pop-view-toggle";
 export const PopViewToggle = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopViewToggle)
+            __stencil_registerInstance(this, hostRef);
         this.popViewChange = __stencil_createEvent(this, "popViewChange", 7);
     }
     /** Current active view: 'card' or 'list' */

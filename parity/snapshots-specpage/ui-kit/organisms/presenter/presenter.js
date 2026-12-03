@@ -3,7 +3,8 @@ import { h } from "@stencil/core/testing";
 import { PRESENTER_BREAKPOINTS, resolvePresenterTier } from './presenter-logic';
 export const PopPresenter = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopPresenter)
+            __stencil_registerInstance(this, hostRef);
         this.tierChange = __stencil_createEvent(this, "tierChange", 7);
         this.popClose = __stencil_createEvent(this, "popClose", 7);
         this.popRedock = __stencil_createEvent(this, "popRedock", 7);
@@ -147,6 +148,7 @@ export const PopPresenter = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "open",
@@ -356,7 +358,6 @@ export const PopPresenter = class {
         "hasConnectedCallbackFn": true,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": true,
-        "hasElement": false,
         "hasEvent": true,
         "hasLifecycle": true,
         "hasListener": false,
@@ -395,6 +396,7 @@ export const PopPresenter = class {
         "hasSignalsImport": false,
         "hasWatchCallback": true,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["open", "sheetTitle", "onPopClose", "class", "name", "slot", "aria-label", "type", "onClick", "hideFooter", "title"],
         "htmlTagNames": ["pop-bottom-sheet", "div", "slot", "section", "header", "span", "button", "pop-icon", "footer", "pop-form-dialog"],
         "htmlParts": [],

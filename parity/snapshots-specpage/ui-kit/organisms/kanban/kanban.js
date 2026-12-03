@@ -2,7 +2,8 @@ import { registerInstance as __stencil_registerInstance, createEvent as __stenci
 import { h } from "@stencil/core/testing";
 export const PopKanban = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopKanban)
+            __stencil_registerInstance(this, hostRef);
         this.popCardMoved = __stencil_createEvent(this, "popCardMoved", 7);
         this.popCardClicked = __stencil_createEvent(this, "popCardClicked", 7);
         this.popCreateTask = __stencil_createEvent(this, "popCreateTask", 7);
@@ -200,6 +201,7 @@ export const PopKanban = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "columns",
@@ -393,7 +395,6 @@ export const PopKanban = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": true,
         "hasLifecycle": false,
         "hasListener": false,
@@ -432,6 +433,7 @@ export const PopKanban = class {
         "hasSignalsImport": false,
         "hasWatchCallback": false,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["key", "class", "draggable", "onDragStart", "onDragEnd", "onClick", "role", "tabIndex", "onKeyDown", "title", "href", "target", "rel", "width", "height", "viewBox", "fill", "aria-hidden", "d", "style", "onDragOver", "onDragLeave", "onDrop", "aria-busy", "name"],
         "htmlTagNames": ["article", "header", "span", "mark", "p", "div", "footer", "small", "a", "svg", "path", "section", "button", "slot"],
         "htmlParts": [],

@@ -2,7 +2,8 @@ import { registerInstance as __stencil_registerInstance, createEvent as __stenci
 import { h } from "@stencil/core/testing";
 export const PopRingMenu = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopRingMenu)
+            __stencil_registerInstance(this, hostRef);
         this.actionSelected = __stencil_createEvent(this, "actionSelected", 7);
         this.micRecordingComplete = __stencil_createEvent(this, "micRecordingComplete", 7);
         this.micRecordingCancel = __stencil_createEvent(this, "micRecordingCancel", 7);
@@ -352,6 +353,7 @@ export const PopRingMenu = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "items",
@@ -538,7 +540,6 @@ export const PopRingMenu = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": true,
-        "hasElement": false,
         "hasEvent": true,
         "hasLifecycle": true,
         "hasListener": true,
@@ -577,6 +578,7 @@ export const PopRingMenu = class {
         "hasSignalsImport": false,
         "hasWatchCallback": false,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["key", "class", "onClick", "style", "onTouchEnd", "innerHTML", "name", "onPointerDown", "type", "title", "mode", "audioBlob"],
         "htmlTagNames": ["div", "button", "ion-icon", "span", "pop-voice-recorder"],
         "htmlParts": [],

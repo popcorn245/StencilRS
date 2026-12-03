@@ -16,7 +16,8 @@ import PopCaptureBarStyle0 from "./ui-kit/molecules/capture-bar/capture-bar.css?
  */
 export class PopCaptureBar {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopCaptureBar)
+            __stencil_registerInstance(this, hostRef);
         this.capture = __stencil_createEvent(this, "capture", 7);
     }
     get el() { return __stencil_getElement(this); }

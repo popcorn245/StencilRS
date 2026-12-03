@@ -3,7 +3,8 @@ import { h } from "@stencil/core/runtime/server";
 import PopMentionInputStyle0 from "./ui-kit/organisms/mention-input/mention-input.css?tag=pop-mention-input&encapsulation=scoped";
 export class PopMentionInput {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopMentionInput)
+            __stencil_registerInstance(this, hostRef);
         this.valueChanged = __stencil_createEvent(this, "valueChanged", 7);
         this.submitted = __stencil_createEvent(this, "submitted", 7);
         this.mentionAdded = __stencil_createEvent(this, "mentionAdded", 7);

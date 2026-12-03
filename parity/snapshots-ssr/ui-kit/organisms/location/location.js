@@ -16,7 +16,8 @@ import PopLocationStyle0 from "./ui-kit/organisms/location/location.css?tag=pop-
  */
 export class PopLocation {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopLocation)
+            __stencil_registerInstance(this, hostRef);
         this.popLocationChange = __stencil_createEvent(this, "popLocationChange", 7);
     }
     get el() { return __stencil_getElement(this); }

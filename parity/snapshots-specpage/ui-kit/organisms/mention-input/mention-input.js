@@ -2,7 +2,8 @@ import { registerInstance as __stencil_registerInstance, createEvent as __stenci
 import { h } from "@stencil/core/testing";
 export const PopMentionInput = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopMentionInput)
+            __stencil_registerInstance(this, hostRef);
         this.valueChanged = __stencil_createEvent(this, "valueChanged", 7);
         this.submitted = __stencil_createEvent(this, "submitted", 7);
         this.mentionAdded = __stencil_createEvent(this, "mentionAdded", 7);
@@ -388,6 +389,7 @@ export const PopMentionInput = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "placeholder",
@@ -678,7 +680,6 @@ export const PopMentionInput = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": true,
         "hasLifecycle": true,
         "hasListener": false,
@@ -717,6 +718,7 @@ export const PopMentionInput = class {
         "hasSignalsImport": false,
         "hasWatchCallback": true,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["key", "class", "contentEditable", "role", "aria-multiline", "data-placeholder", "ref", "onInput", "onKeyDown", "onPaste", "onBlur", "type", "disabled", "aria-label", "onClick", "width", "height", "viewBox", "fill", "stroke", "stroke-width", "stroke-linecap", "aria-hidden", "d", "aria-selected", "onMouseDown", "onMouseEnter", "src", "alt"],
         "htmlTagNames": ["span", "div", "button", "svg", "path", "img"],
         "htmlParts": [],

@@ -19,7 +19,8 @@ const LEVELS = ['viewer', 'participant'];
  */
 export class PopShareSheet {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopShareSheet)
+            __stencil_registerInstance(this, hostRef);
         this.popAclChange = __stencil_createEvent(this, "popAclChange", 7);
         this.popLinkToggle = __stencil_createEvent(this, "popLinkToggle", 7);
         this.popRedactionChange = __stencil_createEvent(this, "popRedactionChange", 7);

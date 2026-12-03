@@ -2,7 +2,8 @@ import { registerInstance as __stencil_registerInstance } from "@stencil/core/ru
 import { Host, h } from "@stencil/core/runtime/client/standalone";
 export const EmailDivider = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === EmailDivider)
+            __stencil_registerInstance(this, hostRef);
     }
     /** Line style: solid, dashed, dotted */
     lineStyle = 'solid';

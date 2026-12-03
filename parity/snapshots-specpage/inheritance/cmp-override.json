@@ -6,13 +6,14 @@
       "formAssociated": false,
       "tagName": "cmp-override",
       "componentClassName": "CmpOverride",
-      "elementRef": null,
+      "elementRef": "el",
       "encapsulation": "none",
       "shadowDelegatesFocus": false,
       "shadowClonable": false,
       "shadowSerializable": false,
       "shadowMode": null,
       "slotAssignment": null,
+      "shadowReferenceTarget": null,
       "patches": null,
       "properties": [
         {
@@ -141,7 +142,6 @@
       "hasConnectedCallbackFn": false,
       "hasDeserializer": false,
       "hasDisconnectedCallbackFn": false,
-      "hasElement": false,
       "hasEvent": true,
       "hasLifecycle": true,
       "hasListener": true,
@@ -180,6 +180,7 @@
       "hasSignalsImport": false,
       "hasWatchCallback": true,
       "isPlain": false,
+      "isCssOnly": false,
       "htmlAttrNames": [
         "key"
       ],

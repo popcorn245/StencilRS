@@ -26,15 +26,6 @@ const WatchConstNumber = class extends HTMLElement {
         return h("div", { key: '0' });
     }
     static get watchers() { return {
-        "[object Object]": [{
-                "onSeven": 0
-            }, {
-                "onMore": 0
-            }, {
-                "onMore": 0
-            }, {
-                "onShifted": 0
-            }],
         "value": [{
                 "onValue": 0
             }]
@@ -43,15 +34,6 @@ const WatchConstNumber = class extends HTMLElement {
 __stencil_defineCustomElement(WatchConstNumber, [512, "watch-const-number", {
         "value": [1]
     }, undefined, {
-        "[object Object]": [{
-                "onSeven": 0
-            }, {
-                "onMore": 0
-            }, {
-                "onMore": 0
-            }, {
-                "onShifted": 0
-            }],
         "value": [{
                 "onValue": 0
             }]

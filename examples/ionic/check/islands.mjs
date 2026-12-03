@@ -1,7 +1,7 @@
 // Issues #191 and #192 on Ionic: list-50 and kitchen-sink split into `<stencil-island>`s, rendered through `stencilEngine({ workers: 2, islands })`,
 // hydrate in Chromium to the same DOM as the page rendered whole (same engine without `islands`, the marker-free view).
 //
-//   node check/islands.mjs [list-50,kitchen-sink] [dsd,scoped]      (after `npm run build:hydrate` and a client build, see below)
+//   node check/islands.mjs [list-50,kitchen-sink,app-menu,app-tabs] [dsd,scoped]     (after `npm run build:hydrate` and a client build, see below)
 //
 // Both serializations, `declarative-shadow-dom` and `scoped` (#206). The client that hydrates: `ISLANDS_CLIENT=stencil` is Stencil's own lazy-loader
 // build (the spike's `stencil build --dev`, docs/spike-islands.md), `hydrate` the production `hydrateClient` build of the Vite plugin
@@ -22,7 +22,7 @@ import { hydrationReport, idsOf } from '../spike/islands/islands.mjs';
 import { HYDRATE, PAGES, launch, renderOptions, serve, MODES } from '../spike/islands/lib.mjs';
 import { writeViews } from '../spike/islands/views.mjs';
 
-const names = (process.argv[2] ?? 'list-50,kitchen-sink').split(',');
+const names = (process.argv[2] ?? 'list-50,kitchen-sink,app-menu,app-tabs').split(',');
 const modes = (process.argv[3] ?? 'dsd,scoped').split(',');
 const client = CLIENTS[process.env.ISLANDS_CLIENT ?? 'hydrate'];
 const dir = writeViews(names);
@@ -70,20 +70,7 @@ for (const mode of modes) {
       }
       const { server, origin } = await serve({ '/': handler }, { clientDir: client.dir });
       html ??= await (await fetch(origin)).text();
-      // A scoped page hydrates to one of two DOMs now and then, whole page or islands alike (about 1 in 10 on kitchen-sink: ion-tabs' light children come out in the
-      // other order, a race in Stencil's client). So the reference is the DOM most of three hydrations of the full render come to, and a variant that is
-      // not that DOM is hydrated again, twice at most; the attempts are reported.
-      let attempts = 0;
-      let got;
-      if (!full) {
-        const runs = [await hydrationReport(browser, origin, html, '/', client.boot), await hydrationReport(browser, origin, html, '/', client.boot), await hydrationReport(browser, origin, html, '/', client.boot)];
-        got = runs.find((r) => runs.filter((o) => o.sigNoCtx === r.sigNoCtx).length >= 2) ?? runs[0];
-        attempts = 1;
-      }
-      while (!got || (full && got.sigNoCtx !== full.sigNoCtx && attempts < 3)) {
-        attempts++;
-        got = await hydrationReport(browser, origin, html, '/', client.boot);
-      }
+      const got = await hydrationReport(browser, origin, html, '/', client.boot);
       const { sig, sigNoCtx, ...report } = got;
       server.close();
       if (process.env.ISLANDS_DUMP_SIG) (await import('node:fs')).writeFileSync(`${process.env.ISLANDS_DUMP_SIG}-${name}-${mode}-${label.replace(/\W+/g, '_')}.sig`, sig);
@@ -103,7 +90,6 @@ for (const mode of modes) {
         sameDomAsFull: sig === full.sig,
         sameDomIgnoringListContext: sigNoCtx === full.sigNoCtx,
         sameDomAsClientOnly: sig === clientOnly.sig,
-        attempts,
         ready: report.ready,
         hostsNotHydrated: report.hostsNotHydrated,
         lost: report.lost,

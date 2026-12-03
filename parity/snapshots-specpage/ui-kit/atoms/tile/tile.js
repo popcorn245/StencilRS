@@ -2,7 +2,8 @@ import { registerInstance as __stencil_registerInstance, createEvent as __stenci
 import { Host, h } from "@stencil/core/testing";
 export const PopTile = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopTile)
+            __stencil_registerInstance(this, hostRef);
         this.popTap = __stencil_createEvent(this, "popTap", 7);
         this.popDelete = __stencil_createEvent(this, "popDelete", 7);
     }
@@ -76,6 +77,7 @@ export const PopTile = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "emoji",
@@ -396,7 +398,6 @@ export const PopTile = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": true,
         "hasLifecycle": false,
         "hasListener": false,
@@ -435,6 +436,7 @@ export const PopTile = class {
         "hasSignalsImport": false,
         "hasWatchCallback": false,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["key", "class", "type", "style", "disabled", "aria-pressed", "title", "onClick", "role", "aria-label", "name"],
         "htmlTagNames": ["button", "span", "pop-icon", "slot"],
         "htmlParts": [],

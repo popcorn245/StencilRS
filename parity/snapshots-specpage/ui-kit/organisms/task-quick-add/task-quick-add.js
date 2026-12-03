@@ -2,7 +2,8 @@ import { registerInstance as __stencil_registerInstance, createEvent as __stenci
 import { h } from "@stencil/core/testing";
 export const PopTaskQuickAdd = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopTaskQuickAdd)
+            __stencil_registerInstance(this, hostRef);
         this.taskCreate = __stencil_createEvent(this, "taskCreate", 7);
         this.quickAddClose = __stencil_createEvent(this, "quickAddClose", 7);
     }
@@ -139,6 +140,7 @@ export const PopTaskQuickAdd = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "open",
@@ -316,7 +318,6 @@ export const PopTaskQuickAdd = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": true,
         "hasLifecycle": true,
         "hasListener": false,
@@ -355,6 +356,7 @@ export const PopTaskQuickAdd = class {
         "hasSignalsImport": false,
         "hasWatchCallback": true,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["class", "onClick", "onKeyDown", "role", "aria-modal", "aria-label", "onSubmit", "placeholder", "sources", "onValueChanged", "onSubmitted", "type", "value", "onInput", "ref", "autocomplete", "onChange", "selected"],
         "htmlTagNames": ["div", "form", "pop-mention-input", "input", "span", "select", "option", "button"],
         "htmlParts": [],

@@ -2,7 +2,8 @@ import { registerInstance as __stencil_registerInstance } from "@stencil/core/ru
 import { h } from "@stencil/core/runtime/client/standalone";
 export const ListenCmp = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === ListenCmp)
+            __stencil_registerInstance(this, hostRef);
     }
     onClick() { }
     onScroll() { }

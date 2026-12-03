@@ -3,7 +3,8 @@ import { h } from "@stencil/core/runtime/client/standalone";
 import PopBudgetTransactionListStyle0 from "./ui-kit/organisms/budget-transaction-list/budget-transaction-list.css?tag=pop-budget-transaction-list&encapsulation=scoped";
 export const PopBudgetTransactionList = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopBudgetTransactionList)
+            __stencil_registerInstance(this, hostRef);
         this.popTransactionEdit = __stencil_createEvent(this, "popTransactionEdit", 7);
         this.popTransactionDelete = __stencil_createEvent(this, "popTransactionDelete", 7);
         this.popAddTransaction = __stencil_createEvent(this, "popAddTransaction", 7);

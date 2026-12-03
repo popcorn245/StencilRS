@@ -225,9 +225,10 @@ test('serve pre-bundles the runtime imports the transform injects; Vite merges t
   const run = (options, command, userConfig = {}) => stencilrs(options)[0].config(userConfig, { command, mode: 'development' });
   const want = ['@stencil/core/app-data', '@stencil/core/runtime/client/standalone'];
   assert.deepEqual(run({}, 'serve').optimizeDeps.include, want);
-  // `@stencil/store` stays source (and Vitest inlines it), so its `@stencil/core` import resolves to the components' runtime.
+  // `@stencil/store` stays source (and Vitest inlines it), so its `@stencil/core` import resolves to the components' runtime;
+  // Vitest inlines Stencil's client runtime too, so the client patches reach tests.
   assert.deepEqual(run({}, 'serve').optimizeDeps.exclude, ['@stencil/store']);
-  assert.deepEqual(run({}, 'serve').test, { server: { deps: { inline: ['@stencil/store'] } } });
+  assert.deepEqual(run({}, 'serve').test, { server: { deps: { inline: ['@stencil/store', /\/@stencil\/core\/dist\/runtime\/client\//] } } });
   // Only the plugin's own entries: the user's `include` is left to Vite's array merge.
   assert.deepEqual(run({}, 'serve', { optimizeDeps: { include: ['lodash'] } }).optimizeDeps.include, want);
   assert.equal(run({}, 'build').optimizeDeps, undefined);
@@ -307,7 +308,7 @@ test('the verbose message counts the build it ends: compiled apart from reused',
     messages.length = 0;
     await plugin.buildStart.call(ctx);
     await plugin.transform.call(ctx, component('counter-cmp', 'CounterCmp'), cmpFile, {});
-    plugin.buildEnd.call(ctx);
+    await plugin.buildEnd.call(ctx);
     return messages.join('\n');
   };
   assert.match(await rebuild(), /compiled 1 component file\(s\), reused 0;/);

@@ -4,8 +4,9 @@ import { NotExported } from './bases/plain-base';
 import { byReference } from './bases/factories';
 export const CmpExtendsMissing = class extends Mixin(NotExported, byReference) {
     constructor(hostRef) {
-        super();
-        __stencil_registerInstance(this, hostRef);
+        super(...arguments);
+        if (new.target === CmpExtendsMissing)
+            __stencil_registerInstance(this, hostRef);
     }
     render() {
         return h("hr", { key: '0' });
@@ -23,6 +24,7 @@ export const CmpExtendsMissing = class extends Mixin(NotExported, byReference) {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [],
         "virtualProperties": [],
@@ -49,7 +51,6 @@ export const CmpExtendsMissing = class extends Mixin(NotExported, byReference) {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": false,
         "hasLifecycle": false,
         "hasListener": false,
@@ -88,6 +89,7 @@ export const CmpExtendsMissing = class extends Mixin(NotExported, byReference) {
         "hasSignalsImport": false,
         "hasWatchCallback": false,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["key"],
         "htmlTagNames": ["hr"],
         "htmlParts": [],

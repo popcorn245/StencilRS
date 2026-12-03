@@ -27,7 +27,8 @@ import PopAsyncViewStyle0 from "./ui-kit/molecules/async-view/async-view.css?tag
  */
 export class PopAsyncView {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopAsyncView)
+            __stencil_registerInstance(this, hostRef);
         this.popRetry = __stencil_createEvent(this, "popRetry", 7);
     }
     /** Which region shows. */

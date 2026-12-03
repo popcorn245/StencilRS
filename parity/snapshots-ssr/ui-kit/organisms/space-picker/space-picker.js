@@ -3,7 +3,8 @@ import { h } from "@stencil/core/runtime/server";
 import PopSpacePickerStyle0 from "./ui-kit/organisms/space-picker/space-picker.css?tag=pop-space-picker&encapsulation=scoped";
 export class PopSpacePicker {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopSpacePicker)
+            __stencil_registerInstance(this, hostRef);
         this.valueChanged = __stencil_createEvent(this, "valueChanged", 7);
         this.spaceCreateRequested = __stencil_createEvent(this, "spaceCreateRequested", 7);
     }

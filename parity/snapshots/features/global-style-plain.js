@@ -1,4 +1,4 @@
-import { HTMLElement } from "@stencil/core/runtime/client/standalone";
+import { transformTag as __stencil_transformTag, HTMLElement } from "@stencil/core/runtime/client/standalone";
 const GlobalStylePlainCmp = class extends HTMLElement {
     static get originalGlobalStyleUrl() { return "./global-style-plain.scss"; }
     static get globalStyle() { return "c { color: green }"; }

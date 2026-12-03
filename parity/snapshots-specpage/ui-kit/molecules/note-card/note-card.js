@@ -15,7 +15,8 @@ const SOURCE_META = {
 };
 export const PopNoteCard = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopNoteCard)
+            __stencil_registerInstance(this, hostRef);
         this.noteSelect = __stencil_createEvent(this, "noteSelect", 7);
         this.notePin = __stencil_createEvent(this, "notePin", 7);
         this.noteTriage = __stencil_createEvent(this, "noteTriage", 7);
@@ -174,6 +175,7 @@ export const PopNoteCard = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "note",
@@ -433,7 +435,6 @@ export const PopNoteCard = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": true,
         "hasLifecycle": false,
         "hasListener": false,
@@ -472,6 +473,7 @@ export const PopNoteCard = class {
         "hasSignalsImport": false,
         "hasWatchCallback": false,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["class", "role", "aria-label", "type", "onClick", "name", "tabindex", "aria-pressed", "onKeyDown", "title"],
         "htmlTagNames": ["div", "button", "pop-brand-icon", "span", "article", "h3", "p"],
         "htmlParts": [],

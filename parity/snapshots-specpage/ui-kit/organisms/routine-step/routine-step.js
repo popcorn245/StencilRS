@@ -2,7 +2,8 @@ import { registerInstance as __stencil_registerInstance, createEvent as __stenci
 import { h } from "@stencil/core/testing";
 export const PopRoutineStep = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopRoutineStep)
+            __stencil_registerInstance(this, hostRef);
         this.stepComplete = __stencil_createEvent(this, "stepComplete", 7);
         this.stepSkip = __stencil_createEvent(this, "stepSkip", 7);
     }
@@ -211,6 +212,7 @@ export const PopRoutineStep = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "type",
@@ -538,7 +540,6 @@ export const PopRoutineStep = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": true,
-        "hasElement": false,
         "hasEvent": true,
         "hasLifecycle": true,
         "hasListener": false,
@@ -577,6 +578,7 @@ export const PopRoutineStep = class {
         "hasSignalsImport": false,
         "hasWatchCallback": true,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["class", "viewBox", "width", "height", "cx", "cy", "r", "stroke-dasharray", "stroke-dashoffset", "transform", "type", "onClick", "style", "key", "rows", "placeholder", "value", "onInput"],
         "htmlTagNames": ["div", "svg", "circle", "button", "span", "h2", "p", "slot", "textarea"],
         "htmlParts": [],

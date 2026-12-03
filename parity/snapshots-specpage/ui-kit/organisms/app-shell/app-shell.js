@@ -2,7 +2,8 @@ import { registerInstance as __stencil_registerInstance } from "@stencil/core/te
 import { h } from "@stencil/core/testing";
 export const AppShell = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === AppShell)
+            __stencil_registerInstance(this, hostRef);
     }
     /** Page title rendered in the header. */
     heading;
@@ -42,6 +43,7 @@ export const AppShell = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "heading",
@@ -183,7 +185,6 @@ export const AppShell = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": false,
         "hasLifecycle": false,
         "hasListener": false,
@@ -222,6 +223,7 @@ export const AppShell = class {
         "hasSignalsImport": false,
         "hasWatchCallback": false,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["key", "class", "aria-hidden", "name"],
         "htmlTagNames": ["div", "header", "span", "pop-brand-icon", "slot"],
         "htmlParts": [],

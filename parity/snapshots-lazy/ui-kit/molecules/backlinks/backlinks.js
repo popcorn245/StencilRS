@@ -3,7 +3,8 @@ import { h } from "@stencil/core/runtime/client/standalone";
 import PopBacklinksStyle0 from "./ui-kit/molecules/backlinks/backlinks.css?tag=pop-backlinks&encapsulation=scoped";
 export const PopBacklinks = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopBacklinks)
+            __stencil_registerInstance(this, hostRef);
         this.open = __stencil_createEvent(this, "open", 7);
     }
     /**

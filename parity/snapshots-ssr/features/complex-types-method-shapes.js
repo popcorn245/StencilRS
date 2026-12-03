@@ -2,7 +2,8 @@ import { registerInstance as __stencil_registerInstance } from "@stencil/core/ru
 import { h } from "@stencil/core/runtime/server";
 export class MTwo {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === MTwo)
+            __stencil_registerInstance(this, hostRef);
     }
     async b1(x, y, z = null) { return null; }
     async b2(x, y, z, w, f) { return null; }

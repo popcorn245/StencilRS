@@ -3,8 +3,12 @@
   "diagnostics": [
     {
       "level": "error",
-      "messageText": "Error: resolveVar() cannot find property \"value\" on object \"NAMES\" at compile time."
+      "messageText": "resolveVar() cannot find property \"value\" on object \"NAMES\" at compile time."
     }
   ],
-  "imports": []
+  "imports": [
+    {
+      "path": "@stencil/core/testing"
+    }
+  ]
 }

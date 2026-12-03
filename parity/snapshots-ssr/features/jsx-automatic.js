@@ -3,7 +3,8 @@ import { jsx as _jsx } from "@stencil/core/jsx-runtime";
 import { Host } from "@stencil/core/runtime/server";
 export class JsxAutomatic {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === JsxAutomatic)
+            __stencil_registerInstance(this, hostRef);
     }
     items = [];
     render() {

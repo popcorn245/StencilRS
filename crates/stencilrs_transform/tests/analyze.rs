@@ -93,8 +93,8 @@ fn prop_attribute_and_reflect() {
     assert!(props[1].required);
 
     assert_eq!(props[2].attribute.as_deref(), Some("my-attr"));
-    // Stencil v5 quirk: `attribute: null` is read as an AST node, not null, so it is ignored.
-    assert_eq!(props[3].attribute.as_deref(), Some("no-attr"));
+    // `attribute: null`: no attribute (Stencil 5 rc reads `null` in decorator options).
+    assert_eq!(props[3].attribute.as_deref(), None);
 
     // `unknown` props get no attribute and never reflect
     assert_eq!(props[4].prop_type, PropType::Unknown);
@@ -250,7 +250,12 @@ fn imported_constants_resolve_in_build_accurate_mode() {
     let file = dir.join("cmp-a.tsx").to_string_lossy().replace('\\', "/");
 
     let built = analyze_with(src, &file, true, false);
-    assert!(built.diagnostics.is_empty(), "{:?}", built.diagnostics);
+    // `VALUE + 'X'` has type `string`, not a literal: the only diagnostic.
+    let messages: Vec<_> = built.diagnostics.iter().map(|d| d.message.as_str()).collect();
+    assert_eq!(
+        messages,
+        ["The computed name `[VALUE + 'X']` of this @Prop() can't be resolved at compile time. Use a `const` string or enum member."]
+    );
     let c = &built.components[0];
     let watched: Vec<_> = c.watchers.iter().map(|w| w.prop_name.as_str()).collect();
     assert_eq!(watched, ["value", "open", "label", "open"]);
@@ -263,17 +268,25 @@ fn imported_constants_resolve_in_build_accurate_mode() {
         true,
         false,
     );
-    assert_eq!(
-        widened.diagnostics[0].message,
-        "Error: invalid decorator argument: LOOSE.size"
+    assert!(
+        widened
+            .diagnostics
+            .iter()
+            .any(|d| d.message == "invalid decorator argument: LOOSE.size"),
+        "{:?}",
+        widened.diagnostics
     );
     assert!(widened.components.is_empty());
 
     // Single-file mode can't see the import.
     let single = analyze(src, &file);
-    assert_eq!(
-        single.diagnostics[0].message,
-        "Error: invalid decorator argument: VALUE"
+    assert!(
+        single
+            .diagnostics
+            .iter()
+            .any(|d| d.message == "invalid decorator argument: VALUE"),
+        "{:?}",
+        single.diagnostics
     );
     std::fs::remove_dir_all(&dir).ok();
 }

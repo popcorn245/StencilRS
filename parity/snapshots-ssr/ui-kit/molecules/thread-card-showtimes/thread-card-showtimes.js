@@ -17,7 +17,8 @@ import PopThreadCardShowtimesStyle0 from "./ui-kit/molecules/thread-card-showtim
  */
 export class PopThreadCardShowtimes {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopThreadCardShowtimes)
+            __stencil_registerInstance(this, hostRef);
         this.popCardAction = __stencil_createEvent(this, "popCardAction", 7);
     }
     /** The validated card payload object (set as a PROPERTY, not an attribute). */
