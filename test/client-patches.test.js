@@ -13,8 +13,8 @@ const core = dirname(require.resolve('@stencil/core/package.json'));
 const files = ['runtime.js', 'lazy.js'].map((f) => join(core, 'dist/runtime/client', f).replaceAll('\\', '/'));
 const count = (text, needle) => text.split(needle).length - 1;
 
-test('the patches are orgLocationOrder and serializedHostAttr', () => {
-  assert.deepEqual(CLIENT_RUNTIME_PATCHES.map((p) => p.name), ['orgLocationOrder', 'serializedHostAttr']);
+test('the patches are orgLocationOrder', () => {
+  assert.deepEqual(CLIENT_RUNTIME_PATCHES.map((p) => p.name), ['orgLocationOrder']);
 });
 
 for (const patch of CLIENT_RUNTIME_PATCHES) {

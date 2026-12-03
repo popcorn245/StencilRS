@@ -2,8 +2,8 @@
 // hook to the text of the module Stencil ships (never node_modules), in the same guarded text-patch style as ssr-patches.js:
 // each snippet has to occur exactly the expected number of times, otherwise it throws, naming the patch.
 //
-// These fix two bugs in Stencil's own runtime: a race in its hydration, which moves the light-DOM children of a shadow host back
-// to their authored place, and a first render that wipes an attribute read by `@AttrDeserialize`. Remove each once Stencil fixes it.
+// This fixes a race in Stencil's own hydration, which moves the light-DOM children of a shadow host back to their authored place.
+// Remove this module once Stencil fixes it upstream.
 
 const count = (text, needle) => text.split(needle).length - 1;
 
@@ -20,12 +20,6 @@ export const CLIENT_RUNTIME_PATCHES = [
     summary: "`initializeClientHydrate` also tests `parentElement.shadowRoot`, which is set only once that parent's module has loaded, so with per-tag modules a load-order race decides whether a light-DOM child goes back to its authored place or stays in its slot position (`s-en === \"\"` already says the parent is a shadow component)",
     from: 'if (orgLocationNode.parentElement.shadowRoot && orgLocationNode["s-en"] === "")',
     to: 'if (orgLocationNode["s-en"] === "")',
-  },
-  {
-    name: 'serializedHostAttr',
-    summary: "On the first render `renderVdom` reflects a host attribute that is already present from the prop itself, skipping the `@PropSerialize` value; since rc.18 `setAccessor` removes an attribute whose value is an object, so a `@AttrDeserialize` prop read from its attribute (a `Date`, say) had that attribute removed, then deserialized from `null`. Props with a serialized value keep it",
-    from: '].includes(key)) rootVnode.$attrs$[key] = hostElm[key];',
-    to: '].includes(key) && !(BUILD$1.serializer && cmpMeta.$attrsToReflect$?.some(([prop, attr]) => attr === key && hostRef.$serializerValues$.has(prop)))) rootVnode.$attrs$[key] = hostElm[key];',
   },
 ];
 

@@ -18,9 +18,9 @@
   },
   "devDependencies": {
     "@popcorn245/stencilrs": "file:../..",
-    "@stencil/core": "5.0.0-rc.18",
+    "@stencil/core": "5.0.0-rc.19",
     "@stencil/store": "^2.2.5",
-    "@stencil/unplugin": "5.0.0-rc.18",
+    "@stencil/unplugin": "5.0.0-rc.19",
     "@vitest/browser-playwright": "5.0.4",
     "happy-dom": "21.0.1",
     "playwright": "1.64.1",

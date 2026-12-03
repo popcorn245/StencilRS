@@ -1,5 +1,5 @@
 {
-  "stencil": "5.0.0-rc.18",
+  "stencil": "5.0.0-rc.19",
   "typescript": "6.0.3",
   "options": {
     "jsx": 4,
