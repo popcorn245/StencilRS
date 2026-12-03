@@ -84,6 +84,23 @@ function installGlobals(window) {
  * The happy-dom renderer. With `isolate`, the window's globals exist only while it loads and renders: a renderer that
  * runs components without a DOM (`renderer: 'string'`) must not find a `document` between them.
  */
+/**
+ * `lazyDefine` leaves the instances of a held-back tag undefined until something wakes them, so a rule such as
+ * `:not(:defined) { visibility: hidden }` would keep them hidden. Warns once per process (the hybrid renderer
+ * runs both renderers) when a <style> in the output uses `:defined`. Stylesheets loaded by <link> aren't read.
+ */
+const warnDefined = (html) => {
+  const key = Symbol.for('stencilrs.lazyDefine.definedWarned');
+  if (globalThis[key] || !html.includes(':defined')) return;
+  for (const m of html.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)) {
+    if (/:defined\b/.test(m[1])) {
+      globalThis[key] = true;
+      console.warn('stencilrs: lazyDefine holds back customElements.define, so `:defined` is false for a tag that has not woken yet: a rule such as `:not(:defined) { visibility: hidden }` would keep those elements hidden. Stylesheets loaded by <link> are not checked (docs/runtime.md, "Lazy define").');
+      return;
+    }
+  }
+};
+
 async function createDomRenderer(load, { url = 'http://localhost/', settleRounds = 20, resumable = true, lazyDefine = null } = {}, isolate) {
   const { Window } = await import('happy-dom');
   const window = new Window({ url });
@@ -152,6 +169,7 @@ async function createDomRenderer(load, { url = 'http://localhost/', settleRounds
       // replays them, see `replay` in runtime.js), and says so with an `rsinit` event.
       if (e) out += `<script>(d=>{const q=[],t="${e}".split(","),f=e=>q.push([e,e.composedPath()]);for(const k of t)d.addEventListener(k,f,!0);d.__rsq={q,off(){for(const k of t)d.removeEventListener(k,f,!0)}};d.dispatchEvent(new Event("rsinit"))})(document)</script>`;
     }
+    if (ld) warnDefined(styles + out);
     return styles + out;
   };
   const render = async (html, opts) => {
