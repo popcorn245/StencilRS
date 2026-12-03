@@ -3,7 +3,8 @@ import { Host, h } from "@stencil/core/runtime/client/standalone";
 import PopSwipeCardsStyle0 from "./ui-kit/organisms/swipe-cards/pop-swipe-cards.css?tag=pop-swipe-cards&encapsulation=shadow";
 export const PopSwipeCards = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopSwipeCards)
+            __stencil_registerInstance(this, hostRef);
         this.popSwipeYes = __stencil_createEvent(this, "popSwipeYes", 7);
         this.popSwipeNo = __stencil_createEvent(this, "popSwipeNo", 7);
     }

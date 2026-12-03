@@ -2,7 +2,8 @@ import { registerInstance as __stencil_registerInstance, getElement as __stencil
 import { h } from "@stencil/core/runtime/client/standalone";
 export const GlobalStyleUrlCmp = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === GlobalStyleUrlCmp)
+            __stencil_registerInstance(this, hostRef);
     }
     get el() { return __stencil_getElement(this); }
     render() {

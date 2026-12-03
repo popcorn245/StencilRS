@@ -13,7 +13,8 @@ var Kinds;
 })(Kinds || (Kinds = {}));
 export const ResolveVar = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === ResolveVar)
+            __stencil_registerInstance(this, hostRef);
     }
     value;
     loose;

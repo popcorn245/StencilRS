@@ -133,33 +133,13 @@ pub fn transpile(source: &str, opts: &TranspileOptions) -> TranspileResult {
     let resolver = opts
         .resolve_imports
         .then(|| resolve::Resolver::new(&opts.file, opts.complex_types));
-    let mut analysis = analyze::analyze_program(
+    let analysis = analyze::analyze_program(
         &parsed.program,
         source,
         resolver.as_ref(),
         &opts.file,
         opts.complex_types,
     );
-    // The metadata holds a numeric `@Watch()` argument as a TypeScript node, which
-    // `convertValueToLiteral` cannot copy (docs/quirks.md 11): the whole file fails.
-    if opts.component_metadata != ComponentMetadata::None
-        && !analysis.failed
-        && analysis
-            .components
-            .iter()
-            .any(|c| c.watchers.iter().any(|w| w.prop_name == "[object Object]"))
-    {
-        analysis = analyze::Analysis {
-            components: Vec::new(),
-            diagnostics: vec![Diagnostic {
-                level: Level::Error,
-                message: analyze::NEGATIVE_NUMBER_ERROR.into(),
-                start: 0,
-                end: 0,
-            }],
-            failed: true,
-        };
-    }
     diagnostics.extend(analysis.diagnostics);
     // When Stencil throws, `transpileSync` returns the source as it came in.
     let generated = if analysis.failed {

@@ -3,7 +3,8 @@ import { h } from "@stencil/core/runtime/server";
 import PopCafeteriaPanelStyle0 from "./ui-kit/organisms/cafeteria-panel/cafeteria-panel.css?tag=pop-cafeteria-panel&encapsulation=scoped";
 export class PopCafeteriaPanel {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopCafeteriaPanel)
+            __stencil_registerInstance(this, hostRef);
         this.actionSelected = __stencil_createEvent(this, "actionSelected", 7);
         this.contextSubmitted = __stencil_createEvent(this, "contextSubmitted", 7);
         this.panelToggled = __stencil_createEvent(this, "panelToggled", 7);

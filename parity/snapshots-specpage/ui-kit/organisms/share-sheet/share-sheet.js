@@ -3,7 +3,8 @@ import { h } from "@stencil/core/testing";
 const LEVELS = ['viewer', 'participant'];
 export const PopShareSheet = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopShareSheet)
+            __stencil_registerInstance(this, hostRef);
         this.popAclChange = __stencil_createEvent(this, "popAclChange", 7);
         this.popLinkToggle = __stencil_createEvent(this, "popLinkToggle", 7);
         this.popRedactionChange = __stencil_createEvent(this, "popRedactionChange", 7);
@@ -152,6 +153,7 @@ export const PopShareSheet = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "subject",
@@ -448,7 +450,6 @@ export const PopShareSheet = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": true,
         "hasLifecycle": false,
         "hasListener": false,
@@ -487,6 +488,7 @@ export const PopShareSheet = class {
         "hasSignalsImport": false,
         "hasWatchCallback": false,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["class", "role", "aria-label", "key", "type", "disabled", "aria-pressed", "onClick", "title", "name", "aria-hidden", "onChange", "value", "aria-disabled", "aria-expanded", "checked", "label"],
         "htmlTagNames": ["div", "button", "ion-icon", "section", "h3", "p", "span", "select", "option", "ul", "li", "pop-switch", "header"],
         "htmlParts": [],

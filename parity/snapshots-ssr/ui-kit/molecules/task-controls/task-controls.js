@@ -28,7 +28,8 @@ import PopTaskControlsStyle0 from "./ui-kit/molecules/task-controls/task-control
  */
 export class PopTaskControls {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopTaskControls)
+            __stencil_registerInstance(this, hostRef);
         this.groupChange = __stencil_createEvent(this, "groupChange", 7);
         this.sortChange = __stencil_createEvent(this, "sortChange", 7);
         this.taskStatusChange = __stencil_createEvent(this, "taskStatusChange", 7);

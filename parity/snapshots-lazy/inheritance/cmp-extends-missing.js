@@ -4,8 +4,9 @@ import { NotExported } from './bases/plain-base';
 import { byReference } from './bases/factories';
 export const CmpExtendsMissing = class extends Mixin(NotExported, byReference) {
     constructor(hostRef) {
-        super();
-        __stencil_registerInstance(this, hostRef);
+        super(...arguments);
+        if (new.target === CmpExtendsMissing)
+            __stencil_registerInstance(this, hostRef);
     }
     render() {
         return h("hr", { key: '0' });

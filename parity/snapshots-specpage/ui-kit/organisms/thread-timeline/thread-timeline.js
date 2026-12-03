@@ -4,7 +4,8 @@ import { h } from "@stencil/core/testing";
 const LOAD_OLDER_THRESHOLD = 48;
 export const PopThreadTimeline = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopThreadTimeline)
+            __stencil_registerInstance(this, hostRef);
         this.popItemAction = __stencil_createEvent(this, "popItemAction", 7);
         this.popItemReply = __stencil_createEvent(this, "popItemReply", 7);
         this.popItemStatus = __stencil_createEvent(this, "popItemStatus", 7);
@@ -196,6 +197,7 @@ export const PopThreadTimeline = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "items",
@@ -506,7 +508,6 @@ export const PopThreadTimeline = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": true,
-        "hasElement": false,
         "hasEvent": true,
         "hasLifecycle": true,
         "hasListener": false,
@@ -545,6 +546,7 @@ export const PopThreadTimeline = class {
         "hasSignalsImport": false,
         "hasWatchCallback": false,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["type", "class", "title", "onClick", "name", "aria-hidden", "aria-label", "key", "data-item-id", "cardType", "payload", "liveness", "actions", "readonly", "renderer", "onScroll", "role", "aria-live"],
         "htmlTagNames": ["button", "ion-icon", "span", "div", "article", "pop-thread-card", "p"],
         "htmlParts": [],

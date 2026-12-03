@@ -3,7 +3,8 @@ import { h } from "@stencil/core/runtime/server";
 import PopRingMenuStyle0 from "./ui-kit/organisms/ring-menu/ring-menu.css?tag=pop-ring-menu&encapsulation=scoped";
 export class PopRingMenu {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopRingMenu)
+            __stencil_registerInstance(this, hostRef);
         this.actionSelected = __stencil_createEvent(this, "actionSelected", 7);
         this.micRecordingComplete = __stencil_createEvent(this, "micRecordingComplete", 7);
         this.micRecordingCancel = __stencil_createEvent(this, "micRecordingCancel", 7);

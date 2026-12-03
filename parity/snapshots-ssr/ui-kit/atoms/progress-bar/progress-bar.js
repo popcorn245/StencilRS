@@ -3,7 +3,8 @@ import { h } from "@stencil/core/runtime/server";
 import PopProgressBarStyle0 from "./ui-kit/atoms/progress-bar/progress-bar.css?tag=pop-progress-bar&encapsulation=scoped";
 export class ProgressBar {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === ProgressBar)
+            __stencil_registerInstance(this, hostRef);
     }
     value = 0;
     max = 100;

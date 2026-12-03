@@ -1,4 +1,4 @@
-import { registerInstance as __stencil_registerInstance, createEvent as __stencil_createEvent } from "@stencil/core/runtime/server";
+import { registerInstance as __stencil_registerInstance, createEvent as __stencil_createEvent, getElement as __stencil_getElement } from "@stencil/core/runtime/server";
 import { h } from "@stencil/core/runtime/server";
 import { BaseProps } from './bases/base-props';
 /** Redeclares inherited members: a prop, a prop as state, a watcher, and its own constructor. */
@@ -7,7 +7,8 @@ export class CmpOverride extends BaseProps {
     disabled = true;
     constructor(hostRef) {
         super();
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === CmpOverride)
+            __stencil_registerInstance(this, hostRef);
         this.baseClicked = __stencil_createEvent(this, "baseClicked", 7);
         console.log('constructed');
     }
@@ -17,6 +18,7 @@ export class CmpOverride extends BaseProps {
     render() {
         return h("i", { key: '0' }, this.greeting);
     }
+    get el() { return __stencil_getElement(this); }
     static get watchers() { return {
         "greeting": [{
                 "greetingChanged": 0

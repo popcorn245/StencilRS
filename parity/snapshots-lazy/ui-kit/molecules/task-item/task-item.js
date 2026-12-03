@@ -3,7 +3,8 @@ import { h } from "@stencil/core/runtime/client/standalone";
 import PopTaskItemStyle0 from "./ui-kit/molecules/task-item/task-item.css?tag=pop-task-item&encapsulation=scoped";
 export const PopTaskItem = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopTaskItem)
+            __stencil_registerInstance(this, hostRef);
         this.taskChanged = __stencil_createEvent(this, "taskChanged", 7);
         this.taskChecked = __stencil_createEvent(this, "taskChecked", 7);
         this.taskDeleted = __stencil_createEvent(this, "taskDeleted", 7);

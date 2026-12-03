@@ -23,7 +23,8 @@ function lsSet(key, val) {
 }
 export const PopModelSelector = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopModelSelector)
+            __stencil_registerInstance(this, hostRef);
         this.popModelChanged = __stencil_createEvent(this, "popModelChanged", 7);
         this.popModeChanged = __stencil_createEvent(this, "popModeChanged", 7);
     }
@@ -123,6 +124,7 @@ export const PopModelSelector = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "models",
@@ -274,7 +276,6 @@ export const PopModelSelector = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": true,
         "hasLifecycle": true,
         "hasListener": false,
@@ -313,6 +314,7 @@ export const PopModelSelector = class {
         "hasSignalsImport": false,
         "hasWatchCallback": true,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["key", "class", "onClick", "title", "width", "height", "viewBox", "fill", "stroke", "stroke-width", "stroke-linecap", "points", "style"],
         "htmlTagNames": ["div", "button", "span", "svg", "polyline"],
         "htmlParts": [],

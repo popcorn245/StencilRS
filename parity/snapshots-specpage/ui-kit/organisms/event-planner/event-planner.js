@@ -2,7 +2,8 @@ import { registerInstance as __stencil_registerInstance, createEvent as __stenci
 import { Host, h } from "@stencil/core/testing";
 export const EventPlanner = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === EventPlanner)
+            __stencil_registerInstance(this, hostRef);
         this.planSaved = __stencil_createEvent(this, "planSaved", 7);
     }
     titleText = 'Plan';
@@ -83,6 +84,7 @@ export const EventPlanner = class {
         "shadowSerializable": false,
         "shadowMode": "open",
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "titleText",
@@ -292,7 +294,6 @@ export const EventPlanner = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": true,
         "hasLifecycle": true,
         "hasListener": false,
@@ -331,6 +332,7 @@ export const EventPlanner = class {
         "hasSignalsImport": false,
         "hasWatchCallback": false,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["key", "class", "onClick", "type", "value", "onInput", "placeholder", "apiKey", "onAddressSelected"],
         "htmlTagNames": ["div", "h3", "button", "label", "input", "pop-address-autocomplete", "textarea", "p", "h4", "span"],
         "htmlParts": [],

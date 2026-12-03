@@ -3,7 +3,8 @@ import { h } from "@stencil/core/testing";
 import { CARD_FALLBACK_TEXT, readCard, visibleActions, } from '../thread-card/thread-card-types';
 export const PopThreadCardTask = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopThreadCardTask)
+            __stencil_registerInstance(this, hostRef);
         this.popCardAction = __stencil_createEvent(this, "popCardAction", 7);
     }
     /** The validated card payload object (set as a PROPERTY, not an attribute). */
@@ -91,6 +92,7 @@ export const PopThreadCardTask = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "payload",
@@ -221,7 +223,6 @@ export const PopThreadCardTask = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": true,
         "hasLifecycle": false,
         "hasListener": false,
@@ -260,6 +261,7 @@ export const PopThreadCardTask = class {
         "hasSignalsImport": false,
         "hasWatchCallback": false,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["class", "key", "type", "title", "aria-label", "onClick", "name", "aria-hidden"],
         "htmlTagNames": ["div", "button", "ion-icon", "span"],
         "htmlParts": [],

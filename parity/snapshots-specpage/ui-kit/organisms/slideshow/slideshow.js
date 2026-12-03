@@ -3,7 +3,8 @@ import { h, Host } from "@stencil/core/testing";
 import Reveal from 'reveal.js';
 export const PopSlideshow = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopSlideshow)
+            __stencil_registerInstance(this, hostRef);
         this.popSlideChanged = __stencil_createEvent(this, "popSlideChanged", 7);
         this.popSlideshowReady = __stencil_createEvent(this, "popSlideshowReady", 7);
     }
@@ -211,6 +212,7 @@ export const PopSlideshow = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "theme",
@@ -681,7 +683,6 @@ export const PopSlideshow = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": true,
-        "hasElement": false,
         "hasEvent": true,
         "hasLifecycle": true,
         "hasListener": false,
@@ -720,6 +721,7 @@ export const PopSlideshow = class {
         "hasSignalsImport": false,
         "hasWatchCallback": true,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["key", "class", "ref", "onClick", "title", "xmlns", "width", "height", "viewBox", "fill", "stroke", "stroke-width", "d"],
         "htmlTagNames": ["link", "section", "div", "button", "svg", "path", "slot"],
         "htmlParts": [],

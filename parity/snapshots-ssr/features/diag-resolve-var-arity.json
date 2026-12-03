@@ -3,8 +3,12 @@
   "diagnostics": [
     {
       "level": "error",
-      "messageText": "Error: resolveVar() expects exactly one argument."
+      "messageText": "resolveVar() expects exactly one argument."
     }
   ],
-  "imports": []
+  "imports": [
+    {
+      "path": "@stencil/core/runtime/server"
+    }
+  ]
 }

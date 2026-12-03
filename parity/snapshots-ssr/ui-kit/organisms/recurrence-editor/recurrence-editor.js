@@ -4,7 +4,8 @@ import PopRecurrenceEditorStyle0 from "./ui-kit/organisms/recurrence-editor/recu
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 export class PopRecurrenceEditor {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopRecurrenceEditor)
+            __stencil_registerInstance(this, hostRef);
         this.valueChange = __stencil_createEvent(this, "valueChange", 7);
     }
     /** Controlled value. `null` means "not recurring". */

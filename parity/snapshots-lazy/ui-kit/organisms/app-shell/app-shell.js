@@ -3,7 +3,8 @@ import { h } from "@stencil/core/runtime/client/standalone";
 import PopAppShellStyle0 from "./ui-kit/organisms/app-shell/app-shell.css?tag=pop-app-shell&encapsulation=scoped";
 export const AppShell = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === AppShell)
+            __stencil_registerInstance(this, hostRef);
     }
     /** Page title rendered in the header. */
     heading;

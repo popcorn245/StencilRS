@@ -17,7 +17,8 @@ import PopActionsFooterStyle0 from "./ui-kit/molecules/actions-footer/actions-fo
  */
 export class PopActionsFooter {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopActionsFooter)
+            __stencil_registerInstance(this, hostRef);
         this.popSubmit = __stencil_createEvent(this, "popSubmit", 7);
         this.popCancel = __stencil_createEvent(this, "popCancel", 7);
     }

@@ -2,7 +2,8 @@ import { registerInstance as __stencil_registerInstance } from "@stencil/core/ru
 import { h } from "@stencil/core/runtime/server";
 export class DiagPrivateProp {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === DiagPrivateProp)
+            __stencil_registerInstance(this, hostRef);
     }
     secret;
     render() {

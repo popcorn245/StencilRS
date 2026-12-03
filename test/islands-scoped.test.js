@@ -109,7 +109,7 @@ const SPLIT = page((name, html) => `<stencil-island name="${name}" client="visib
 const shape = (html) =>
   html
     .replace(/<style[\s\S]*?<\/style>/g, '')
-    .replace(/<!--[rostc]\.[^>]*-->/g, '')
+    .replace(/<!--[rostce]\.[^>]*-->/g, '')
     .replace(/ (?:s-id|data-island|data-client)="[^"]*"| hidden=""/g, '')
     .replace(/<([a-z][\w-]*)((?: [^<>]*?)?)(\/?)>/g, (_m, tag, attrs, close) => `<${tag}${[...attrs.matchAll(/ ([^\s=]+)(?:="([^"]*)")?/g)].map((a) => a[0]).sort().join('')}${close}>`)
     .replace(/ c-id="[^"]*"/g, ' c-id')
@@ -220,7 +220,7 @@ test('scoped islands: a static island keeps the shell\'s relocation marks on its
   }
   assert.equal(root.filter((t) => / s-sn=""/.test(t)).length, 2, 'the two elements in the default slot');
   assert.doesNotMatch(root.find((t) => / slot="s"/.test(t)), / s-sn/, 'a slot the element names itself needs no s-sn');
-  for (const el of html.matchAll(/<isl-tag data-island="a"[^>]*>([^]*?)<\/isl-tag>/g)) assert.doesNotMatch(el[1], /s-id=|c-id=|<!--[rostc]\./, 'what is inside a static island is stripped');
+  for (const el of html.matchAll(/<isl-tag data-island="a"[^>]*>([^]*?)<\/isl-tag>/g)) assert.doesNotMatch(el[1], /s-id=|c-id=|<!--[rostce]\./, 'what is inside a static island is stripped');
   assert.match(html, /<!--o\.0\.\d+\.-->/, 'the shell\'s origin comments are not touched');
   assert.match(html, /<script type="application\/json" id="stencil-islands">[^]*"name":"a","client":"static","files":\[\]/);
 });

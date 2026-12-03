@@ -2,7 +2,8 @@ import { registerInstance as __stencil_registerInstance, createEvent as __stenci
 import { Host, h } from "@stencil/core/testing";
 export const PopPoll = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopPoll)
+            __stencil_registerInstance(this, hostRef);
         this.pollVote = __stencil_createEvent(this, "pollVote", 7);
     }
     /** The poll question text */
@@ -252,6 +253,7 @@ pop-poll { display: block; font-family: var(--pico-font-family, -apple-system, B
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "question",
@@ -558,7 +560,6 @@ pop-poll { display: block; font-family: var(--pico-font-family, -apple-system, B
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": true,
-        "hasElement": false,
         "hasEvent": true,
         "hasLifecycle": true,
         "hasListener": false,
@@ -597,6 +598,7 @@ pop-poll { display: block; font-family: var(--pico-font-family, -apple-system, B
         "hasSignalsImport": false,
         "hasWatchCallback": true,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["class", "style", "onClick", "role", "aria-checked", "tabIndex", "onKeyDown", "viewBox", "fill", "d", "stroke", "stroke-width", "stroke-linecap", "stroke-linejoin", "key", "aria-label", "href"],
         "htmlTagNames": ["style", "div", "svg", "path", "span", "p", "button", "a"],
         "htmlParts": [],

@@ -1,10 +1,11 @@
-import { registerInstance as __stencil_registerInstance, createEvent as __stencil_createEvent } from "@stencil/core/testing";
+import { registerInstance as __stencil_registerInstance, createEvent as __stencil_createEvent, getElement as __stencil_getElement } from "@stencil/core/testing";
 import { h } from "@stencil/core/testing";
 import { ChainMiddle } from './bases/chain-middle';
 export const CmpExtendsChain = class extends ChainMiddle {
     constructor(hostRef) {
-        super();
-        __stencil_registerInstance(this, hostRef);
+        super(...arguments);
+        if (new.target === CmpExtendsChain)
+            __stencil_registerInstance(this, hostRef);
         this.baseClicked = __stencil_createEvent(this, "baseClicked", 7);
     }
     top = 'top';
@@ -22,13 +23,14 @@ export const CmpExtendsChain = class extends ChainMiddle {
         "formAssociated": false,
         "tagName": "cmp-extends-chain",
         "componentClassName": "CmpExtendsChain",
-        "elementRef": null,
+        "elementRef": "el",
         "encapsulation": "none",
         "shadowDelegatesFocus": false,
         "shadowClonable": false,
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "greeting",
@@ -208,7 +210,6 @@ export const CmpExtendsChain = class extends ChainMiddle {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": true,
         "hasLifecycle": true,
         "hasListener": true,
@@ -247,6 +248,7 @@ export const CmpExtendsChain = class extends ChainMiddle {
         "hasSignalsImport": false,
         "hasWatchCallback": true,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["key", "class"],
         "htmlTagNames": ["div"],
         "htmlParts": [],
@@ -260,6 +262,7 @@ export const CmpExtendsChain = class extends ChainMiddle {
         "hasPatchClone": false,
         "hasPatchInsert": false
     }; }
+    get el() { return __stencil_getElement(this); }
     static get watchers() { return {
         "greeting": [{
                 "greetingChanged": 0

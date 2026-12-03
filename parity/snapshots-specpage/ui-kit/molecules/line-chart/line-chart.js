@@ -3,7 +3,8 @@ import { h } from "@stencil/core/testing";
 import { axisDomain, scaleX, scaleY, scaleStep, scaleVal, linePath, areaPath, vLinePath, vAreaPath, extendDomain, } from './chart-scale';
 export const PopLineChart = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopLineChart)
+            __stencil_registerInstance(this, hostRef);
     }
     /** Series to plot. Area series (kind:'area') render filled-from-baseline. */
     series = [];
@@ -252,6 +253,7 @@ export const PopLineChart = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "series",
@@ -590,7 +592,6 @@ export const PopLineChart = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": false,
         "hasLifecycle": false,
         "hasListener": false,
@@ -629,6 +630,7 @@ export const PopLineChart = class {
         "hasSignalsImport": false,
         "hasWatchCallback": false,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["class", "viewBox", "role", "aria-label", "preserveAspectRatio", "x", "y", "width", "height", "fill", "rx", "x1", "y1", "x2", "y2", "d", "stroke", "text-anchor", "style", "aria-hidden", "cx", "cy", "r"],
         "htmlTagNames": ["div", "svg", "rect", "line", "path", "text", "span", "circle"],
         "htmlParts": [],

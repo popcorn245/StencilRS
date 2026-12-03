@@ -2,7 +2,8 @@ import { registerInstance as __stencil_registerInstance } from "@stencil/core/te
 import { h } from "@stencil/core/testing";
 export const PopPopcoinCounter = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopPopcoinCounter)
+            __stencil_registerInstance(this, hostRef);
     }
     /** Current balance */
     balance = 0;
@@ -98,6 +99,7 @@ export const PopPopcoinCounter = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "balance",
@@ -251,7 +253,6 @@ export const PopPopcoinCounter = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": true,
-        "hasElement": false,
         "hasEvent": false,
         "hasLifecycle": true,
         "hasListener": false,
@@ -290,6 +291,7 @@ export const PopPopcoinCounter = class {
         "hasSignalsImport": false,
         "hasWatchCallback": true,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["key", "class", "style", "aria-hidden", "aria-label"],
         "htmlTagNames": ["div", "span"],
         "htmlParts": [],

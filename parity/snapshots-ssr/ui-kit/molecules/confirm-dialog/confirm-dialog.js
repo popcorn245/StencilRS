@@ -3,7 +3,8 @@ import { Host, h } from "@stencil/core/runtime/server";
 import PopConfirmDialogStyle0 from "./ui-kit/molecules/confirm-dialog/confirm-dialog.css?tag=pop-confirm-dialog&encapsulation=scoped";
 export class ConfirmDialog {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === ConfirmDialog)
+            __stencil_registerInstance(this, hostRef);
         this.popConfirm = __stencil_createEvent(this, "popConfirm", 7);
         this.popCancel = __stencil_createEvent(this, "popCancel", 7);
     }

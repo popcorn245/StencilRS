@@ -3,7 +3,8 @@ import { h } from "@stencil/core/runtime/client/standalone";
 import PopAssistantStyle0 from "./ui-kit/organisms/assistant/assistant.css?tag=pop-assistant&encapsulation=scoped";
 export const PopAssistant = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopAssistant)
+            __stencil_registerInstance(this, hostRef);
         this.popAssistantVerbChange = __stencil_createEvent(this, "popAssistantVerbChange", 7);
         this.popAssistantModelChange = __stencil_createEvent(this, "popAssistantModelChange", 7);
         this.popAssistantSend = __stencil_createEvent(this, "popAssistantSend", 7);

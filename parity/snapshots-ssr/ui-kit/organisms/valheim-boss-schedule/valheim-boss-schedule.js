@@ -17,7 +17,8 @@ import ValheimBossScheduleStyle1 from "./ui-kit/organisms/valheim-boss-schedule/
  */
 export class ValheimBossSchedule {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === ValheimBossSchedule)
+            __stencil_registerInstance(this, hostRef);
         this.valheimRsvp = __stencil_createEvent(this, "valheimRsvp", 7);
     }
     /** JSON array of ValheimBossItem, season order. */

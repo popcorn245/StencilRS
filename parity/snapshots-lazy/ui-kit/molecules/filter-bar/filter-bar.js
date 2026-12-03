@@ -3,7 +3,8 @@ import { h } from "@stencil/core/runtime/client/standalone";
 import PopFilterBarStyle0 from "./ui-kit/molecules/filter-bar/filter-bar.css?tag=pop-filter-bar";
 export const PopFilterBar = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopFilterBar)
+            __stencil_registerInstance(this, hostRef);
         this.popFilterChange = __stencil_createEvent(this, "popFilterChange", 7);
     }
     get el() { return __stencil_getElement(this); }

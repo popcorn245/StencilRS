@@ -2,7 +2,8 @@ import { registerInstance as __stencil_registerInstance, getElement as __stencil
 import { h } from "@stencil/core/testing";
 export const PopGallery = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopGallery)
+            __stencil_registerInstance(this, hostRef);
     }
     get el() { return __stencil_getElement(this); }
     /** When true, starts collapsed. Click the strip to expand. */
@@ -424,6 +425,7 @@ export const PopGallery = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "collapsible",
@@ -699,7 +701,6 @@ export const PopGallery = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": true,
-        "hasElement": false,
         "hasEvent": false,
         "hasLifecycle": true,
         "hasListener": false,
@@ -738,6 +739,7 @@ export const PopGallery = class {
         "hasSignalsImport": false,
         "hasWatchCallback": false,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["key", "class", "style", "onClick", "type", "aria-label", "width", "height", "viewBox", "fill", "d"],
         "htmlTagNames": ["canvas", "div", "slot", "span", "button", "svg", "path"],
         "htmlParts": [],

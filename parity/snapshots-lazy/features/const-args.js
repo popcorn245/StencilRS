@@ -18,7 +18,8 @@ var Events;
 })(Events || (Events = {}));
 export const ConstArgs = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === ConstArgs)
+            __stencil_registerInstance(this, hostRef);
         this.changed = __stencil_createEvent(this, "changed", 7);
     }
     value;

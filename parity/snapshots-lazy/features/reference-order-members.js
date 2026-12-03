@@ -2,7 +2,8 @@ import { registerInstance as __stencil_registerInstance, createEvent as __stenci
 import { h } from "@stencil/core/runtime/client/standalone";
 export const ReferenceOrderMembers = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === ReferenceOrderMembers)
+            __stencil_registerInstance(this, hostRef);
         this.e0 = __stencil_createEvent(this, "e0", 7);
         this.e1 = __stencil_createEvent(this, "e1", 7);
         this.e2 = __stencil_createEvent(this, "e2", 7);

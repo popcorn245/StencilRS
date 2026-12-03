@@ -2,7 +2,8 @@ import { registerInstance as __stencil_registerInstance, createEvent as __stenci
 import { Host, h } from "@stencil/core/testing";
 export const PopCommandPalette = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopCommandPalette)
+            __stencil_registerInstance(this, hostRef);
         this.popQueryChange = __stencil_createEvent(this, "popQueryChange", 7);
         this.popSelect = __stencil_createEvent(this, "popSelect", 7);
         this.popAsk = __stencil_createEvent(this, "popAsk", 7);
@@ -209,6 +210,7 @@ export const PopCommandPalette = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "open",
@@ -463,7 +465,6 @@ export const PopCommandPalette = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": true,
         "hasLifecycle": false,
         "hasListener": true,
@@ -502,6 +503,7 @@ export const PopCommandPalette = class {
         "hasSignalsImport": false,
         "hasWatchCallback": true,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["class", "width", "height", "viewBox", "fill", "stroke", "stroke-width", "stroke-linecap", "aria-hidden", "cx", "cy", "r", "x1", "y1", "x2", "y2", "ref", "type", "role", "aria-expanded", "aria-controls", "aria-activedescendant", "aria-autocomplete", "aria-label", "placeholder", "value", "autocomplete", "spellcheck", "onInput", "name", "id", "data-row", "aria-selected", "onMouseEnter", "onClick", "aria-modal"],
         "htmlTagNames": ["div", "svg", "circle", "line", "input", "span", "pop-brand-icon", "ul", "li", "kbd"],
         "htmlParts": [],

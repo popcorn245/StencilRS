@@ -3,7 +3,8 @@ import { h } from "@stencil/core/runtime/client/standalone";
 import PopPanelFabStyle0 from "./ui-kit/molecules/panel-fab/panel-fab.css?tag=pop-panel-fab&encapsulation=scoped";
 export const PopPanelFab = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopPanelFab)
+            __stencil_registerInstance(this, hostRef);
         this.popAction = __stencil_createEvent(this, "popAction", 7);
     }
     /** Primary action label. Empty → the FAB is a controls-tray toggle only. */

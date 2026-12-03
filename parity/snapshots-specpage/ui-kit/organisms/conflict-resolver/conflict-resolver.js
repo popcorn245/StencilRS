@@ -2,7 +2,8 @@ import { registerInstance as __stencil_registerInstance, createEvent as __stenci
 import { h } from "@stencil/core/testing";
 export const PopConflictResolver = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopConflictResolver)
+            __stencil_registerInstance(this, hostRef);
         this.resolve = __stencil_createEvent(this, "resolve", 7);
         this.dismissConflict = __stencil_createEvent(this, "dismissConflict", 7);
     }
@@ -87,6 +88,7 @@ export const PopConflictResolver = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "local",
@@ -224,7 +226,6 @@ export const PopConflictResolver = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": true,
         "hasLifecycle": false,
         "hasListener": false,
@@ -263,6 +264,7 @@ export const PopConflictResolver = class {
         "hasSignalsImport": false,
         "hasWatchCallback": false,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["key", "class", "type", "onClick", "title"],
         "htmlTagNames": ["div", "span", "button", "p"],
         "htmlParts": [],

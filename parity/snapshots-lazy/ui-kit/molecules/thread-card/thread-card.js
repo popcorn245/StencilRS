@@ -4,7 +4,8 @@ import { CARD_FALLBACK_TEXT, readAssignees, readCard, visibleActions, } from './
 import PopThreadCardStyle0 from "./ui-kit/molecules/thread-card/thread-card.css?tag=pop-thread-card&encapsulation=scoped";
 export const PopThreadCard = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopThreadCard)
+            __stencil_registerInstance(this, hostRef);
         this.popCardAction = __stencil_createEvent(this, "popCardAction", 7);
     }
     /** The card's type key (`timer`, `task`, …). Shown as the chrome's type label. */

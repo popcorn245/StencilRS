@@ -7,7 +7,8 @@ import { Host, h } from "@stencil/core/runtime/server";
  */
 export class EmailColumns {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === EmailColumns)
+            __stencil_registerInstance(this, hostRef);
     }
     /** JSON stringified column definitions with widths */
     columns = '[]';

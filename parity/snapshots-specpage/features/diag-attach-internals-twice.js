@@ -2,7 +2,8 @@ import { registerInstance as __stencil_registerInstance } from "@stencil/core/te
 import { h } from "@stencil/core/testing";
 export const DiagAttachInternalsTwice = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === DiagAttachInternalsTwice)
+            __stencil_registerInstance(this, hostRef);
     }
     first;
     second;
@@ -22,6 +23,7 @@ export const DiagAttachInternalsTwice = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [],
         "virtualProperties": [],
@@ -48,7 +50,6 @@ export const DiagAttachInternalsTwice = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": false,
         "hasLifecycle": false,
         "hasListener": false,
@@ -87,6 +88,7 @@ export const DiagAttachInternalsTwice = class {
         "hasSignalsImport": false,
         "hasWatchCallback": false,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["key"],
         "htmlTagNames": ["p"],
         "htmlParts": [],

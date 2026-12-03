@@ -2,7 +2,8 @@ import { registerInstance as __stencil_registerInstance, createEvent as __stenci
 import { h } from "@stencil/core/testing";
 export const PopUserSelect = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopUserSelect)
+            __stencil_registerInstance(this, hostRef);
         this.valueChanged = __stencil_createEvent(this, "valueChanged", 7);
     }
     get el() { return __stencil_getElement(this); }
@@ -190,6 +191,7 @@ export const PopUserSelect = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "resolve",
@@ -438,7 +440,6 @@ export const PopUserSelect = class {
         "hasConnectedCallbackFn": true,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": true,
-        "hasElement": false,
         "hasEvent": true,
         "hasLifecycle": true,
         "hasListener": false,
@@ -477,6 +478,7 @@ export const PopUserSelect = class {
         "hasSignalsImport": false,
         "hasWatchCallback": false,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["class", "src", "alt", "loading", "aria-hidden", "key", "onClick", "type", "aria-label", "ref", "role", "aria-expanded", "aria-autocomplete", "placeholder", "value", "onInput", "onKeyDown", "onFocus", "aria-selected", "onMouseEnter"],
         "htmlTagNames": ["img", "span", "div", "button", "input"],
         "htmlParts": [],

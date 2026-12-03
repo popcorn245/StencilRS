@@ -3,7 +3,8 @@ import { h } from "@stencil/core/runtime/server";
 import PopListItemStyle0 from "./ui-kit/atoms/list-item/list-item.css?tag=pop-list-item&encapsulation=scoped";
 export class ListItem {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === ListItem)
+            __stencil_registerInstance(this, hostRef);
     }
     href;
     icon;

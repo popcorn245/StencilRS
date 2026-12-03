@@ -1,15 +1,25 @@
-import { Component, Listen, Prop, Watch, h, resolveVar } from '@stencil/core';
-import { IMPORTED } from './somewhere';
+import { registerInstance as __stencil_registerInstance } from "@stencil/core/runtime/server";
+import { h } from "@stencil/core/runtime/server";
 const NEG = -1;
-
-@Component({ tag: 'diag-watch-negative' })
 export class Diag {
-  @Prop() value: string;
-
-  @Watch(NEG)
-  onValue() {}
-
-  render() {
-    return <div />;
-  }
+    constructor(hostRef) {
+        if (new.target === Diag)
+            __stencil_registerInstance(this, hostRef);
+    }
+    value;
+    onValue() { }
+    render() {
+        return h("div", { key: '0' });
+    }
+    static get cmpMeta() { return {
+        "$flags$": 512,
+        "$tagName$": "diag-watch-negative",
+        "$members$": {
+            "value": [1]
+        },
+        "$listeners$": undefined,
+        "$lazyBundleId$": "-",
+        "$attrsToReflect$": []
+    }; }
 }
+//# sourceMappingURL=diag-watch-negative.js.map

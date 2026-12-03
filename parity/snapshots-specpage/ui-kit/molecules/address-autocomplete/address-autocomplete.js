@@ -2,7 +2,8 @@ import { registerInstance as __stencil_registerInstance, createEvent as __stenci
 import { Host, h } from "@stencil/core/testing";
 export const AddressAutocomplete = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === AddressAutocomplete)
+            __stencil_registerInstance(this, hostRef);
         this.addressSelected = __stencil_createEvent(this, "addressSelected", 7);
     }
     get el() { return __stencil_getElement(this); }
@@ -117,6 +118,7 @@ export const AddressAutocomplete = class {
         "shadowSerializable": false,
         "shadowMode": "open",
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "apiKey",
@@ -236,7 +238,6 @@ export const AddressAutocomplete = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": true,
         "hasLifecycle": true,
         "hasListener": false,
@@ -275,6 +276,7 @@ export const AddressAutocomplete = class {
         "hasSignalsImport": false,
         "hasWatchCallback": false,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["key", "class", "type", "placeholder", "value", "ref", "onInput", "width", "height", "style", "loading", "allowFullScreen", "referrerPolicy", "src"],
         "htmlTagNames": ["script", "div", "input", "iframe"],
         "htmlParts": [],

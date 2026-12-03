@@ -35,7 +35,8 @@ import PopCardDetailStyle0 from "./ui-kit/organisms/card-detail/card-detail.css?
  */
 export class PopCardDetail {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopCardDetail)
+            __stencil_registerInstance(this, hostRef);
         this.popCardAction = __stencil_createEvent(this, "popCardAction", 7);
         this.popCardClose = __stencil_createEvent(this, "popCardClose", 7);
     }

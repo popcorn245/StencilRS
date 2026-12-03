@@ -3,7 +3,8 @@ import { h } from "@stencil/core/runtime/server";
 import PopFirebaseAuthStyle0 from "./ui-kit/organisms/firebase-auth/firebase-auth.css?tag=pop-firebase-auth&encapsulation=scoped";
 export class PopFirebaseAuth {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopFirebaseAuth)
+            __stencil_registerInstance(this, hostRef);
         this.authSuccess = __stencil_createEvent(this, "authSuccess", 7);
         this.authError = __stencil_createEvent(this, "authError", 7);
     }

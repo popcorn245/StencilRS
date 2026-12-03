@@ -2,7 +2,8 @@ import { registerInstance as __stencil_registerInstance, createEvent as __stenci
 import { h } from "@stencil/core/testing";
 export const PopTabbedChat = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopTabbedChat)
+            __stencil_registerInstance(this, hostRef);
         this.popSessionSelected = __stencil_createEvent(this, "popSessionSelected", 7);
         this.popSessionCreated = __stencil_createEvent(this, "popSessionCreated", 7);
         this.popSessionDeleted = __stencil_createEvent(this, "popSessionDeleted", 7);
@@ -110,6 +111,7 @@ export const PopTabbedChat = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "sessions",
@@ -724,7 +726,6 @@ export const PopTabbedChat = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": true,
         "hasLifecycle": true,
         "hasListener": false,
@@ -763,6 +764,7 @@ export const PopTabbedChat = class {
         "hasSignalsImport": false,
         "hasWatchCallback": true,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["key", "class", "role", "aria-selected", "onClick", "title", "width", "height", "viewBox", "fill", "stroke", "stroke-width", "stroke-linecap", "x1", "y1", "x2", "y2", "endpoint", "context", "session-id", "messages", "ai-name", "ai-avatar-url", "ai-accent-color", "user-avatar-url", "user-initials", "layout", "streaming-mode", "placeholder", "show-mic-button", "models", "selected-model", "selected-mode", "tools", "active-tools", "onPopMessageSent", "onPopResponseComplete", "onPopError", "onPopModelChanged", "onPopModeChanged", "onPopToolToggled", "name", "slot"],
         "htmlTagNames": ["div", "button", "span", "svg", "line", "pop-ai-chat", "slot", "p"],
         "htmlParts": [],

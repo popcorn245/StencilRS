@@ -3,7 +3,8 @@ import { h, Host } from "@stencil/core/runtime/client/standalone";
 import PopFillableFieldStyle0 from "./ui-kit/molecules/fillable-field/fillable-field.css?tag=pop-fillable-field&encapsulation=scoped";
 export const PopFillableField = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopFillableField)
+            __stencil_registerInstance(this, hostRef);
         this.valueChange = __stencil_createEvent(this, "valueChange", 7);
         this.askChange = __stencil_createEvent(this, "askChange", 7);
     }

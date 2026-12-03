@@ -3,7 +3,8 @@ import { h } from "@stencil/core/testing";
 import { CARD_FALLBACK_TEXT, readAssignees, readCard, visibleActions, } from './thread-card-types';
 export const PopThreadCard = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopThreadCard)
+            __stencil_registerInstance(this, hostRef);
         this.popCardAction = __stencil_createEvent(this, "popCardAction", 7);
     }
     /** The card's type key (`timer`, `task`, …). Shown as the chrome's type label. */
@@ -105,6 +106,7 @@ export const PopThreadCard = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "cardType",
@@ -329,7 +331,6 @@ export const PopThreadCard = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": true,
         "hasLifecycle": false,
         "hasListener": false,
@@ -368,6 +369,7 @@ export const PopThreadCard = class {
         "hasSignalsImport": false,
         "hasWatchCallback": false,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["class", "key", "type", "title", "aria-label", "onClick", "name", "aria-hidden", "ref"],
         "htmlTagNames": ["div", "span", "button", "ion-icon", "p"],
         "htmlParts": [],

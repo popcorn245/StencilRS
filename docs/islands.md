@@ -40,7 +40,7 @@ const page = await engine.renderIslands(viewPath, locals);            // the pie
    island inside a plain element or a shadow host, or make the whole component the island. (In scoped mode every shadow component is such a parent, and the engine carries the annotation over instead of refusing: see [Scoped mode](#scoped-mode).)
 4. **Assembly.** Each island's top-level elements get `data-island="name" data-client="..."` (no wrapper element: it would break slots and `::slotted`). Component styles
    (`result.styles`) are written once per page: the shell's stay where Stencil put them, and the islands' new ones go into `<head>` after those. Shadow-DOM components
-   carry their own `<style>` in their shadow roots, as in any DSD render. In a view that is not a document there is no head: no styles are written, as for any fragment render.
+   carry their own `<style>` in their shadow roots, as in any DSD render. In an island view that is not a document there is no head: no styles are written. (A fragment view without islands is one render, and since Stencil 5.0.0-rc.18 the stylesheets of its non-shadow components open it.)
 
 An island whose body is only whitespace renders nothing; one with no element at its top level (text only) is an error, as it cannot carry `data-island`.
 

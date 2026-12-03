@@ -3,7 +3,8 @@ import { h, Host } from "@stencil/core/runtime/client/standalone";
 import PopCellOutputStyle0 from "./ui-kit/molecules/cell-output/cell-output.css?tag=pop-cell-output&encapsulation=scoped";
 export const CellOutput = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === CellOutput)
+            __stencil_registerInstance(this, hostRef);
     }
     /** Cell run status. */
     status = 'idle';

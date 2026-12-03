@@ -3,7 +3,8 @@ import { h } from "@stencil/core/runtime/server";
 import PopChipGroupStyle0 from "./ui-kit/molecules/chip-group/chip-group.css?tag=pop-chip-group&encapsulation=scoped";
 export class ChipGroup {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === ChipGroup)
+            __stencil_registerInstance(this, hostRef);
         this.popChange = __stencil_createEvent(this, "popChange", 7);
     }
     get el() { return __stencil_getElement(this); }

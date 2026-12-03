@@ -3,7 +3,8 @@ import { Host, h } from "@stencil/core/runtime/client/standalone";
 import PopAsyncViewStyle0 from "./ui-kit/molecules/async-view/async-view.css?tag=pop-async-view&encapsulation=scoped";
 export const PopAsyncView = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopAsyncView)
+            __stencil_registerInstance(this, hostRef);
         this.popRetry = __stencil_createEvent(this, "popRetry", 7);
     }
     /** Which region shows. */

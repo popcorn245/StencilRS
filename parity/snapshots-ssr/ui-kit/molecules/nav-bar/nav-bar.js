@@ -3,7 +3,8 @@ import { h } from "@stencil/core/runtime/server";
 import PopNavBarStyle0 from "./ui-kit/molecules/nav-bar/nav-bar.css?tag=pop-nav-bar&encapsulation=scoped";
 export class NavBar {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === NavBar)
+            __stencil_registerInstance(this, hostRef);
     }
     get el() { return __stencil_getElement(this); }
     direction = 'horizontal';

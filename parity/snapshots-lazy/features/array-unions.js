@@ -7,7 +7,8 @@ var Kind;
 })(Kind || (Kind = {}));
 export const ArrayUnions = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === ArrayUnions)
+            __stencil_registerInstance(this, hostRef);
         this.objectsChange = __stencil_createEvent(this, "objectsChange", 7);
         this.tupleChange = __stencil_createEvent(this, "tupleChange", 7);
     }

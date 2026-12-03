@@ -477,6 +477,7 @@ export function buildFeatures(cmps) {
     shadowSlotAssignmentManual: shadowDom && cmps.some((c) => c.slotAssignment === 'manual'),
     shadowClonable: shadowDom && some('shadowClonable'),
     shadowSerializable: shadowDom && some('shadowSerializable'),
+    shadowReferenceTarget: shadowDom && cmps.some((c) => !!c.shadowReferenceTarget),
     slot,
     slotRelocation,
     state: some('hasState'),

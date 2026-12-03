@@ -23,7 +23,10 @@ const loadSsr = async () => {
   const source = readFileSync(join(dist, chunk), 'utf8');
   if (!source.includes(BRANCH)) throw new Error('transpileModule not found in the @stencil/core compiler chunk; has its layout changed?');
   const patched = join(dist, 'compiler-parity-ssr.mjs');
-  const text = source.replace(BRANCH, SSR_BRANCH).replace('\nexport {', '\nexport { transpileSync as __ssrTranspileSync,');
+  // The chunk's own export statement is its last; earlier `export {` lines live in template strings.
+  const patchedBranch = source.replace(BRANCH, SSR_BRANCH);
+  const at = patchedBranch.lastIndexOf('\nexport {');
+  const text = patchedBranch.slice(0, at) + '\nexport { transpileSync as __ssrTranspileSync,' + patchedBranch.slice(at + '\nexport {'.length);
   if (!existsSync(patched) || readFileSync(patched, 'utf8') !== text) writeFileSync(patched, text);
   return (await import(pathToFileURL(patched).href)).__ssrTranspileSync;
 };

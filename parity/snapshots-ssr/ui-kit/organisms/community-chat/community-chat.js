@@ -3,7 +3,8 @@ import { h } from "@stencil/core/runtime/server";
 import PopCommunityChatStyle0 from "./ui-kit/organisms/community-chat/community-chat.css?tag=pop-community-chat&encapsulation=scoped";
 export class PopCommunityChat {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopCommunityChat)
+            __stencil_registerInstance(this, hostRef);
         this.popMessageSent = __stencil_createEvent(this, "popMessageSent", 7);
         this.popThreadOpened = __stencil_createEvent(this, "popThreadOpened", 7);
         this.popLoginRequested = __stencil_createEvent(this, "popLoginRequested", 7);

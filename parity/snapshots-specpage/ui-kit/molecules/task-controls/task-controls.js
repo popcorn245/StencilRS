@@ -2,7 +2,8 @@ import { registerInstance as __stencil_registerInstance, createEvent as __stenci
 import { h } from "@stencil/core/testing";
 export const PopTaskControls = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopTaskControls)
+            __stencil_registerInstance(this, hostRef);
         this.groupChange = __stencil_createEvent(this, "groupChange", 7);
         this.sortChange = __stencil_createEvent(this, "sortChange", 7);
         this.taskStatusChange = __stencil_createEvent(this, "taskStatusChange", 7);
@@ -248,6 +249,7 @@ export const PopTaskControls = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "groupBy",
@@ -688,7 +690,6 @@ export const PopTaskControls = class {
         "hasConnectedCallbackFn": true,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": true,
-        "hasElement": false,
         "hasEvent": true,
         "hasLifecycle": true,
         "hasListener": false,
@@ -727,6 +728,7 @@ export const PopTaskControls = class {
         "hasSignalsImport": false,
         "hasWatchCallback": false,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["d", "width", "height", "viewBox", "fill", "stroke", "stroke-width", "stroke-linecap", "stroke-linejoin", "aria-hidden", "x1", "y1", "x2", "y2", "class", "type", "aria-haspopup", "aria-expanded", "aria-label", "title", "onClick", "points", "role", "aria-selected", "id"],
         "htmlTagNames": ["svg", "path", "line", "div", "button", "span", "polyline"],
         "htmlParts": [],

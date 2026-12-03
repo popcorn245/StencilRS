@@ -2,7 +2,8 @@ import { registerInstance as __stencil_registerInstance, createEvent as __stenci
 import { h } from "@stencil/core/testing";
 export const PopMessageBox = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopMessageBox)
+            __stencil_registerInstance(this, hostRef);
         this.send = __stencil_createEvent(this, "send", 7);
         this.valueChange = __stencil_createEvent(this, "valueChange", 7);
         this.popModelChanged = __stencil_createEvent(this, "popModelChanged", 7);
@@ -222,6 +223,7 @@ export const PopMessageBox = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "placeholder",
@@ -596,7 +598,6 @@ export const PopMessageBox = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": true,
         "hasLifecycle": true,
         "hasListener": false,
@@ -635,6 +636,7 @@ export const PopMessageBox = class {
         "hasSignalsImport": false,
         "hasWatchCallback": false,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["key", "class", "onDragOver", "onDrop", "type", "accept", "multiple", "style", "ref", "onChange", "disabled", "title", "onClick", "width", "height", "viewBox", "fill", "d", "files", "onPopFileRemove", "contentEditable", "role", "aria-multiline", "data-placeholder", "onInput", "onKeyDown", "onPaste", "models", "selected-model", "selected-mode", "tools", "active-tools", "show-mic-button", "onPopModelChanged", "onPopModeChanged", "onPopToolToggled", "name", "slot"],
         "htmlTagNames": ["div", "input", "button", "svg", "path", "pop-file-preview", "pop-chat-toolbar", "slot"],
         "htmlParts": [],

@@ -2,7 +2,8 @@ import { registerInstance as __stencil_registerInstance, createEvent as __stenci
 import { h } from "@stencil/core/testing";
 export const PopFirebaseAuth = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopFirebaseAuth)
+            __stencil_registerInstance(this, hostRef);
         this.authSuccess = __stencil_createEvent(this, "authSuccess", 7);
         this.authError = __stencil_createEvent(this, "authError", 7);
     }
@@ -166,6 +167,7 @@ export const PopFirebaseAuth = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "firebaseApp",
@@ -333,7 +335,6 @@ export const PopFirebaseAuth = class {
         "hasConnectedCallbackFn": true,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": true,
         "hasLifecycle": true,
         "hasListener": false,
@@ -372,6 +373,7 @@ export const PopFirebaseAuth = class {
         "hasSignalsImport": false,
         "hasWatchCallback": false,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["key", "class", "type", "onClick", "disabled", "width", "height", "viewBox", "aria-hidden", "fill", "d", "onSubmit", "placeholder", "autocomplete", "value", "onInput"],
         "htmlTagNames": ["div", "h1", "p", "button", "svg", "path", "span", "form", "input"],
         "htmlParts": [],

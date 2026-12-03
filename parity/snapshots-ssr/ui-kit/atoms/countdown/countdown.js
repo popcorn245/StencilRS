@@ -20,7 +20,8 @@ import PopCountdownStyle0 from "./ui-kit/atoms/countdown/countdown.css?tag=pop-c
  */
 export class PopCountdown {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopCountdown)
+            __stencil_registerInstance(this, hostRef);
         this.popCountdownDone = __stencil_createEvent(this, "popCountdownDone", 7);
     }
     /** Target instant — epoch MILLISECONDS on the local clock. null/0 = idle. */

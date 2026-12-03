@@ -42,7 +42,8 @@ test('idBase numbers a render from the base, on counters of its own', async () =
   const a = await app.renderToString(ISLAND_A, { fullDocument: false, idBase: 10_000 });
   assert.deepEqual(ids(a.html), [10_001, 10_002, 10_003]);
   assert.match(a.html, /c-id="10001\.0\.0\.0"/);
-  assert.match(a.html, /<!--r\.10001-->/);
+  assert.match(a.html, /<!--e\.10001-->/); // Stencil 5's end-of-host marker (a shadow host's DSD has no `r.` comment)
+  assert.match(a.html, /<!--r\.10002-->/);
   assert.match(a.html, /<!--o\.0\.10001\.c-->|<!--o\.0\.10001\./); // root-level (relocated slotted nodes) count from the base too
   // the same render again: same ids, the base is not consumed
   assert.equal((await app.renderToString(ISLAND_A, { fullDocument: false, idBase: 10_000 })).html, a.html);
@@ -54,13 +55,14 @@ test('idBase numbers a render from the base, on counters of its own', async () =
   assert.deepEqual(ids((await app.renderToString(ISLAND_A, { fullDocument: false })).html), [1, 2, 3]);
 });
 
-test('idBase: 0 makes a full page reproducible, request after request, and equal to the first render of a fresh process', async () => {
+test('idBase: 0 makes a full page reproducible, request after request, and equal to the first render of a fresh process (as Stencil now does on its own)', async () => {
   const fresh = await load(built.hydrate);
   const first = (await fresh.renderToString(PAGE, { fullDocument: true, buildId: 'b' })).html;
   const app = await load(built.hydrate);
-  await app.renderToString(PAGE, { fullDocument: true, buildId: 'b' }); // the counter is not at 0 any more
   await app.renderToString(PAGE, { fullDocument: true, buildId: 'b' });
-  assert.notEqual((await app.renderToString(PAGE, { fullDocument: true, buildId: 'b' })).html, first, 'without idBase the ids keep growing');
+  await app.renderToString(PAGE, { fullDocument: true, buildId: 'b' });
+  // Since Stencil 5.0.0-rc.18 a full document starts its ids from 1 on its own; idBase: 0 gives the same page.
+  assert.equal((await app.renderToString(PAGE, { fullDocument: true, buildId: 'b' })).html, first);
   for (let i = 0; i < 3; i++) assert.equal((await app.renderToString(PAGE, { fullDocument: true, buildId: 'b', idBase: 0 })).html, first);
 });
 

@@ -2,7 +2,8 @@ import { registerInstance as __stencil_registerInstance, createEvent as __stenci
 import { Host, h } from "@stencil/core/testing";
 export const PopBulkBar = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopBulkBar)
+            __stencil_registerInstance(this, hostRef);
         this.popBulkDone = __stencil_createEvent(this, "popBulkDone", 7);
     }
     /** How many items are selected (the count pill). */
@@ -39,6 +40,7 @@ export const PopBulkBar = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "count",
@@ -175,7 +177,6 @@ export const PopBulkBar = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": true,
         "hasLifecycle": false,
         "hasListener": false,
@@ -214,6 +215,7 @@ export const PopBulkBar = class {
         "hasSignalsImport": false,
         "hasWatchCallback": false,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["key", "role", "aria-label", "class", "aria-live", "type", "disabled", "onClick"],
         "htmlTagNames": ["div", "span", "strong", "slot", "button"],
         "htmlParts": [],

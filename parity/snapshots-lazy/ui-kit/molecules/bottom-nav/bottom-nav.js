@@ -3,7 +3,8 @@ import { h } from "@stencil/core/runtime/client/standalone";
 import PopBottomNavStyle0 from "./ui-kit/molecules/bottom-nav/bottom-nav.css?tag=pop-bottom-nav&encapsulation=scoped";
 export const BottomNav = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === BottomNav)
+            __stencil_registerInstance(this, hostRef);
         this.centerpress = __stencil_createEvent(this, "centerpress", 7);
         this.tabselect = __stencil_createEvent(this, "tabselect", 7);
     }

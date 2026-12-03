@@ -2,7 +2,8 @@ import { registerInstance as __stencil_registerInstance, createEvent as __stenci
 import { h } from "@stencil/core/testing";
 export const PopChipInput = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopChipInput)
+            __stencil_registerInstance(this, hostRef);
         this.valueChanged = __stencil_createEvent(this, "valueChanged", 7);
         this.createChip = __stencil_createEvent(this, "createChip", 7);
     }
@@ -177,6 +178,7 @@ export const PopChipInput = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "value",
@@ -399,7 +401,6 @@ export const PopChipInput = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": true,
         "hasLifecycle": false,
         "hasListener": false,
@@ -438,6 +439,7 @@ export const PopChipInput = class {
         "hasSignalsImport": false,
         "hasWatchCallback": false,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["key", "class", "style", "aria-hidden", "type", "aria-label", "onClick", "ref", "placeholder", "value", "onInput", "onFocus", "onBlur", "onKeyDown", "role", "onMouseDown"],
         "htmlTagNames": ["div", "span", "button", "input", "ul", "li"],
         "htmlParts": [],

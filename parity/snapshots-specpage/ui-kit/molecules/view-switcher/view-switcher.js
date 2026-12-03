@@ -8,7 +8,8 @@ const VIEW_META = {
 };
 export const PopViewSwitcher = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopViewSwitcher)
+            __stencil_registerInstance(this, hostRef);
         this.viewChange = __stencil_createEvent(this, "viewChange", 7);
     }
     /** JSON array of views to offer, from 'list' | 'card' | 'kanban' | 'table'. */
@@ -59,6 +60,7 @@ export const PopViewSwitcher = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "views",
@@ -159,7 +161,6 @@ export const PopViewSwitcher = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": true,
         "hasLifecycle": true,
         "hasListener": false,
@@ -198,6 +199,7 @@ export const PopViewSwitcher = class {
         "hasSignalsImport": false,
         "hasWatchCallback": true,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["class", "aria-label", "type", "key", "aria-pressed", "title", "onClick", "name"],
         "htmlTagNames": ["div", "button", "pop-icon"],
         "htmlParts": [],

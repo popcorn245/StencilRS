@@ -3,8 +3,9 @@ import { h, Mixin } from "@stencil/core/runtime/server";
 import { withCount, withLabel, withTheme } from './bases/mixins';
 export class CmpMixin extends Mixin(withCount, withLabel, withTheme) {
     constructor(hostRef) {
-        super();
-        __stencil_registerInstance(this, hostRef);
+        super(...arguments);
+        if (new.target === CmpMixin)
+            __stencil_registerInstance(this, hostRef);
     }
     suffix = '!';
     render() {

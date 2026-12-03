@@ -8,7 +8,8 @@ class LazyConstructor {
     value = 'a';
     get el() { return __stencil_getElement(this); }
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === LazyConstructor)
+            __stencil_registerInstance(this, hostRef);
         this.changed = __stencil_createEvent(this, "changed", 7);
         if (hostRef.$hostElement$["s-ei"]) {
             this.internals = hostRef.$hostElement$["s-ei"];

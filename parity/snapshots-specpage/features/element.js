@@ -2,7 +2,8 @@ import { registerInstance as __stencil_registerInstance, getElement as __stencil
 import { h } from "@stencil/core/testing";
 export const ElementCmp = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === ElementCmp)
+            __stencil_registerInstance(this, hostRef);
     }
     get host() { return __stencil_getElement(this); }
     render() {
@@ -21,6 +22,7 @@ export const ElementCmp = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [],
         "virtualProperties": [],
@@ -47,7 +49,6 @@ export const ElementCmp = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": false,
         "hasLifecycle": false,
         "hasListener": false,
@@ -86,6 +87,7 @@ export const ElementCmp = class {
         "hasSignalsImport": false,
         "hasWatchCallback": false,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["key"],
         "htmlTagNames": ["div"],
         "htmlParts": [],

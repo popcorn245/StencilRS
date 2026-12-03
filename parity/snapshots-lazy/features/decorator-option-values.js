@@ -3,7 +3,8 @@ import { h } from "@stencil/core/runtime/client/standalone";
 const NAME = 'from-const';
 export const DecoratorOptionValues = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === DecoratorOptionValues)
+            __stencil_registerInstance(this, hostRef);
         this.identifierEvent = __stencil_createEvent(this, "identifierEvent", 7);
     }
     nullAttribute;

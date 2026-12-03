@@ -2,7 +2,8 @@ import { registerInstance as __stencil_registerInstance, createEvent as __stenci
 import { h } from "@stencil/core/testing";
 export const PopPanelFab = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopPanelFab)
+            __stencil_registerInstance(this, hostRef);
         this.popAction = __stencil_createEvent(this, "popAction", 7);
     }
     /** Primary action label. Empty → the FAB is a controls-tray toggle only. */
@@ -70,6 +71,7 @@ export const PopPanelFab = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "action",
@@ -250,7 +252,6 @@ export const PopPanelFab = class {
         "hasConnectedCallbackFn": true,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": true,
-        "hasElement": false,
         "hasEvent": true,
         "hasLifecycle": true,
         "hasListener": false,
@@ -289,6 +290,7 @@ export const PopPanelFab = class {
         "hasSignalsImport": false,
         "hasWatchCallback": false,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["key", "class", "role", "aria-label", "name", "type", "disabled", "title", "onClick", "aria-hidden", "aria-expanded"],
         "htmlTagNames": ["div", "slot", "button", "ion-icon", "span"],
         "htmlParts": [],

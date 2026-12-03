@@ -17,7 +17,8 @@ const PRIORITY_OPTIONS = [
 ];
 export const PopTaskAccordion = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopTaskAccordion)
+            __stencil_registerInstance(this, hostRef);
         this.taskUpdate = __stencil_createEvent(this, "taskUpdate", 7);
         this.taskDelete = __stencil_createEvent(this, "taskDelete", 7);
     }
@@ -162,6 +163,7 @@ export const PopTaskAccordion = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "taskId",
@@ -442,7 +444,6 @@ export const PopTaskAccordion = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": true,
         "hasLifecycle": true,
         "hasListener": false,
@@ -481,6 +482,7 @@ export const PopTaskAccordion = class {
         "hasSignalsImport": false,
         "hasWatchCallback": false,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["key", "class", "type", "value", "onInput", "onBlur", "style", "onClick", "onChange", "selected", "checked", "href"],
         "htmlTagNames": ["div", "label", "input", "button", "select", "option", "span", "a"],
         "htmlParts": [],

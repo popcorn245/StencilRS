@@ -18,6 +18,7 @@ const CmpExtendsChain = class extends ChainMiddle {
             " ",
             this.greeting);
     }
+    get el() { return this; }
     static get watchers() { return {
         "greeting": [{
                 "greetingChanged": 0

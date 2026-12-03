@@ -2,7 +2,8 @@ import { registerInstance as __stencil_registerInstance, createEvent as __stenci
 import { h } from "@stencil/core/testing";
 export const TabBar = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === TabBar)
+            __stencil_registerInstance(this, hostRef);
         this.popTabChange = __stencil_createEvent(this, "popTabChange", 7);
     }
     tabs = '[]';
@@ -49,6 +50,7 @@ export const TabBar = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "tabs",
@@ -185,7 +187,6 @@ export const TabBar = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": true,
         "hasLifecycle": false,
         "hasListener": false,
@@ -224,6 +225,7 @@ export const TabBar = class {
         "hasSignalsImport": false,
         "hasWatchCallback": false,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["key", "class", "role", "aria-selected", "aria-label", "title", "onClick", "name"],
         "htmlTagNames": ["div", "button", "pop-icon", "span"],
         "htmlParts": [],

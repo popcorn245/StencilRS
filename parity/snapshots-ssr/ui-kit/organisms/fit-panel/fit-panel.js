@@ -28,7 +28,8 @@ const FALLBACK_DISCLAIMER = 'ℹ️ Fit tracks and summarizes your numbers — i
  */
 export class PopFitPanel {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopFitPanel)
+            __stencil_registerInstance(this, hostRef);
         this.popCardTap = __stencil_createEvent(this, "popCardTap", 7);
         this.popLog = __stencil_createEvent(this, "popLog", 7);
         this.popCancelLog = __stencil_createEvent(this, "popCancelLog", 7);

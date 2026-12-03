@@ -3,7 +3,8 @@ import { h } from "@stencil/core/runtime/client/standalone";
 const NAME = 'reset';
 export const DiagComputedMethod = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === DiagComputedMethod)
+            __stencil_registerInstance(this, hostRef);
     }
     async [NAME]() { }
     render() {

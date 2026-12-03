@@ -29,7 +29,7 @@ __stencil_proxyCustomElement(PropsOptions, [512, "props-options", {
         "both": [1540],
         "renamed": [1, "custom-attr"],
         "upper": [1, "upper-attr"],
-        "noAttribute": [1, "no-attribute"],
+        "noAttribute": [1],
         "firstName": [1, "first-name"],
         "value2": [1, "value-2"],
         "required": [1],

@@ -17,6 +17,7 @@ const CmpExtendsImport = class extends BaseProps {
             " ",
             this.name));
     }
+    get el() { return this; }
     static get watchers() { return {
         "greeting": [{
                 "greetingChanged": 0

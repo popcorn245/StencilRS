@@ -2,7 +2,8 @@ import { registerInstance as __stencil_registerInstance, createEvent as __stenci
 import { h } from "@stencil/core/testing";
 export const PopCafeteriaPanel = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopCafeteriaPanel)
+            __stencil_registerInstance(this, hostRef);
         this.actionSelected = __stencil_createEvent(this, "actionSelected", 7);
         this.contextSubmitted = __stencil_createEvent(this, "contextSubmitted", 7);
         this.panelToggled = __stencil_createEvent(this, "panelToggled", 7);
@@ -164,6 +165,7 @@ export const PopCafeteriaPanel = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "summary",
@@ -542,7 +544,6 @@ export const PopCafeteriaPanel = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": true,
         "hasLifecycle": true,
         "hasListener": false,
@@ -581,6 +582,7 @@ export const PopCafeteriaPanel = class {
         "hasSignalsImport": false,
         "hasWatchCallback": true,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["class", "onClick", "style", "title", "ref", "rows", "placeholder", "value", "onInput", "onKeyDown"],
         "htmlTagNames": ["div", "span", "button", "textarea"],
         "htmlParts": [],

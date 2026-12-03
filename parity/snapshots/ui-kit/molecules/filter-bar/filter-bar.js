@@ -94,7 +94,8 @@ __stencil_defineCustomElement(PopFilterBar, [512, "pop-filter-bar", {
         "filters": [1],
         "iconSrc": [1, "icon-src"],
         "iconSvg": [1, "icon-svg"],
-        "isOpen": [32]
+        "isOpen": [32],
+        "_filters": [32]
     }, undefined, {
         "filters": [{
                 "filtersChanged": 0

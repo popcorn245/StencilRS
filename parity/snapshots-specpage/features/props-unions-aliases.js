@@ -17,7 +17,8 @@ var Mixed;
 })(Mixed || (Mixed = {}));
 export const PropsUnionsAliases = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PropsUnionsAliases)
+            __stencil_registerInstance(this, hostRef);
     }
     size = 'md';
     count;
@@ -49,6 +50,7 @@ export const PropsUnionsAliases = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "size",
@@ -404,7 +406,6 @@ export const PropsUnionsAliases = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": false,
         "hasLifecycle": false,
         "hasListener": false,
@@ -443,6 +444,7 @@ export const PropsUnionsAliases = class {
         "hasSignalsImport": false,
         "hasWatchCallback": false,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["key"],
         "htmlTagNames": ["div"],
         "htmlParts": [],

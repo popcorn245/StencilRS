@@ -3,7 +3,8 @@ import { h } from "@stencil/core/runtime/server";
 import PopPopcoinCounterStyle0 from "./ui-kit/organisms/popcoin-counter/popcoin-counter.css?tag=pop-popcoin-counter&encapsulation=scoped";
 export class PopPopcoinCounter {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopPopcoinCounter)
+            __stencil_registerInstance(this, hostRef);
     }
     /** Current balance */
     balance = 0;

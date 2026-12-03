@@ -3,7 +3,8 @@ import { h, Host } from "@stencil/core/runtime/client/standalone";
 import PopSidebarStyle0 from "./ui-kit/organisms/Sidebar/sidebar.css?tag=pop-sidebar&encapsulation=scoped";
 export const PopSidebar = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopSidebar)
+            __stencil_registerInstance(this, hostRef);
     }
     /**
      * Whether the sidebar is open

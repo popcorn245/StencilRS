@@ -3,7 +3,8 @@ import { h } from "@stencil/core/runtime/server";
 import PopFilePreviewStyle0 from "./ui-kit/molecules/file-preview/file-preview.css?tag=pop-file-preview&encapsulation=scoped";
 export class PopFilePreview {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopFilePreview)
+            __stencil_registerInstance(this, hostRef);
         this.popFileRemove = __stencil_createEvent(this, "popFileRemove", 7);
     }
     /** JSON array of {name, url, type} objects */

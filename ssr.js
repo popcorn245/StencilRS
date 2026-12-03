@@ -14,9 +14,10 @@
 // serializer with the original as its fallback. The fast serializer's source is inlined as it is,
 // since a bundle that is already built can't resolve an import. node_modules is never touched.
 //
-// If the runner is not what this expects (Stencil renamed or restructured the function, or changed
-// the id attribute the serializer reads), it throws rather than shipping the slow serializer
-// unnoticed or, worse, a fast one that differs: bump it together with the differential test.
+// Stencil's own serializer became single-pass in stenciljs/core#7062 (5.0.0-rc.18), with the same
+// design as this one, so the plugin now leaves such a runner as it is and only patches the older
+// generator serializer. If the runner has neither (Stencil renamed or restructured the function), it
+// throws rather than shipping a serializer nobody checked.
 import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
@@ -58,18 +59,34 @@ function serializeNodeToHtml(elm, serializationOptions = {}) {
 `;
 };
 
-/** A Rolldown/Rollup/Vite plugin that applies `patchSerializer`; it fails the build if nothing was patched. */
+/**
+ * True for a module whose `serializeNodeToHtml` is already single-pass: since stenciljs/core#7062
+ * (5.0.0-rc.18, the version stencilrs pins) Stencil's runner appends to one buffer (`serializeToBuffer`) instead of yielding from generators, the cost
+ * ssr-serializer.js was written to remove. Such a runner is left as it is.
+ */
+export const hasSinglePassSerializer = (code) => code.includes(DEFINITION) && code.includes('function serializeToBuffer(');
+
+/**
+ * A Rolldown/Rollup/Vite plugin that applies `patchSerializer` to a runner with mock-doc's generator
+ * serializer, and leaves a runner whose serializer is already single-pass alone. It fails the build
+ * if the runner has neither.
+ */
 export const fastSerializerPlugin = () => {
   let patched = 0;
+  let singlePass = 0;
   return {
     name: 'stencilrs-fast-serializer',
     transform(code) {
+      if (hasSinglePassSerializer(code)) {
+        singlePass++;
+        return null;
+      }
       if (!hasSerializer(code)) return null;
       patched++;
       return { code: patchSerializer(code), map: null };
     },
     buildEnd() {
-      if (patched === 0) throw new Error('stencilrs fast serializer: no module defining mock-doc\'s serializeNodeToHtml was bundled, so the slow serializer would ship; is this the hydrate runner?');
+      if (patched === 0 && singlePass === 0) throw new Error('stencilrs fast serializer: no module defining mock-doc\'s serializeNodeToHtml was bundled, so the slow serializer would ship; is this the hydrate runner?');
     },
   };
 };
@@ -308,8 +325,8 @@ const buildRunner = async (factory, o) => {
  * @param {object} [options.stencilrs] options of the stencilrs Vite plugin (`componentExport` is always `'ssr'`).
  * @param {import('vite').Plugin[]} [options.plugins] more Vite plugins for the component build (a CSS fix, a resolver).
  * @param {boolean} [options.minifyCss] minify component styles with Stencil's own minifier, as `stencil build` does (its `minifyCss`, on outside dev mode): scope, autoprefix and minify in Stencil's order (the plugin's `css.minify: 'stencil'`). Default `true`; `false` keeps what the plugin's `css` options give.
- * @param {boolean} [options.fastSerializer] swap mock-doc's serializer for `ssr-serializer.js` (`fastSerializerPlugin`). Default `true`; `false` keeps Stencil's own.
- * @param {boolean | Record<string, boolean>} [options.runtimePatches] the byte-identical speed patches of `ssr-patches.js` (attribute lookups, selector parse cache, CSS rewrite cache, ...) and the `idBase` render option, applied to the runner and factory text at bundle time. Default `true`; `false` keeps Stencil's own code; `{ cssCache: false }` opts one out.
+ * @param {boolean} [options.fastSerializer] swap mock-doc's generator serializer for `ssr-serializer.js` (`fastSerializerPlugin`). Default `true`; `false` keeps Stencil's own. Stencil 5.0.0-rc.18's serializer is already single-pass and is left as it is either way.
+ * @param {boolean | Record<string, boolean>} [options.runtimePatches] the byte-identical speed patches of `ssr-patches.js` (attribute lookups, selector parse cache, tree walks) and the `idBase` render option, applied to the runner and factory text at bundle time. Default `true`; `false` keeps Stencil's own code; `{ selectorCache: false }` opts one out.
  * @param {object[]} [options.runnerPlugins] Rolldown plugins of the second pass, which bundles the runner: replace a module
  *   of the runner bundle (mock-doc's serializer, for example) with `resolveId` / `load` / `transform`.
  * @param {string} [options.logLevel] Vite's, default `'warn'`.

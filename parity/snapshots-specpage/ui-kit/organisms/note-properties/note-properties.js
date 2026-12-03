@@ -2,7 +2,8 @@ import { registerInstance as __stencil_registerInstance, createEvent as __stenci
 import { h } from "@stencil/core/testing";
 export const PopNoteProperties = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopNoteProperties)
+            __stencil_registerInstance(this, hostRef);
         this.titleChange = __stencil_createEvent(this, "titleChange", 7);
         this.tagsChange = __stencil_createEvent(this, "tagsChange", 7);
         this.noteVisibilityChange = __stencil_createEvent(this, "noteVisibilityChange", 7);
@@ -140,6 +141,7 @@ export const PopNoteProperties = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "noteTitle",
@@ -528,7 +530,6 @@ export const PopNoteProperties = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": true,
         "hasLifecycle": false,
         "hasListener": false,
@@ -567,6 +568,7 @@ export const PopNoteProperties = class {
         "hasSignalsImport": false,
         "hasWatchCallback": false,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["key", "class", "aria-label", "htmlFor", "id", "type", "value", "placeholder", "onChange", "onKeyDown", "suggestions", "onValueChanged", "options", "ariaLabel", "role", "aria-checked", "aria-labelledby", "onClick", "name", "title", "aria-hidden", "aria-expanded", "aria-live"],
         "htmlTagNames": ["aside", "div", "label", "input", "pop-chip-input", "pop-radio-group", "span", "button", "pop-brand-icon", "dl", "dt", "dd", "ul", "li", "section", "slot", "p"],
         "htmlParts": [],

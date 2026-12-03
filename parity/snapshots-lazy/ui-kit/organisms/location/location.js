@@ -4,7 +4,8 @@ import { readLocation, writeLocation, LOCATION_EVENT, mapPhoton, mapNominatimRev
 import PopLocationStyle0 from "./ui-kit/organisms/location/location.css?tag=pop-location&encapsulation=scoped";
 export const PopLocation = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopLocation)
+            __stencil_registerInstance(this, hostRef);
         this.popLocationChange = __stencil_createEvent(this, "popLocationChange", 7);
     }
     get el() { return __stencil_getElement(this); }

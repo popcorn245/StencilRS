@@ -597,7 +597,8 @@ export function stencilrs(options = {}) {
         if (!userConfig.optimizeDeps?.noDiscovery) {
           result.optimizeDeps = { include: [APP_DATA_ID, RUNTIME_ID], exclude: [STORE_ID], rolldownOptions: { plugins: [runtimeBaseUrlOptimizerPlugin()] } };
         }
-        result.test = { server: { deps: { inline: [STORE_ID] } } };
+        // Stencil's client runtime too: loaded by Node, it would miss the client patches (client-patches.js) a build gets.
+        result.test = { server: { deps: { inline: [STORE_ID, /\/@stencil\/core\/dist\/runtime\/client\//] } } };
       }
 
       // Stencil's output and cache folders are not watched (see DEFAULT_WATCH_IGNORE); `watchIgnore: false`

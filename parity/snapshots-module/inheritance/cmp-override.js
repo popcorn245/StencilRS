@@ -18,6 +18,7 @@ export const CmpOverride = class extends BaseProps {
     render() {
         return h("i", { key: '0' }, this.greeting);
     }
+    get el() { return this; }
     static get watchers() { return {
         "greeting": [{
                 "greetingChanged": 0

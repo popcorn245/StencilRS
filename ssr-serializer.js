@@ -194,10 +194,10 @@ export function fastSerializeNodeToHtml(elm, serializationOptions = {}, original
         if (node.hasAttribute('style')) {
           const cssText = node.style.cssText;
           if (lineWidth && width + cssText.length + 10 > approximateLineWidth) {
-            out += `\nstyle="${cssText}">`;
+            out += `\nstyle="${escapeAttr(cssText)}">`;
             width = 0;
           } else {
-            out += ` style="${cssText}">`;
+            out += ` style="${escapeAttr(cssText)}">`;
             width += cssText.length + 10;
           }
         } else {

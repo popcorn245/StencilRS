@@ -10,7 +10,8 @@ const TYPE_ICONS = {
 };
 export const PopActionPicker = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopActionPicker)
+            __stencil_registerInstance(this, hostRef);
         this.actionSelected = __stencil_createEvent(this, "actionSelected", 7);
         this.pickerDismiss = __stencil_createEvent(this, "pickerDismiss", 7);
     }
@@ -76,6 +77,7 @@ export const PopActionPicker = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "actions",
@@ -218,7 +220,6 @@ export const PopActionPicker = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": true,
         "hasLifecycle": true,
         "hasListener": false,
@@ -257,6 +258,7 @@ export const PopActionPicker = class {
         "hasSignalsImport": false,
         "hasWatchCallback": true,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["class", "onClick", "type"],
         "htmlTagNames": ["div", "h3", "ul", "li", "button", "span"],
         "htmlParts": [],

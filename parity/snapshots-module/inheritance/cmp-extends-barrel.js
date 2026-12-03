@@ -12,6 +12,7 @@ export const CmpExtendsBarrel = class extends BaseProps {
     render() {
         return h("b", { key: '0' }, this.greeting);
     }
+    get el() { return this; }
     static get watchers() { return {
         "greeting": [{
                 "greetingChanged": 0

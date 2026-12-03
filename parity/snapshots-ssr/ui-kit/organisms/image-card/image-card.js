@@ -18,7 +18,8 @@ import PopImageCardStyle0 from "./ui-kit/organisms/image-card/image-card.css?tag
  */
 export class PopImageCard {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopImageCard)
+            __stencil_registerInstance(this, hostRef);
         this.cardSelect = __stencil_createEvent(this, "cardSelect", 7);
     }
     /** Image URL for the fallback <img> (ignored when the `media` slot is filled). */

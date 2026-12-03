@@ -3,8 +3,15 @@
   "diagnostics": [
     {
       "level": "error",
-      "messageText": "Error: invalid decorator argument: IMPORTED"
+      "messageText": "invalid decorator argument: IMPORTED"
     }
   ],
-  "imports": []
+  "imports": [
+    {
+      "path": "@stencil/core/testing"
+    },
+    {
+      "path": "./somewhere"
+    }
+  ]
 }

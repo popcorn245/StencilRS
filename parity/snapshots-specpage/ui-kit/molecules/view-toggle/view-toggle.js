@@ -2,7 +2,8 @@ import { registerInstance as __stencil_registerInstance, createEvent as __stenci
 import { h } from "@stencil/core/testing";
 export const PopViewToggle = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopViewToggle)
+            __stencil_registerInstance(this, hostRef);
         this.popViewChange = __stencil_createEvent(this, "popViewChange", 7);
     }
     /** Current active view: 'card' or 'list' */
@@ -42,6 +43,7 @@ export const PopViewToggle = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "value",
@@ -115,7 +117,6 @@ export const PopViewToggle = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": true,
         "hasLifecycle": false,
         "hasListener": false,
@@ -154,6 +155,7 @@ export const PopViewToggle = class {
         "hasSignalsImport": false,
         "hasWatchCallback": false,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["key", "class", "role", "aria-label", "aria-pressed", "title", "type", "onClick", "width", "height", "viewBox", "fill", "aria-hidden", "x", "y", "rx"],
         "htmlTagNames": ["div", "button", "svg", "rect"],
         "htmlParts": [],

@@ -8,7 +8,8 @@ function effectiveDate(t) {
 }
 export class PopTaskList {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopTaskList)
+            __stencil_registerInstance(this, hostRef);
         this.taskClick = __stencil_createEvent(this, "taskClick", 7);
         this.filterChange = __stencil_createEvent(this, "filterChange", 7);
         this.sortChange = __stencil_createEvent(this, "sortChange", 7);

@@ -16,7 +16,8 @@ const SOURCE_META = {
 };
 export const PopNoteCard = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopNoteCard)
+            __stencil_registerInstance(this, hostRef);
         this.noteSelect = __stencil_createEvent(this, "noteSelect", 7);
         this.notePin = __stencil_createEvent(this, "notePin", 7);
         this.noteTriage = __stencil_createEvent(this, "noteTriage", 7);

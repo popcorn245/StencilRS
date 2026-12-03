@@ -5,7 +5,8 @@ const FALLBACK_DISCLAIMER = 'ℹ️ Fit tracks and summarizes your numbers — i
     'diagnose or recommend treatment. For anything concerning, check with your doctor.';
 export const PopFitPanel = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopFitPanel)
+            __stencil_registerInstance(this, hostRef);
         this.popCardTap = __stencil_createEvent(this, "popCardTap", 7);
         this.popLog = __stencil_createEvent(this, "popLog", 7);
         this.popCancelLog = __stencil_createEvent(this, "popCancelLog", 7);
@@ -340,6 +341,7 @@ export const PopFitPanel = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "latest",
@@ -898,7 +900,6 @@ export const PopFitPanel = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": true,
         "hasLifecycle": false,
         "hasListener": false,
@@ -937,6 +938,7 @@ export const PopFitPanel = class {
         "hasSignalsImport": false,
         "hasWatchCallback": true,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["class", "type", "onClick", "aria-label", "value", "max", "aria-hidden", "tabindex", "ref", "onChange", "key", "spec", "onValueChange", "disabled", "glyph", "label", "sub", "cardKey", "loggable", "active", "onPopCardTap", "title", "series", "refLines", "leftUnit", "chartTitle", "rangeBands", "xLabels"],
         "htmlTagNames": ["header", "span", "div", "button", "input", "pop-field", "pop-metric-card", "pop-line-chart", "section"],
         "htmlParts": [],

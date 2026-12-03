@@ -7,7 +7,8 @@ export var Level;
 })(Level || (Level = {}));
 export const PopNoteCard = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopNoteCard)
+            __stencil_registerInstance(this, hostRef);
         this.picked = __stencil_createEvent(this, "picked", 7);
         this.moded = __stencil_createEvent(this, "moded", 7);
         this.leveled = __stencil_createEvent(this, "leveled", 7);

@@ -3,7 +3,8 @@ import { h } from "@stencil/core/runtime/client/standalone";
 import PopUserSelectStyle0 from "./ui-kit/molecules/user-select/user-select.css?tag=pop-user-select&encapsulation=scoped";
 export const PopUserSelect = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopUserSelect)
+            __stencil_registerInstance(this, hostRef);
         this.valueChanged = __stencil_createEvent(this, "valueChanged", 7);
     }
     get el() { return __stencil_getElement(this); }

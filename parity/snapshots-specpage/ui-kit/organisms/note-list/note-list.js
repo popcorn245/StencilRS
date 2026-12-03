@@ -2,7 +2,8 @@ import { registerInstance as __stencil_registerInstance, createEvent as __stenci
 import { h } from "@stencil/core/testing";
 export const PopNoteList = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopNoteList)
+            __stencil_registerInstance(this, hostRef);
         this.noteSelect = __stencil_createEvent(this, "noteSelect", 7);
         this.notePin = __stencil_createEvent(this, "notePin", 7);
     }
@@ -74,6 +75,7 @@ export const PopNoteList = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "notes",
@@ -284,7 +286,6 @@ export const PopNoteList = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": true,
         "hasLifecycle": true,
         "hasListener": false,
@@ -323,6 +324,7 @@ export const PopNoteList = class {
         "hasSignalsImport": false,
         "hasWatchCallback": true,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["key", "note", "snippet", "layout", "selected", "class", "variant", "grid", "count", "label", "name", "iconName", "heading", "message", "size", "role"],
         "htmlTagNames": ["pop-note-card", "section", "h2", "span", "div", "pop-loading-state", "slot", "pop-empty-state"],
         "htmlParts": [],

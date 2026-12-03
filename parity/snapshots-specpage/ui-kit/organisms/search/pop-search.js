@@ -2,7 +2,8 @@ import { registerInstance as __stencil_registerInstance, createEvent as __stenci
 import { Host, h } from "@stencil/core/testing";
 export const PopSearch = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopSearch)
+            __stencil_registerInstance(this, hostRef);
         this.queryChange = __stencil_createEvent(this, "queryChange", 7);
         this.resultSelect = __stencil_createEvent(this, "resultSelect", 7);
         this.agentQuery = __stencil_createEvent(this, "agentQuery", 7);
@@ -449,6 +450,7 @@ export const PopSearch = class {
         "shadowSerializable": false,
         "shadowMode": "open",
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "results",
@@ -1028,7 +1030,6 @@ export const PopSearch = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": true,
-        "hasElement": false,
         "hasEvent": true,
         "hasLifecycle": true,
         "hasListener": false,
@@ -1067,6 +1068,7 @@ export const PopSearch = class {
         "hasSignalsImport": false,
         "hasWatchCallback": true,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["class", "key", "type", "onClick", "checked", "onChange", "xmlns", "width", "height", "viewBox", "fill", "stroke", "stroke-width", "stroke-linecap", "stroke-linejoin", "aria-hidden", "cx", "cy", "r", "x1", "y1", "x2", "y2", "d", "ref", "role", "name", "aria-label", "aria-selected", "onMouseEnter", "aria-modal", "title", "endpoint", "messages", "layout", "streaming-mode", "placeholder", "models", "selected-model", "selected-mode", "tools", "active-tools", "show-mic-button", "onPopModelChanged", "onPopModeChanged", "onPopToolToggled", "slot", "style", "value", "onInput", "onKeyDown", "onFocus", "onBlur", "autocomplete", "spellcheck", "aria-expanded", "aria-autocomplete", "aria-haspopup", "aria-pressed"],
         "htmlTagNames": ["div", "button", "span", "label", "input", "svg", "circle", "line", "path", "kbd", "slot", "ul", "li", "pop-ai-chat"],
         "htmlParts": [],

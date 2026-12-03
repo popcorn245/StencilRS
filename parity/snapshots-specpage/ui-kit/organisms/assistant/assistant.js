@@ -2,7 +2,8 @@ import { registerInstance as __stencil_registerInstance, createEvent as __stenci
 import { h } from "@stencil/core/testing";
 export const PopAssistant = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopAssistant)
+            __stencil_registerInstance(this, hostRef);
         this.popAssistantVerbChange = __stencil_createEvent(this, "popAssistantVerbChange", 7);
         this.popAssistantModelChange = __stencil_createEvent(this, "popAssistantModelChange", 7);
         this.popAssistantSend = __stencil_createEvent(this, "popAssistantSend", 7);
@@ -311,6 +312,7 @@ export const PopAssistant = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "verb",
@@ -884,7 +886,6 @@ export const PopAssistant = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": true,
         "hasLifecycle": true,
         "hasListener": false,
@@ -923,6 +924,7 @@ export const PopAssistant = class {
         "hasSignalsImport": false,
         "hasWatchCallback": true,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["class", "role", "aria-label", "type", "aria-selected", "onClick", "name", "aria-checked", "ref", "external-driver", "ai-name", "layout", "placeholder", "messages", "selected-model", "onPopMessageSent", "onPopCitationClick", "disabled", "variant", "show-label", "label", "iconName", "heading", "message", "size", "checked", "onChange", "innerHTML", "aria-hidden", "key", "hidden"],
         "htmlTagNames": ["header", "div", "button", "pop-brand-icon", "span", "pop-ai-chat", "pop-loading-state", "pop-empty-state", "ul", "li", "label", "input", "p", "table", "tbody", "tr", "td", "pre", "code"],
         "htmlParts": [],

@@ -20,7 +20,8 @@ function lsSet(key, val) {
 }
 export class PopChatToolbar {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopChatToolbar)
+            __stencil_registerInstance(this, hostRef);
         this.popModelChanged = __stencil_createEvent(this, "popModelChanged", 7);
         this.popModeChanged = __stencil_createEvent(this, "popModeChanged", 7);
         this.popToolToggled = __stencil_createEvent(this, "popToolToggled", 7);

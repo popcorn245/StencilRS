@@ -2,7 +2,8 @@ import { registerInstance as __stencil_registerInstance } from "@stencil/core/te
 import { h, Host } from "@stencil/core/testing";
 export const PopSidebar = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopSidebar)
+            __stencil_registerInstance(this, hostRef);
     }
     /**
      * Whether the sidebar is open
@@ -40,6 +41,7 @@ export const PopSidebar = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "open",
@@ -118,7 +120,6 @@ export const PopSidebar = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": false,
         "hasLifecycle": false,
         "hasListener": false,
@@ -157,6 +158,7 @@ export const PopSidebar = class {
         "hasSignalsImport": false,
         "hasWatchCallback": false,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["key", "class", "type", "checked", "onChange", "id", "name", "htmlFor", "onClick"],
         "htmlTagNames": ["input", "aside", "slot", "label", "main"],
         "htmlParts": [],

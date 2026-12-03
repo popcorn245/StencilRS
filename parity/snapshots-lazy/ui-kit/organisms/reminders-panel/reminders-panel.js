@@ -4,7 +4,8 @@ import { REMINDER_FILTERS, SNOOZE_CHOICES, DEFAULT_ALARM_SETTINGS, DEFAULT_ALARM
 import PopRemindersPanelStyle0 from "./ui-kit/organisms/reminders-panel/reminders-panel.css?tag=pop-reminders-panel&encapsulation=scoped";
 export const PopRemindersPanel = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopRemindersPanel)
+            __stencil_registerInstance(this, hostRef);
         this.popCreate = __stencil_createEvent(this, "popCreate", 7);
         this.popSnooze = __stencil_createEvent(this, "popSnooze", 7);
         this.popDismiss = __stencil_createEvent(this, "popDismiss", 7);

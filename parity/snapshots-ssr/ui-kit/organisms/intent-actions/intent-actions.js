@@ -3,7 +3,8 @@ import { h } from "@stencil/core/runtime/server";
 import PopIntentActionsStyle0 from "./ui-kit/organisms/intent-actions/intent-actions.css?tag=pop-intent-actions&encapsulation=scoped";
 export class PopIntentActions {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopIntentActions)
+            __stencil_registerInstance(this, hostRef);
         this.intentsConfirm = __stencil_createEvent(this, "intentsConfirm", 7);
         this.intentsDismiss = __stencil_createEvent(this, "intentsDismiss", 7);
     }

@@ -2,7 +2,8 @@ import { registerInstance as __stencil_registerInstance, createEvent as __stenci
 import { h } from "@stencil/core/testing";
 export const PopCaptureBar = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopCaptureBar)
+            __stencil_registerInstance(this, hostRef);
         this.capture = __stencil_createEvent(this, "capture", 7);
     }
     get el() { return __stencil_getElement(this); }
@@ -59,6 +60,7 @@ export const PopCaptureBar = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "placeholder",
@@ -155,7 +157,6 @@ export const PopCaptureBar = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": true,
         "hasLifecycle": true,
         "hasListener": false,
@@ -194,6 +195,7 @@ export const PopCaptureBar = class {
         "hasSignalsImport": false,
         "hasWatchCallback": false,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["key", "class", "aria-hidden", "name", "ref", "type", "enterkeyhint", "autocomplete", "value", "placeholder", "aria-label", "onInput", "onKeyDown", "title", "disabled", "onClick", "width", "height", "viewBox", "fill", "stroke", "stroke-width", "stroke-linecap", "stroke-linejoin", "d"],
         "htmlTagNames": ["div", "span", "pop-brand-icon", "input", "button", "svg", "path"],
         "htmlParts": [],

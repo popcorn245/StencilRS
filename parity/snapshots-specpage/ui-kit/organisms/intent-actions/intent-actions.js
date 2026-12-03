@@ -2,7 +2,8 @@ import { registerInstance as __stencil_registerInstance, createEvent as __stenci
 import { h } from "@stencil/core/testing";
 export const PopIntentActions = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopIntentActions)
+            __stencil_registerInstance(this, hostRef);
         this.intentsConfirm = __stencil_createEvent(this, "intentsConfirm", 7);
         this.intentsDismiss = __stencil_createEvent(this, "intentsDismiss", 7);
     }
@@ -158,6 +159,7 @@ export const PopIntentActions = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "intents",
@@ -330,7 +332,6 @@ export const PopIntentActions = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": true,
         "hasLifecycle": true,
         "hasListener": false,
@@ -369,6 +370,7 @@ export const PopIntentActions = class {
         "hasSignalsImport": false,
         "hasWatchCallback": true,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["key", "class", "style", "type", "onClick", "aria-label", "aria-pressed", "open", "onToggle", "disabled"],
         "htmlTagNames": ["li", "button", "div", "span", "p", "ul", "details", "summary"],
         "htmlParts": [],

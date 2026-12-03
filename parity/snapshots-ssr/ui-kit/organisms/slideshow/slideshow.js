@@ -4,7 +4,8 @@ import Reveal from 'reveal.js';
 import PopSlideshowStyle0 from "./ui-kit/organisms/slideshow/slideshow.css?tag=pop-slideshow&encapsulation=scoped";
 export class PopSlideshow {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopSlideshow)
+            __stencil_registerInstance(this, hostRef);
         this.popSlideChanged = __stencil_createEvent(this, "popSlideChanged", 7);
         this.popSlideshowReady = __stencil_createEvent(this, "popSlideshowReady", 7);
     }

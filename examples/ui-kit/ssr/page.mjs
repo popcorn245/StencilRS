@@ -65,7 +65,7 @@ export function hydrationState(doc) {
   const comments = (root) => {
     let n = 0;
     const walker = doc.createTreeWalker(root, 128);
-    while (walker.nextNode()) if (/^[rostc]\.\d/.test(walker.currentNode.nodeValue)) n++;
+    while (walker.nextNode()) if (/^[rostce]\.\d/.test(walker.currentNode.nodeValue)) n++;
     return n;
   };
   return {

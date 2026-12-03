@@ -34,7 +34,8 @@ import RawMjml from './RawMjml';
 import VisibilityConditionTune from './VisibilityConditionTune';
 export const Editor = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === Editor)
+            __stencil_registerInstance(this, hostRef);
         this.editorChange = __stencil_createEvent(this, "editorChange", 7);
         this.queryData = __stencil_createEvent(this, "queryData", 7);
     }
@@ -856,6 +857,7 @@ export const Editor = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "value",
@@ -1300,7 +1302,6 @@ export const Editor = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": true,
-        "hasElement": false,
         "hasEvent": true,
         "hasLifecycle": true,
         "hasListener": false,
@@ -1339,6 +1340,7 @@ export const Editor = class {
         "hasSignalsImport": false,
         "hasWatchCallback": false,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["width", "height", "viewBox", "fill", "xmlns", "d", "stroke", "stroke-width", "stroke-linecap", "stroke-linejoin", "cx", "cy", "r", "x1", "y1", "x2", "y2", "points", "class", "style", "onMouseDown", "onMouseLeave", "onClick", "src", "key", "id"],
         "htmlTagNames": ["style", "svg", "path", "circle", "line", "polyline", "div", "span", "img", "slot"],
         "htmlParts": [],

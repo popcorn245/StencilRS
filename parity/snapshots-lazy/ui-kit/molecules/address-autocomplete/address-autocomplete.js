@@ -3,7 +3,8 @@ import { Host, h } from "@stencil/core/runtime/client/standalone";
 import PopAddressAutocompleteStyle0 from "./ui-kit/molecules/address-autocomplete/address-autocomplete.css?tag=pop-address-autocomplete&encapsulation=shadow";
 export const AddressAutocomplete = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === AddressAutocomplete)
+            __stencil_registerInstance(this, hostRef);
         this.addressSelected = __stencil_createEvent(this, "addressSelected", 7);
     }
     get el() { return __stencil_getElement(this); }

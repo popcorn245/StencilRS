@@ -13,6 +13,7 @@
       "shadowSerializable": false,
       "shadowMode": null,
       "slotAssignment": null,
+      "shadowReferenceTarget": null,
       "patches": null,
       "properties": [
         {
@@ -125,7 +126,6 @@
       "hasConnectedCallbackFn": false,
       "hasDeserializer": false,
       "hasDisconnectedCallbackFn": false,
-      "hasElement": false,
       "hasEvent": true,
       "hasLifecycle": true,
       "hasListener": false,
@@ -164,6 +164,7 @@
       "hasSignalsImport": false,
       "hasWatchCallback": true,
       "isPlain": false,
+      "isCssOnly": false,
       "htmlAttrNames": [
         "class",
         "aria-label",

@@ -4,7 +4,8 @@ import { ICON_PATHS } from './icons';
 import PopBrandIconStyle0 from "./ui-kit/atoms/brand-icon/brand-icon.css?tag=pop-brand-icon&encapsulation=scoped";
 export const BrandIcon = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === BrandIcon)
+            __stencil_registerInstance(this, hostRef);
     }
     /** The registered icon name (e.g. "star", "link", "trash"). */
     name;

@@ -91,8 +91,11 @@ for (const { id, file } of fixtures) {
   const source = readFileSync(file, 'utf8');
   const st = stencilTranspile(source, transpileOptions(source, id, mode));
   const rs = transpile(source, stencilrsOptions(source, id, mode));
-  // When Stencil throws, transpileSync hands back the source with no map, and so does stencilrs.
-  if (!st.map && !rs.map) {
+  // When Stencil throws, transpileSync hands back the source with no map, and so does stencilrs. Since 5.0.0-rc.18 Stencil
+  // catches the error per class and still emits code with a map; an error fails the build either way, and compare.mjs leaves
+  // that code out too.
+  const fails = st.diagnostics?.some((d) => d.level === 'error');
+  if ((!st.map && !rs.map) || fails) {
     skipped++;
     continue;
   }
@@ -127,7 +130,7 @@ if (tally) {
 }
 
 const rate = (t) => t.hits / t.idents;
-console.log(`\n${fixtures.length} files (${skipped} that neither compiler compiles), ${invalid} invalid stencilrs maps`);
+console.log(`\n${fixtures.length} files (${skipped} that do not compile), ${invalid} invalid stencilrs maps`);
 console.log('identifiers mapped onto the same identifier in the source:');
 for (const [k, t] of Object.entries(totals)) {
   console.log(`  ${k.padEnd(10)} ${`${(rate(t) * 100).toFixed(1)}%`.padStart(6)} of ${t.idents}`);

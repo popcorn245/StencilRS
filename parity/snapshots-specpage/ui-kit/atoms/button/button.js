@@ -2,7 +2,8 @@ import { registerInstance as __stencil_registerInstance, createEvent as __stenci
 import { Host, h } from "@stencil/core/testing";
 export const EmailButton = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === EmailButton)
+            __stencil_registerInstance(this, hostRef);
         this.buttonChange = __stencil_createEvent(this, "buttonChange", 7);
     }
     /** Button label text */
@@ -49,6 +50,7 @@ export const EmailButton = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "text",
@@ -238,7 +240,6 @@ export const EmailButton = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": true,
         "hasLifecycle": false,
         "hasListener": false,
@@ -277,6 +278,7 @@ export const EmailButton = class {
         "hasSignalsImport": false,
         "hasWatchCallback": false,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["key", "style", "href"],
         "htmlTagNames": ["a"],
         "htmlParts": [],

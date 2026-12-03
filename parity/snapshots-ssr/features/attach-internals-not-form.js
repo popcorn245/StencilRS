@@ -3,7 +3,8 @@ import { h } from "@stencil/core/runtime/server";
 /** Internals for ARIA only: not form-associated. */
 export class AttachInternalsNotForm {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === AttachInternalsNotForm)
+            __stencil_registerInstance(this, hostRef);
         if (hostRef.$hostElement$["s-ei"]) {
             this.internals = hostRef.$hostElement$["s-ei"];
         }

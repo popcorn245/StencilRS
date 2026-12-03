@@ -7,7 +7,8 @@ import { Host, h } from "@stencil/core/runtime/server";
  */
 export class EmailDivider {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === EmailDivider)
+            __stencil_registerInstance(this, hostRef);
     }
     /** Line style: solid, dashed, dotted */
     lineStyle = 'solid';

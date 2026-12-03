@@ -4,7 +4,8 @@ import { CARD_FALLBACK_TEXT, readCard, visibleActions, } from '../thread-card/th
 import PopThreadCardShowtimesStyle0 from "./ui-kit/molecules/thread-card-showtimes/thread-card-showtimes.css?tag=pop-thread-card-showtimes&encapsulation=scoped";
 export const PopThreadCardShowtimes = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopThreadCardShowtimes)
+            __stencil_registerInstance(this, hostRef);
         this.popCardAction = __stencil_createEvent(this, "popCardAction", 7);
     }
     /** The validated card payload object (set as a PROPERTY, not an attribute). */

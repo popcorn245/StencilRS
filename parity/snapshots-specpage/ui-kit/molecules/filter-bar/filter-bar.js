@@ -2,7 +2,8 @@ import { registerInstance as __stencil_registerInstance, createEvent as __stenci
 import { h } from "@stencil/core/testing";
 export const PopFilterBar = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopFilterBar)
+            __stencil_registerInstance(this, hostRef);
         this.popFilterChange = __stencil_createEvent(this, "popFilterChange", 7);
     }
     get el() { return __stencil_getElement(this); }
@@ -92,6 +93,7 @@ export const PopFilterBar = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "filters",
@@ -215,7 +217,6 @@ export const PopFilterBar = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": true,
-        "hasElement": false,
         "hasEvent": true,
         "hasLifecycle": true,
         "hasListener": false,
@@ -254,6 +255,7 @@ export const PopFilterBar = class {
         "hasSignalsImport": false,
         "hasWatchCallback": true,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["key", "class", "type", "aria-expanded", "aria-haspopup", "onClick", "innerHTML", "src", "width", "height", "aria-hidden", "alt", "viewBox", "fill", "stroke", "stroke-linecap", "stroke-linejoin", "stroke-width", "d", "role", "aria-label"],
         "htmlTagNames": ["div", "button", "img", "svg", "path", "span", "label"],
         "htmlParts": [],

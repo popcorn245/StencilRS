@@ -1,15 +1,26 @@
-import { Component, Listen, Prop, Watch, h, resolveVar } from '@stencil/core';
-import { IMPORTED } from './somewhere';
-const NAMES = { other: 'value' } as const;
-
-@Component({ tag: 'diag-resolve-var-missing' })
-export class Diag {
-  @Prop() value: string;
-
-  @Watch(resolveVar(NAMES.value))
-  onValue() {}
-
-  render() {
-    return <div />;
-  }
-}
+var __decorate = (this && this.__decorate) || function (decorators, target, key, desc) {
+    var c = arguments.length, r = c < 3 ? target : desc === null ? desc = Object.getOwnPropertyDescriptor(target, key) : desc, d;
+    if (typeof Reflect === "object" && typeof Reflect.decorate === "function") r = Reflect.decorate(decorators, target, key, desc);
+    else for (var i = decorators.length - 1; i >= 0; i--) if (d = decorators[i]) r = (c < 3 ? d(r) : c > 3 ? d(target, key, r) : d(target, key)) || r;
+    return c > 3 && r && Object.defineProperty(target, key, r), r;
+};
+import { h } from "@stencil/core/runtime/server";
+const NAMES = { other: 'value' };
+let Diag = class Diag {
+    value;
+    onValue() { }
+    render() {
+        return h("div", null);
+    }
+};
+__decorate([
+    Prop()
+], Diag.prototype, "value", void 0);
+__decorate([
+    Watch(resolveVar(NAMES.value))
+], Diag.prototype, "onValue", null);
+Diag = __decorate([
+    Component({ tag: 'diag-resolve-var-missing' })
+], Diag);
+export { Diag };
+//# sourceMappingURL=diag-resolve-var-missing.js.map

@@ -2,7 +2,8 @@ import { registerInstance as __stencil_registerInstance, createEvent as __stenci
 import { h } from "@stencil/core/testing";
 export const ValheimBossSchedule = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === ValheimBossSchedule)
+            __stencil_registerInstance(this, hostRef);
         this.valheimRsvp = __stencil_createEvent(this, "valheimRsvp", 7);
     }
     /** JSON array of ValheimBossItem, season order. */
@@ -186,6 +187,7 @@ export const ValheimBossSchedule = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "bosses",
@@ -395,7 +397,6 @@ export const ValheimBossSchedule = class {
         "hasConnectedCallbackFn": true,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": true,
-        "hasElement": false,
         "hasEvent": true,
         "hasLifecycle": true,
         "hasListener": false,
@@ -434,6 +435,7 @@ export const ValheimBossSchedule = class {
         "hasSignalsImport": false,
         "hasWatchCallback": true,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["class", "name", "onClick", "key"],
         "htmlTagNames": ["div", "pop-icon", "span", "b", "button", "section", "h3"],
         "htmlParts": [],

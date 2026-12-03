@@ -7,7 +7,8 @@ export var Level;
 })(Level || (Level = {}));
 export const PopNoteCard = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopNoteCard)
+            __stencil_registerInstance(this, hostRef);
         this.picked = __stencil_createEvent(this, "picked", 7);
         this.moded = __stencil_createEvent(this, "moded", 7);
         this.leveled = __stencil_createEvent(this, "leveled", 7);
@@ -42,6 +43,7 @@ export const PopNoteCard = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [],
         "virtualProperties": [],
@@ -232,7 +234,6 @@ export const PopNoteCard = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": true,
         "hasLifecycle": false,
         "hasListener": false,
@@ -271,6 +272,7 @@ export const PopNoteCard = class {
         "hasSignalsImport": false,
         "hasWatchCallback": false,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["key"],
         "htmlTagNames": ["div"],
         "htmlParts": [],

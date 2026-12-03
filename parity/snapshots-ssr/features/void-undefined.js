@@ -3,7 +3,8 @@ import { h } from "@stencil/core/runtime/server";
 /** `void` next to `undefined`: a written union keeps both, only an inferred return union drops `undefined`. */
 export class VoidUndefined {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === VoidUndefined)
+            __stencil_registerInstance(this, hostRef);
         this.ev1 = __stencil_createEvent(this, "ev1", 7);
         this.ev2 = __stencil_createEvent(this, "ev2", 7);
         this.ev3 = __stencil_createEvent(this, "ev3", 7);

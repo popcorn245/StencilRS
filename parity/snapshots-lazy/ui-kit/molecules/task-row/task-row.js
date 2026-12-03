@@ -3,7 +3,8 @@ import { h } from "@stencil/core/runtime/client/standalone";
 import PopTaskRowStyle0 from "./ui-kit/molecules/task-row/task-row.css?tag=pop-task-row&encapsulation=scoped";
 export const PopTaskRow = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopTaskRow)
+            __stencil_registerInstance(this, hostRef);
         this.taskToggle = __stencil_createEvent(this, "taskToggle", 7);
         this.taskSelect = __stencil_createEvent(this, "taskSelect", 7);
         this.taskMenu = __stencil_createEvent(this, "taskMenu", 7);

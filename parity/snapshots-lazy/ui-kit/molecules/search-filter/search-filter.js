@@ -3,7 +3,8 @@ import { h } from "@stencil/core/runtime/client/standalone";
 import PopSearchFilterStyle0 from "./ui-kit/molecules/search-filter/search-filter.css?tag=pop-search-filter&encapsulation=scoped";
 export const PopSearchFilter = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopSearchFilter)
+            __stencil_registerInstance(this, hostRef);
         this.searchChange = __stencil_createEvent(this, "searchChange", 7);
         this.filterChange = __stencil_createEvent(this, "filterChange", 7);
         this.clearFilters = __stencil_createEvent(this, "clearFilters", 7);

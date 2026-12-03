@@ -14,7 +14,8 @@ import PopTabBarStyle0 from "./ui-kit/molecules/tab-bar/tab-bar.css?tag=pop-tab-
  */
 export class TabBar {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === TabBar)
+            __stencil_registerInstance(this, hostRef);
         this.popTabChange = __stencil_createEvent(this, "popTabChange", 7);
     }
     tabs = '[]';

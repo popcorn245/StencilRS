@@ -2,7 +2,8 @@ import { registerInstance as __stencil_registerInstance, createEvent as __stenci
 import { Host, h } from "@stencil/core/testing";
 export const FormDialog = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === FormDialog)
+            __stencil_registerInstance(this, hostRef);
         this.popSubmit = __stencil_createEvent(this, "popSubmit", 7);
         this.popClose = __stencil_createEvent(this, "popClose", 7);
     }
@@ -100,6 +101,7 @@ export const FormDialog = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "open",
@@ -325,7 +327,6 @@ export const FormDialog = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": true,
         "hasLifecycle": false,
         "hasListener": true,
@@ -364,6 +365,7 @@ export const FormDialog = class {
         "hasSignalsImport": false,
         "hasWatchCallback": true,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["key", "class", "onClick", "style", "name", "type", "aria-label", "onSubmit"],
         "htmlTagNames": ["div", "slot", "button", "h2", "p", "form"],
         "htmlParts": [],

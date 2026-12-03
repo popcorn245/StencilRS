@@ -2,7 +2,8 @@ import { registerInstance as __stencil_registerInstance } from "@stencil/core/te
 import { h } from "@stencil/core/testing";
 export const SerializersCmp = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === SerializersCmp)
+            __stencil_registerInstance(this, hostRef);
     }
     when = new Date(0);
     tags = [];
@@ -47,6 +48,7 @@ export const SerializersCmp = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "when",
@@ -156,7 +158,6 @@ export const SerializersCmp = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": true,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": false,
         "hasLifecycle": false,
         "hasListener": false,
@@ -195,6 +196,7 @@ export const SerializersCmp = class {
         "hasSignalsImport": false,
         "hasWatchCallback": false,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["key"],
         "htmlTagNames": ["p"],
         "htmlParts": [],

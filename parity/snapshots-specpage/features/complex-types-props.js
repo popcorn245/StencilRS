@@ -2,7 +2,8 @@ import { registerInstance as __stencil_registerInstance, createEvent as __stenci
 import { h } from "@stencil/core/testing";
 export const TOne = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === TOne)
+            __stencil_registerInstance(this, hostRef);
         this.ev1 = __stencil_createEvent(this, "ev1", 7);
         this.ev2 = __stencil_createEvent(this, "ev2", 7);
         this.ev3 = __stencil_createEvent(this, "ev3", 7);
@@ -44,6 +45,7 @@ export const TOne = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "f1",
@@ -569,7 +571,6 @@ export const TOne = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": true,
         "hasLifecycle": false,
         "hasListener": false,
@@ -608,6 +609,7 @@ export const TOne = class {
         "hasSignalsImport": false,
         "hasWatchCallback": false,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["key"],
         "htmlTagNames": ["div"],
         "htmlParts": [],

@@ -5,7 +5,8 @@ import PopBottomSheetStyle0 from "./ui-kit/molecules/bottom-sheet/bottom-sheet.c
 const DRAG_SLOP = 4;
 export class BottomSheet {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === BottomSheet)
+            __stencil_registerInstance(this, hostRef);
         this.popClose = __stencil_createEvent(this, "popClose", 7);
     }
     get el() { return __stencil_getElement(this); }

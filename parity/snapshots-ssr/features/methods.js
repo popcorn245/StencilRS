@@ -2,7 +2,8 @@ import { registerInstance as __stencil_registerInstance } from "@stencil/core/ru
 import { h } from "@stencil/core/runtime/server";
 export class MethodsCmp {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === MethodsCmp)
+            __stencil_registerInstance(this, hostRef);
     }
     async open() { }
     async getValue(id, count) {

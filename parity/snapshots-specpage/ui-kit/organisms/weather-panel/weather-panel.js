@@ -11,7 +11,8 @@ const WX_ROW_H = 44;
 const WX_CHART_W = 140;
 export const PopWeatherPanel = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopWeatherPanel)
+            __stencil_registerInstance(this, hostRef);
         this.popTabChange = __stencil_createEvent(this, "popTabChange", 7);
         this.popRefresh = __stencil_createEvent(this, "popRefresh", 7);
     }
@@ -213,6 +214,7 @@ export const PopWeatherPanel = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "data",
@@ -377,7 +379,6 @@ export const PopWeatherPanel = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": true,
         "hasLifecycle": false,
         "hasListener": false,
@@ -416,6 +417,7 @@ export const PopWeatherPanel = class {
         "hasSignalsImport": false,
         "hasWatchCallback": false,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["class", "type", "aria-label", "onClick", "name", "label", "title", "key", "role", "aria-selected", "aria-hidden", "style", "orientation", "rowHeight", "vbWidth", "showValueLabels", "leftUnit", "rightUnit", "chartTitle", "series", "bands", "markers", "aria-live"],
         "htmlTagNames": ["header", "div", "h2", "span", "button", "pop-icon", "slot", "pop-line-chart", "b", "section"],
         "htmlParts": [],

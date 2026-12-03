@@ -3,7 +3,8 @@ import { h } from "@stencil/core/runtime/client/standalone";
 import PopThreadSelectStyle0 from "./ui-kit/molecules/thread-select/thread-select.css?tag=pop-thread-select&encapsulation=scoped";
 export const PopThreadSelect = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopThreadSelect)
+            __stencil_registerInstance(this, hostRef);
         this.popThreadChange = __stencil_createEvent(this, "popThreadChange", 7);
     }
     /** Threads the user may post into. */

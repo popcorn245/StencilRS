@@ -3,7 +3,8 @@ import { h } from "@stencil/core/testing";
 import { CARD_FALLBACK_TEXT, formatDuration, readCard, visibleActions, } from '../thread-card/thread-card-types';
 export const PopThreadCardTimer = class {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopThreadCardTimer)
+            __stencil_registerInstance(this, hostRef);
         this.popCardAction = __stencil_createEvent(this, "popCardAction", 7);
     }
     /** The validated card payload object (set as a PROPERTY, not an attribute). */
@@ -79,6 +80,7 @@ export const PopThreadCardTimer = class {
         "shadowSerializable": false,
         "shadowMode": null,
         "slotAssignment": null,
+        "shadowReferenceTarget": null,
         "patches": null,
         "properties": [{
                 "name": "payload",
@@ -209,7 +211,6 @@ export const PopThreadCardTimer = class {
         "hasConnectedCallbackFn": false,
         "hasDeserializer": false,
         "hasDisconnectedCallbackFn": false,
-        "hasElement": false,
         "hasEvent": true,
         "hasLifecycle": false,
         "hasListener": false,
@@ -248,6 +249,7 @@ export const PopThreadCardTimer = class {
         "hasSignalsImport": false,
         "hasWatchCallback": false,
         "isPlain": false,
+        "isCssOnly": false,
         "htmlAttrNames": ["class", "key", "type", "title", "aria-label", "onClick", "name", "aria-hidden", "deadline", "overdueText"],
         "htmlTagNames": ["div", "button", "ion-icon", "span", "pop-countdown"],
         "htmlParts": [],

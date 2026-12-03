@@ -3,7 +3,8 @@ import { Host, h } from "@stencil/core/runtime/server";
 import PopCommandPaletteStyle0 from "./ui-kit/organisms/command-palette/command-palette.css?tag=pop-command-palette&encapsulation=scoped";
 export class PopCommandPalette {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopCommandPalette)
+            __stencil_registerInstance(this, hostRef);
         this.popQueryChange = __stencil_createEvent(this, "popQueryChange", 7);
         this.popSelect = __stencil_createEvent(this, "popSelect", 7);
         this.popAsk = __stencil_createEvent(this, "popAsk", 7);

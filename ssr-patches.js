@@ -5,7 +5,7 @@
 // render option and changes nothing while the option is unset.
 //
 //   buildHydrate({ runtimePatches: true })                     // default: all of them
-//   buildHydrate({ runtimePatches: { cssCache: false } })      // opt one out
+//   buildHydrate({ runtimePatches: { selectorCache: false } }) // opt one out
 //   buildHydrate({ runtimePatches: false })                    // none (Stencil's own code)
 //
 // A patch has an `anchor` (text that says "this module has my target") and an `apply` that replaces exact snippets,
@@ -55,23 +55,13 @@ export const RUNTIME_PATCHES = [
   },
   {
     name: 'attributes',
-    summary: "mock-doc attribute lookups without the Proxy round trips (a trap per property read), the closure and the linear `find`",
+    summary: 'mock-doc attribute lookups without the Proxy round trips (a trap per property read)',
     anchor: 'var MockAttributeMap = class {',
     apply: (code) => {
       let out = code;
       // The map reaches itself without the Proxy: one trap, once, instead of one per property a method reads.
       out = swap('attributes', out, 'var MockAttributeMap = class {\n\tcaseInsensitive;\n\t__items = [];', 'var MockAttributeMap = class {\n\tcaseInsensitive;\n\t__items = [];\n\t__raw = this;');
-      out = swap(
-        'attributes',
-        out,
-        'return this.__items.find((attr) => attr.localName === attrName && getNamespaceURI(attr.namespaceURI) === namespaceURI) || null;',
-        `const items = this.__items;
-		for (let i = 0; i < items.length; i++) {
-			const attr = items[i];
-			if (attr.localName === attrName && getNamespaceURI(attr.namespaceURI) === namespaceURI) return attr;
-		}
-		return null;`,
-      );
+      // `getNamedItemNS` already loops over `__items` since Stencil 5.0.0-rc.18 (stenciljs/core#7062).
       // Element methods go straight to the map behind the Proxy (cached per element, valid while `attributes` is the same object).
       out = swap('attributes', out, 'this.attributes.getNamedItem(', '$stencilrsRawAttributes(this).getNamedItem(', 2);
       out = swap('attributes', out, 'this.attributes.getNamedItemNS(', '$stencilrsRawAttributes(this).getNamedItemNS(', 2);
@@ -98,28 +88,11 @@ function $stencilrsRawAttributes(elm) {
   },
   {
     name: 'elementChildren',
-    summary: '`children`, `childElementCount`, `firstElementChild` and the tree walks behind `getElementsByTagName` / `getElementsByClassName` (nwsapi runs them per query) read `childNodes` in a loop, not through a filter closure and a throwaway array per node',
-    anchor: 'get childElementCount() {',
+    summary: 'the tree walks behind `getElementsByTagName` / `getElementsByClassName` (nwsapi runs them per query) read `childNodes` in a loop, not through `children` and a throwaway array per node. Stencil 5.0.0-rc.18 (stenciljs/core#7062) took the `children`, `childElementCount` and `firstElementChild` loops this patch used to add',
+    anchor: 'function getElementsByTagName(elm, tagName, foundElms) {',
     apply: (code) => {
       let out = code;
-      out = swap('elementChildren', out, 'get children() {\n\t\treturn this.childNodes.filter((n) => n.nodeType === 1);\n\t}', `get children() {
-		const nodes = this.childNodes;
-		const elements = [];
-		for (let i = 0; i < nodes.length; i++) if (nodes[i].nodeType === 1) elements.push(nodes[i]);
-		return elements;
-	}`);
-      out = swap('elementChildren', out, 'get childElementCount() {\n\t\treturn this.childNodes.filter((n) => n.nodeType === 1).length;\n\t}', `get childElementCount() {
-		const nodes = this.childNodes;
-		let n = 0;
-		for (let i = 0; i < nodes.length; i++) if (nodes[i].nodeType === 1) n++;
-		return n;
-	}`);
-      out = swap('elementChildren', out, 'get firstElementChild() {\n\t\treturn this.children[0] || null;\n\t}', `get firstElementChild() {
-		const nodes = this.childNodes;
-		for (let i = 0; i < nodes.length; i++) if (nodes[i].nodeType === 1) return nodes[i];
-		return null;
-	}`);
-      // The walks behind `getElementsByTagName` / `getElementsByClassName`: the same elements in the same order, no array per node.
+      // The same elements in the same order, no array per node.
       out = swap('elementChildren', out, `function getElementsByClassName(elm, classNames, foundElms) {
 	const children = elm.children;
 	for (let i = 0, ii = children.length; i < ii; i++) {
@@ -140,54 +113,31 @@ function $stencilrsRawAttributes(elm) {
     },
   },
   {
-    name: 'cssCache',
-    summary: "memoize the CSS rewrites a component's style goes through on first use in each render (`scopeCss`, `expandPartSelectors`): pure functions of the style text, but the runtime is rebuilt per render, so each one ran again for every render",
-    anchor: 'style = scopeCss(style, scopeId, true);',
-    apply: (code) => {
-      let out = code;
-      out = swap('cssCache', out, 'style = scopeCss(style, scopeId, true);', 'style = $stencilrsCssMemo("scope", scopeCss, style, scopeId);');
-      out = swap('cssCache', out, 'style = expandPartSelectors(style);', 'style = $stencilrsCssMemo("parts", expandPartSelectors, style);');
-      return (
-        out +
-        region(
-          'cssCache',
-          `// kind -> style text -> scopeId -> result. \`style\` is the same constant string every render, so the lookup hashes it once.
-const $stencilrsCssResults = new Map();
-function $stencilrsCssMemo(kind, fn, style, scopeId) {
-	if (typeof style !== "string") return scopeId === void 0 ? fn(style) : fn(style, scopeId, true);
-	let byStyle = $stencilrsCssResults.get(kind);
-	if (!byStyle) $stencilrsCssResults.set(kind, (byStyle = new Map()));
-	let byScope = byStyle.get(style);
-	if (!byScope) byStyle.set(style, (byScope = new Map()));
-	const key = scopeId === void 0 ? "" : scopeId;
-	let result = byScope.get(key);
-	if (result === void 0) byScope.set(key, (result = scopeId === void 0 ? fn(style) : fn(style, scopeId, true)));
-	return result;
-}`,
-        )
-      );
-    },
-  },
-  {
     name: 'idBase',
     summary: "the `idBase` render option: a render with `idBase: n` numbers its hydration ids (`s-id`, `c-id`, `o.`/`t.` annotations) from n, with counters of its own, instead of the process-wide ones that only ever grow. Renders without it are untouched",
-    anchor: '\tdoc[STENCIL_DOC_DATA] = docData;',
+    anchor: '\tdoc[STENCIL_DOC_DATA] = opts.fullDocument === false ? fragmentDocData : createDocData();',
     apply: (code) =>
       swap(
         'idBase',
         code,
-        '\tdoc[STENCIL_DOC_DATA] = docData;',
-        '\tdoc[STENCIL_DOC_DATA] = typeof opts.idBase === "number" ? { hostIds: opts.idBase, rootLevelIds: opts.idBase, staticComponents: new Set() } : docData;',
+        '\tdoc[STENCIL_DOC_DATA] = opts.fullDocument === false ? fragmentDocData : createDocData();',
+        '\tdoc[STENCIL_DOC_DATA] = typeof opts.idBase === "number" ? { hostIds: opts.idBase, rootLevelIds: opts.idBase, staticComponents: new Set() } : opts.fullDocument === false ? fragmentDocData : createDocData();',
       ),
   },
 ];
+
+/**
+ * Patches Stencil now does itself (5.0.0-rc.18, stenciljs/core#7062): `cssCache` became its `ssrCachedCss`. Their names
+ * are still accepted in a `runtimePatches` object, and do nothing.
+ */
+export const RETIRED_PATCHES = ['cssCache'];
 
 /** The patches an `runtimePatches` option selects: `true` or leaving it out is all of them, `false` none, an object opts out by name. */
 export const selectPatches = (option = true) => {
   if (option === true) return RUNTIME_PATCHES;
   if (option === false || option == null) return [];
   if (Array.isArray(option)) return option;
-  const known = new Set(RUNTIME_PATCHES.map((p) => p.name));
+  const known = new Set([...RUNTIME_PATCHES.map((p) => p.name), ...RETIRED_PATCHES]);
   for (const name of Object.keys(option)) if (!known.has(name)) throw new Error(`stencilrs ssr: unknown runtime patch "${name}" (known: ${[...known].join(', ')})`);
   return RUNTIME_PATCHES.filter((p) => option[p.name] !== false);
 };

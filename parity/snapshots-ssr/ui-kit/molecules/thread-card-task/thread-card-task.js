@@ -14,7 +14,8 @@ import PopThreadCardTaskStyle0 from "./ui-kit/molecules/thread-card-task/thread-
  */
 export class PopThreadCardTask {
     constructor(hostRef) {
-        __stencil_registerInstance(this, hostRef);
+        if (new.target === PopThreadCardTask)
+            __stencil_registerInstance(this, hostRef);
         this.popCardAction = __stencil_createEvent(this, "popCardAction", 7);
     }
     /** The validated card payload object (set as a PROPERTY, not an attribute). */
