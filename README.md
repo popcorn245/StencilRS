@@ -314,6 +314,15 @@ app.get('/', (req, res) => res.render('home', { user }));
   frozen into the cached page, and a per-user page inlined by the inner engine is a different key per user (it only fills the
   cache). Opt one render out with the `stencilCache: false` local. `engine.renderCache.stats()` and `.clear()` are there to
   watch and flush it. Outside Express: `createRenderCache(renderToString, opts)` from `@popcorn245/stencilrs/ssr`.
+- `shadowStyleLinks` (opt-in; `true` or `{ minUses, base, max, dir, store, preload }`): in declarative-shadow-DOM pages each shadow root repeats its
+  component's whole `<style>` (Ionic's list-50: 151 roots, 4 distinct sheets, 91% of its 1 MB page). With this option each root links a shared,
+  content-hashed file instead (`<link rel=stylesheet href=/c/x.<hash>.css sty-id=x>`; `sty-id` stays, so hydration is unchanged): list-50 goes from
+  1,014 KB to 110 KB (20.5 to 8.5 KB gzip) and the warm transfer from 20.6 to 7.9 KB, for about 0.1 ms of server time. Mount the sheets with
+  `app.use(engine.shadowStyles.base, engine.shadowStyles.middleware())`. `true` means `minUses: 3` (a sheet that starts fewer than 3 roots of the page stays inline),
+  so use it for lists and tables of one component repeated, and keep the threshold (or leave it off) for pages of many one-off components on slow networks.
+  It works through `renderCache`, islands and `engine.stream`. `style-src` must allow the sheets' origin; it is verified in Chromium only (Firefox and WebKit may
+  paint a component before its sheet arrives); and **a sheet must stay servable as long as any cached copy of a page links it** (`dir` keeps them across
+  evictions and restarts). Details, numbers and the store-lifetime rule: [docs/shadow-style-links.md](docs/shadow-style-links.md).
 - `compileCache` (default `true`): Node's on-disk compile cache (`module.enableCompileCache()`, Node 22.1+), switched on
   before the hydrate app loads, in this process and in each worker. The app is megabytes of JavaScript: on a warm cache
   its load went from about 30 ms to 13 ms in our container. `false` opts out, a string picks the cache directory, and

@@ -80,11 +80,29 @@ export interface StencilEngineOptions {
    */
   islands?: boolean | StencilIslandsOptions;
   /**
-   * Opt-in, experimental (docs/spike-dsd-styles.md): in declarative shadow DOM pages, replace the `<style>` that starts each shadow root by a
-   * `<link rel=stylesheet>` to a shared file named by content hash. Mount `engine.shadowStyles.middleware()` at `engine.shadowStyles.base`.
-   * `true` or `{ base, max, preload }`. Whole-page renders only (not islands); scoped pages are left as they are.
+   * Opt-in (docs/shadow-style-links.md): in declarative shadow DOM pages, replace the `<style>` that starts each shadow root by a
+   * `<link rel=stylesheet sty-id>` to a shared file named by content hash. **Mount `engine.shadowStyles.middleware()` at `engine.shadowStyles.base`** (the engine writes the links, the app serves the files).
+   * `true` means `{ minUses: 3 }`: a sheet that starts fewer than 3 shadow roots of the page stays inline, so a page of one-off components does not turn into many requests.
+   * Good for lists and tables of one component repeated (Ionic list-50: 1,014 to 110 KB, 20.5 to 8.5 KB gzip); `style-src` must allow the sheets' origin;
+   * only verified in Chromium (a flash of unstyled content in Firefox or WebKit is possible).
+   * Applies to whole-page renders (also through `renderCache`, which stores the rewritten page), to the assembled page of a view with islands, and to the chunks of `engine.stream`; scoped pages are left as they are.
    */
-  shadowStyleLinks?: boolean | { base?: string; max?: number; preload?: boolean; minUses?: number };
+  shadowStyleLinks?: boolean | StencilShadowStyleLinksOptions;
+}
+
+export interface StencilShadowStyleLinksOptions {
+  /** A sheet becomes a link only if it starts at least this many shadow roots of the page (default 3). `1` links every sheet. */
+  minUses?: number;
+  /** URL prefix of the sheets (default `/c/`); starts and ends with `/`. */
+  base?: string;
+  /** Sheets kept in memory (default 5000), least recently used first out. `engine.shadowStyles.stats().evictions` above zero in steady state means it is too small. */
+  max?: number;
+  /** Also write each sheet to this directory and serve from it what memory lacks: sheets then survive eviction, restarts and (on a shared volume) other instances. The setting for an app behind a CDN. */
+  dir?: string;
+  /** A store made with `createShadowStyleStore()`, to own its lifetime or share it. Then `base`, `max` and `dir` are options of that call (passing them here is a TypeError). */
+  store?: import('./ssr.js').ShadowStyleStore;
+  /** `true` or `'tags'`: a `<link rel=preload as=style>` per sheet in the `<head>`. `'header'`: a `Link` header (mount `engine.shadowStyleHeaders()`). `'both'`. Not applied to streamed island pages. Default false. */
+  preload?: boolean | 'tags' | 'header' | 'both';
 }
 
 export interface StencilIslandsOptions {
@@ -217,8 +235,10 @@ export interface StencilExpressEngine {
   stream(path: string, locals?: object, options?: StencilStreamOptions): AsyncGenerator<string, void, void>;
   /** The render cache of `renderCache`, or null: `clear()` and `stats()`. */
   renderCache: RenderCache | null;
-  /** The sheets of the `shadowStyleLinks` option, or null. */
+  /** The sheets of the `shadowStyleLinks` option, or null: mount `shadowStyles.middleware()` at `shadowStyles.base`. */
   shadowStyles: import('./ssr.js').ShadowStyleStore | null;
+  /** Express middleware for `shadowStyleLinks: { preload: 'header' | 'both' }`: pages rendered by `res.render` are sent with a `Link: <...>; rel=preload; as=style` header listing their sheets (at most 16). A no-op for other settings. */
+  shadowStyleHeaders(): (req: any, res: any, next: (err?: any) => void) => void;
   /** The per-island render cache (`islands.cache`), or null when the engine has no islands or `islands.cache` is false: `clear()` and `stats()`. */
   islandCache: RenderCache | null;
   /** Stops the workers; renders in flight or queued fail with `ESTENCIL_CLOSED`. */
