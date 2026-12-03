@@ -1,0 +1,145 @@
+# Shared stylesheets for declarative shadow DOM (`shadowStyleLinks`)
+
+A declarative-shadow-DOM page repeats each component's whole `<style>` inside every shadow root that uses it. Ionic's `list-50` has 151 roots
+and 4 distinct sheets, and 91% of its 1 MB of HTML is those copies. `shadowStyleLinks` replaces each root's leading
+`<style sty-id="x">...</style>` with `<link rel="stylesheet" href="/c/x.<hash>.css" sty-id="x">`, one cacheable file per distinct sheet that the
+engine serves itself. It is opt-in: without the option the output is byte for byte what it was. The measurements and the reasoning are in
+[spike-dsd-styles.md](spike-dsd-styles.md).
+
+```js
+import { stencilEngine } from '@popcorn245/stencilrs/express';
+
+const engine = stencilEngine({ hydrate: './dist/hydrate/index.js', shadowStyleLinks: true });
+app.engine('html', engine);
+app.use(engine.shadowStyles.base, engine.shadowStyles.middleware()); // serves /c/<id>.<hash>.css, immutable
+```
+
+The middleware is required: the engine writes the links, your app serves the files.
+
+## What you get
+
+`list-50` (Ionic 9, 151 shadow roots, the real page from `examples/ionic`), the page alone:
+
+| | HTML | gzip | requests for sheets |
+|---|---:|---:|---:|
+| today (inline `<style>`) | 1,014,174 B | 20.5 KB | 0 |
+| `minUses: 1` (every sheet linked) | 107,534 B | 7.9 KB | 4 |
+| `shadowStyleLinks: true` (`minUses: 3`) | 109,924 B | 8.5 KB | 3 |
+
+Warm transfer (HTML refetched, sheets cached) fell from 20.6 to 7.9 KB, cold from 26.8 to 19.3 KB (spike, h2). Parse, style recalc and memory in
+Chromium stayed inside noise: this is a bytes optimization, not a CPU one. If you compress responses, gzip already removes most of the repetition
+(that is why 1 MB becomes 20 KB), so the win is mostly the warm transfer, proxies and caches that hold the raw page, and servers that do not compress.
+
+Cost on the server: the rewrite is a handful of `indexOf` scans over the rendered string. On `list-50` (1 MB in) it takes about 0.1 ms
+(the regex pass of the prototype took 2.4 ms, 5.5 ms with a threshold), next to a render of about 30 ms. With `renderCache` it runs once per cached page.
+
+## When to use it
+
+- **Use it for lists, tables and grids of one component repeated** (feeds, product grids, admin tables, Ionic lists): many roots, few sheets.
+- **Do not use it, or keep the default threshold, for pages of many one-off components on a slow network.** Each linked sheet is a request, and a
+  section of the page is not painted until its sheet arrives. Ionic's kitchen-sink (74 roots, 31 distinct sheets) with every sheet linked
+  transferred 17% *more* on a cold load and its first complete view came 170 ms later on h2 (mobile profile; over HTTP/1.1, 700 ms). With a
+  threshold of 3 the same page links 7 sheets and its cold transfer fell 8%, warm 26%.
+- That is why `true` means `minUses: 3`: a sheet that starts fewer than 3 shadow roots of the page stays inline (no request, no wait).
+  `minUses: 1` links everything; `2` is for pages with pairs.
+
+## Options
+
+`shadowStyleLinks: true` or `{ minUses, base, max, dir, store, preload }`:
+
+| option | default | |
+|---|---|---|
+| `minUses` | `3` | a sheet becomes a link only if it starts at least this many shadow roots of the page; the others stay inline |
+| `base` | `'/c/'` | URL prefix of the sheets; starts and ends with `/` |
+| `max` | `5000` | sheets kept in memory (least recently *used* first out, see below) |
+| `dir` | none | also write each sheet to this directory and serve from it what memory no longer has |
+| `store` | a new one | a store you made with `createShadowStyleStore()`, to own its lifetime or share it between engines. Then `base`, `max` and `dir` are options of that call |
+| `preload` | `false` | `true` or `'tags'`: one `<link rel=preload as=style>` per sheet in the `<head>`. `'header'`: a `Link` header instead. `'both'` |
+
+`engine.shadowStyles` is the store (`null` without the option): `middleware()`, `base`, `get(file)`, `stats()`.
+Preload is a modest option: in the spike it did not change first paint, it only starts the requests a little earlier.
+
+### Where it applies
+
+| path | behaviour |
+|---|---|
+| whole-page render (`res.render`) | rewritten after the render |
+| `renderCache` | the cached page is the rewritten one (a hit costs nothing extra) and remembers its sheets, see below |
+| a view with islands (`res.render`) | the assembled page is rewritten as a whole, so `minUses` counts uses across all the islands and the shell. The islands' own renders and `islands.cache` hold what Stencil wrote |
+| `engine.stream` / `streamView`, islands | each chunk is rewritten as it is sent; uses are counted over the chunks so far, so the first roots of a sheet stay inline until it reaches `minUses`. `preload` tags and the `Link` header are a no-op here (the head and the headers are gone before the sheets are known) |
+| `engine.stream`, a view without islands | one chunk, rewritten like a whole page (preload tags work) |
+| `renderFragment`, warm-up renders | unchanged |
+| scoped rendering (`serializeShadowRoot: 'scoped'` or `false`) | nothing to rewrite, left as it is |
+
+Why a pass over the finished HTML and not part of the serializer: with Stencil 5.0.0-rc.18 and later the hydrate runner's own single-pass
+serializer writes the page (`ssr-serializer.js` is not patched in any more), the hydrate app is a prebuilt artifact running on worker threads
+(a store cannot be a render option there), and the island, stream and cache paths all work on the strings that come back. `<style sty-id>` that is not the
+first child of a `<template shadowrootmode>` (head styles, scoped styles, anything of yours) is never touched.
+
+## Store lifetime: the one rule
+
+A sheet's name has its content hash, so a page that links `/c/x.1a2b.css` is correct for as long as that file can be served. **The store must
+serve a file for as long as any copy of a page that links it can be used**: a page in your `renderCache`, in a CDN, in a browser's
+back/forward cache, in a crawler's index. A sheet missing from the store is a 404 and an unstyled component.
+
+What the engine does for you:
+
+- Every render that uses a sheet marks it recently used, and a `renderCache` hit does too (and puts it back if it had been evicted: the cached
+  page keeps the sheet's css). The cache holds at most `max` entries, so with the default `max: 5000` the store holds every sheet an app
+  of a few hundred components and a handful of deployments will ever produce. Distinct sheets only multiply if component CSS is generated
+  per request: do not combine this option with that.
+- `engine.shadowStyles.stats()` reports `{ sheets, max, evictions, written, restored, writeErrors }`. **`evictions` above zero in steady state means `max` is too small.**
+
+What it cannot do on its own, and the options for it:
+
+- **A restart, or a second instance behind a load balancer**, starts with an empty store, and a page cached downstream (CDN, browser) that links a sheet
+  this process has not rendered yet gets a 404. Give the store a `dir`: `shadowStyleLinks: { dir: '/var/cache/app/sheets' }` writes each sheet
+  once when it is first seen, serves from the directory what memory lacks, and with a shared volume covers every instance. This is the robust setting
+  for a deployed app behind a cache.
+- **Short-lived cached pages only** (`Cache-Control` of minutes, the default for dynamic pages): the in-memory store is enough.
+- **Own it yourself**: `const store = createShadowStyleStore({ dir, max: 20000 })`, pass `shadowStyleLinks: { store }`, mount `store.middleware()`; you can warm it
+  by rendering your pages at startup (`warmup` does not go through the rewrite; a request does).
+
+The sheets are served `public, max-age=31536000, immutable`. Old deployments' sheets are not removed from `dir`; clear the directory when you deploy if size matters.
+
+## Preload header
+
+```js
+const engine = stencilEngine({ hydrate, shadowStyleLinks: { preload: 'header' } });
+app.use(engine.shadowStyleHeaders());           // before the routes
+app.use(engine.shadowStyles.base, engine.shadowStyles.middleware());
+```
+
+A `res.render` of a page that links sheets then sends `Link: </c/x.<hash>.css>; rel=preload; as=style, ...` (at most 16 sheets). The engine cannot see
+`res`, so it leaves the list in `res.locals` and the middleware adds the header when the page is sent; a response that bypasses `res.send` gets none.
+
+## Hydration
+
+Stencil's client finds the server's style by `sty-id` (`shadowRoot.querySelector('[sty-id="x"]')`), adopts its own constructable sheet and
+removes the element. The link keeps `sty-id`, so hydration is unchanged: the tests hydrate linked pages in Chromium (whole page, cached, islands, and
+streamed in order and out of order), with every server node adopted, no errors, and the click handlers working. The client does not remove the server's
+`<link>` any sooner than it removes today's `<style>` (it stays in the root; same as inline).
+
+## Caveats
+
+- **Content Security Policy.** `style-src` must allow the origin the sheets are served from (`'self'` when `base` is on your origin). Inline `<style>`
+  needs `'unsafe-inline'` or a nonce; links do not, so enabling this can let you tighten the policy for the shadow styles.
+- **Firefox and WebKit are unverified.** Only Chromium was tested. In Chromium a `<link rel=stylesheet>` in a shadow root holds back the content
+  after it until the sheet arrives, so there is no flash of unstyled content (checked with sheets served 1.2 s late). The HTML Standard only
+  makes parser-inserted links in `<head>` render-blocking; a link in a shadow root in `<body>` is not blocking per spec, so another engine may paint
+  the component before its sheet arrives: a possible flash of unstyled content. Test your pages there before turning it on; `minUses` and keeping
+  above-the-fold roots inline limit the exposure.
+- The sheets are one request each (h2/h3 make that cheap; HTTP/1.1 makes 30 of them expensive).
+- The Stencil client keeps the sheet twice in memory after hydration (the link's and the adopted one), as it does with the inline style.
+- `dir` writes synchronously, once per distinct sheet, on the render that first sees it.
+
+## Outside Express
+
+```js
+import { createShadowStyleStore, externalizeShadowStyles } from '@popcorn245/stencilrs/ssr';
+
+const store = createShadowStyleStore({ base: '/c/', dir: './sheets' });
+const { html, files, sheets } = externalizeShadowStyles(result.html, store, { minUses: 3, preload: false });
+```
+
+`seen` (a `Map` you keep across the pieces of one page) counts uses across pieces, which is what the streaming responder does.
