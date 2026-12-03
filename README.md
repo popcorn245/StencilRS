@@ -88,6 +88,11 @@ DOM-free renderer; `createRenderer(entry, { renderer: 'string' })` (`@popcorn245
 a 500-card page in about 3 to 5 ms instead of 90 to 130, byte-identical, and renders any page it cannot reproduce with
 happy-dom ([docs/runtime.md](docs/runtime.md)). Off by default.
 
+`createRenderer(entry, { lazyDefine: 'wake' })` (both renderers) holds back `customElements.define` for resumed tags whose
+instances all wait: mobile load JS on the 500-card page goes from 23 to 11 ms, and the first click costs 8 ms more. It deviates
+from the web platform (`:defined`, `whenDefined`, methods before the first wake): the list is in
+[docs/runtime.md](docs/runtime.md#lazy-define-lazydefine-wake-opt-in-deviates-from-the-web-platform). Off by default.
+
 ### Type declarations for a library
 
 `stencilrs({ dts: true })` writes `components.d.ts` beside the build output, as `stencil build`'s

@@ -20,13 +20,21 @@ export declare function createRenderer(
     settleRounds?: number;
     /** Write each component's state so components resume without rendering on load (default true). */
     resumable?: boolean;
-    /** Experimental (docs/spike-lazy-define.md): hold back `customElements.define` for tags whose instances all wait. */
+    /**
+     * Opt-in, deviates from the web platform: do not define (`customElements.define`) the tags whose instances all wait
+     * on a resumed page until an event, a render, a method call (`componentOnReady`, `forceUpdate`, a public method) or
+     * app code connecting a new element needs them. `'wake'` is the recommended mode: mobile load JS on the 500-card page
+     * 23 to 11 ms, the first click +8 ms. `'idle'` defines one held-back tag per idle task: it moves the work and removes
+     * none, so prefer `'wake'`. `:defined` stays false, and `whenDefined` pending, until a tag wakes; a `<style>` in the page
+     * that uses `:defined` makes the server warn once (stylesheets loaded by `<link>` are not checked). Needs `resumable`.
+     * See docs/runtime.md, "Lazy define".
+     */
     lazyDefine?: 'wake' | 'idle' | null;
     /** `renderer: 'string'`: called with the reason, for each page rendered by the happy-dom renderer instead. */
     onFallback?: (reason: string, html: string) => void;
   },
 ): Promise<
-  ((html: string, options?: { resumable?: boolean; lazyDefine?: 'wake' | 'idle' | null }) => Promise<string>) & {
+  ((html: string, options?: { resumable?: boolean; /** Per render, see `lazyDefine` above. */ lazyDefine?: 'wake' | 'idle' | null }) => Promise<string>) & {
     /** `renderer: 'string'`: how many pages fell back to the happy-dom renderer, and why the last one did. */
     fallbacks?: number;
     lastFallback?: string | null;

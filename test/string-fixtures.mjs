@@ -598,6 +598,8 @@ export const PAGES = [
   ['styles of several components in a shadow root', '<x-twostyles></x-twostyles>'],
   ['string keys, a component per entry', '<x-strkey></x-strkey>'],
   ['a component with state and a click handler', '<x-click></x-click>'],
+  ['lazyDefine wake: a waiting tag is listed in lt', '<x-click></x-click>', { lazyDefine: 'wake' }],
+  ['lazyDefine idle, with a :defined rule in the page', '<style>x-click:not(:defined){visibility:hidden}</style><x-click></x-click>', { lazyDefine: 'idle' }],
   // Fallbacks
   ['FALLBACK style set by a parent and by <Host>', '<x-hostusestyle></x-hostusestyle>', undefined, 'style set by'],
   ['FALLBACK scoped <slot>', '<ssr-card heading="Hi"><b slot="title">T</b>body</ssr-card>', undefined, 'slot'],

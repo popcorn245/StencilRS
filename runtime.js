@@ -1089,6 +1089,8 @@ const ensureDefined = (tag) => {
   const Cstr = pending.get(tag);
   if (Cstr) {
     pending.delete(tag);
+    unshim(tag);
+    if (!pending.size) watchAdded(false);
     customElements.define(tag, Cstr);
   }
 };
@@ -1103,8 +1105,97 @@ const defineIdle = () => {
   const later = (fn) => (globalThis.scheduler?.postTask ? scheduler.postTask(fn, { priority: 'background' }) : globalThis.requestIdleCallback ? requestIdleCallback(fn) : setTimeout(fn));
   later(run);
 };
+// What a held-back tag's instances can't do yet: its methods. `componentOnReady` and the public methods
+// of the class (`@Method`s are plain methods) are installed on HTMLElement.prototype as accessors that
+// return a forwarder only for an element of a pending tag and are `undefined` for every other element, as
+// before. Calling one defines the tag, upgrades the element (a detached one isn't upgraded by define) and
+// calls the real method. Once the tag is defined the real method shadows the accessor, which is removed
+// when no pending tag has that name. `forceUpdate(el)` doesn't need one: it defines the tag itself.
+const shimmed = new Map(); // method name -> tags that hold it back
+const NOT_API = /^(constructor|render|(dis)?connectedCallback|adoptedCallback|attributeChangedCallback|form\w*Callback|component(Will|Did)\w+|componentShouldUpdate|_.*)$/;
+const upgrade = (el, name) => {
+  ensureDefined(el.localName);
+  customElements.upgrade(el);
+  if (typeof el[name] !== 'function') throw new TypeError(`${el.localName}.${name} is not a function`);
+};
+const methodsOf = (Cstr, meta) => {
+  // The compiler names the `@Method`s; a hand-written component (no `methods`) gets its public-looking ones.
+  if (meta.methods) return ['componentOnReady', ...meta.methods];
+  const own = new Set(meta.names);
+  for (const [, m] of meta.listeners) own.add(m);
+  for (const k in meta.watchers) for (const m of meta.watchers[k]) own.add(m);
+  const names = ['componentOnReady'];
+  for (const [k, d] of Object.entries(Object.getOwnPropertyDescriptors(Cstr.prototype))) if (typeof d.value === 'function' && !own.has(k) && !NOT_API.test(k) && !(k in HTMLElement.prototype)) names.push(k);
+  return names;
+};
+const shim = (tag, names) => {
+  for (const name of names) {
+    let tags = shimmed.get(name);
+    if (!tags) {
+      shimmed.set(name, (tags = new Set()));
+      const call = function (...args) {
+        upgrade(this, name);
+        return this[name](...args);
+      };
+      Object.defineProperty(HTMLElement.prototype, name, {
+        configurable: true,
+        get() {
+          return shimmed.get(name)?.has(this.localName) ? call : undefined;
+        },
+        // A value assigned to a not yet upgraded element is its own, as on any plain element.
+        set(value) {
+          Object.defineProperty(this, name, { value, writable: true, configurable: true, enumerable: true });
+        },
+      });
+    }
+    tags.add(tag);
+  }
+};
+const unshim = (tag) => {
+  for (const [name, tags] of shimmed)
+    if (tags.delete(tag) && !tags.size) {
+      shimmed.delete(name);
+      delete HTMLElement.prototype[name];
+    }
+};
+// Elements app code creates (`createElement`, `innerHTML`, `importNode`, a framework) don't go through the
+// runtime's templates, so nothing would define their tag. While any tag is held back, one observer on the
+// document defines the tag of an element that gets connected (a microtask later: not synchronously, but
+// before the next task, and before paint); it is disconnected when nothing is held back. Elements inside
+// a shadow root of another component's render are the runtime's own and are handled by `prepare`.
+let observer = null, watching = false;
+const wokenBy = (nodes) => {
+  for (const n of nodes) {
+    if (n.nodeType !== 1) continue;
+    if (pending.has(n.localName)) ensureDefined(n.localName);
+    // One selector of every tag still held back, read again after each define.
+    while (pending.size) {
+      const el = n.querySelector([...pending.keys()].join(','));
+      if (!el) break;
+      ensureDefined(el.localName);
+    }
+  }
+};
+const watchAdded = (on) => {
+  watching = on;
+  if (!on) {
+    observer?.disconnect();
+    observer = null;
+    return;
+  }
+  const start = () => {
+    if (!watching || observer) return;
+    observer = new MutationObserver((records) => {
+      for (const r of records) wokenBy(r.addedNodes);
+    });
+    observer.observe(document, { childList: true, subtree: true });
+  };
+  // Not while the parser is still adding the server's own instances (they are not new).
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start, { once: true });
+  else start();
+};
 /** True when the tag was held back: see above. */
-const deferDefine = (Cstr, tag) => {
+const deferDefine = (Cstr, tag, meta) => {
   if (SERVER) return false;
   if (lazyMode === undefined) {
     // `lt`: the tags the server found no instance of that hydrates on load.
@@ -1116,6 +1207,8 @@ const deferDefine = (Cstr, tag) => {
   hasState(); // takes over from the inline catcher (events replay once the tag is defined)
   delegate();
   pending.set(tag, Cstr);
+  shim(tag, methodsOf(Cstr, meta));
+  if (!watching) watchAdded(true);
   if (lazyMode === 'idle' && pending.size === 1) defineIdle();
   return true;
 };
@@ -1549,7 +1642,10 @@ export const readTask = (cb) => requestAnimationFrame(cb);
 export const getAssetPath = (path) => new URL(path, assetPath ? new URL(assetPath, document.baseURI) : document.baseURI).href;
 
 /** Re-render a component (Stencil's `forceUpdate`). */
-export const forceUpdate = (el) => el.__schedule?.();
+export const forceUpdate = (el) => {
+  if (F_RESUME && pending.size) ensureDefined(el.localName); // a held-back tag: define it, which upgrades the element
+  el.__schedule?.();
+};
 
 /**
  * Register a compiled component. `meta.members` is `{ name: [flags, attribute?] }`, `watchers`
@@ -1624,7 +1720,7 @@ export const define = (Cstr, meta, register = true) => {
   }
   Object.defineProperty(Cstr, '__meta', { value: meta });
   Object.defineProperty(Cstr, 'observedAttributes', { value: Object.keys(meta.attrs) });
-  if (register && !existing && !(F_RESUME && deferDefine(Cstr, meta.tag))) customElements.define(meta.tag, Cstr);
+  if (register && !existing && !(F_RESUME && deferDefine(Cstr, meta.tag, meta))) customElements.define(meta.tag, Cstr);
 };
 
 // Hot reload lives in runtime-hot.js, which the Vite plugin imports in dev only.
