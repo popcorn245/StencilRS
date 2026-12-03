@@ -1,17 +1,27 @@
 // Opt-in: declarative shadow DOM output with each shadow root's `<style>` replaced by a `<link rel="stylesheet">` to a
-// shared, cacheable file (docs/spike-dsd-styles.md). Standards-only: `<link rel=stylesheet>` is valid inside a shadow root
-// in every evergreen browser, and the file is fetched and parsed once per URL however many roots use it.
+// shared, cacheable file (docs/shadow-style-links.md, docs/spike-dsd-styles.md). Standards-only: `<link rel=stylesheet>` is valid inside
+// a shadow root in every evergreen browser, and the file is fetched and parsed once per URL however many roots use it.
 //
 //   import { createShadowStyleStore, externalizeShadowStyles } from '@popcorn245/stencilrs/ssr';
 //   const store = createShadowStyleStore({ base: '/c/' });
-//   const { html } = externalizeShadowStyles(result.html, store);   // <style sty-id="x">..</style>  ->  <link rel=stylesheet href=/c/x.<hash>.css sty-id=x>
-//   app.use(store.base, store.middleware());                       // serves the sheets, `immutable` (the name has the content hash)
+//   const { html } = externalizeShadowStyles(result.html, store, { minUses: 3 });   // <style sty-id="x">..</style>  ->  <link rel=stylesheet href=/c/x.<hash>.css sty-id=x>
+//   app.use(store.base, store.middleware());                                        // serves the sheets, `immutable` (the name has the content hash)
 //
 // `sty-id` stays on the link so Stencil's client finds the element where it looks for the server's `<style>`
 // (`querySelector('[sty-id=...]')`), adopts its own constructable sheet and removes the element.
 // Only the styles that are the leading children of a `<template shadowrootmode>` are touched: `<style sty-id>` in `<head>`
 // (scoped components, global styles) and any other style stay inline. With `preload`, the head gets one
 // `<link rel=preload as=style>` per sheet used (measured: it does not change first paint, it moves requests earlier).
+//
+// Why this is a pass over the finished HTML and not part of the serializer: with Stencil 5.0.0-rc.18 and later the hydrate runner's own
+// single-pass serializer is what writes the page (ssr-serializer.js is not patched in), the hydrate app is a prebuilt artifact that runs
+// on worker threads (a store is not something a render option can carry there), and the island, streaming and render-cache paths all
+// work on the strings that come back. The pass is a few `indexOf` scans (about 1 ms for a 1 MB page, docs/shadow-style-links.md).
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+/** What `stencilEngine({ shadowStyleLinks: true })` uses: `minUses` 3 (a sheet that starts fewer roots stays inline), `max` 5000 sheets. */
+export const SHADOW_STYLE_DEFAULTS = { base: '/c/', max: 5000, minUses: 3 };
 
 // FNV-1a over UTF-16 code units, 32 bit, plus the length: a cache-busting name, not a security boundary.
 const hash = (s) => {
@@ -23,60 +33,147 @@ const hash = (s) => {
   return h.toString(16).padStart(8, '0') + s.length.toString(16);
 };
 
-const ROOT = /(<template shadowrootmode="[a-z]+"[^>]*>)((?:<style sty-id="[^"]+">[^]*?<\/style>)+)/g;
-const STYLE = /<style sty-id="([^"]+)">([^]*?)<\/style>/g;
 const SAFE_ID = /^[A-Za-z0-9_.-]+$/;
+const SAFE_FILE = /^[A-Za-z0-9_.-]+\.css$/;
+const OPEN = '<template shadowrootmode="';
+const STYLE_OPEN = '<style sty-id="';
+const STYLE_CLOSE = '</style>';
 
-/** @param {{ base?: string, max?: number }} [options] `base`: URL prefix of the sheets (default `/c/`). `max`: most sheets kept (default 5000; the oldest go first). */
-export const createShadowStyleStore = ({ base = '/c/', max = 5000 } = {}) => {
+/**
+ * @param {{ base?: string, max?: number, dir?: string }} [options] `base`: URL prefix of the sheets (default `/c/`).
+ * `max`: most sheets kept in memory (default 5000). Every render that uses a sheet marks it recently used, and the least recently used goes first.
+ * `dir`: also write each new sheet to this directory and serve from it what memory no longer has, so a sheet outlives eviction, a restart, and (on a shared volume) another instance
+ */
+export const createShadowStyleStore = ({ base = SHADOW_STYLE_DEFAULTS.base, max = SHADOW_STYLE_DEFAULTS.max, dir } = {}) => {
   if (!base.startsWith('/') || !base.endsWith('/')) throw new TypeError('createShadowStyleStore: `base` must start and end with "/"');
-  const sheets = new Map(); // file name -> css
+  if (!(max >= 1)) throw new TypeError('createShadowStyleStore: `max` must be at least 1');
+  const sheets = new Map(); // file name -> css, least recently used first
+  const memo = new Map(); // sty-id -> { css, file }: the last sheet of each id, so a repeat costs a string compare, not a hash
+  const counts = { evictions: 0, written: 0, restored: 0, writeErrors: 0 };
+  if (dir) mkdirSync(dir, { recursive: true });
+  const persist = (file, css) => {
+    if (!dir) return;
+    try {
+      writeFileSync(join(dir, file), css, { flag: 'wx' }); // content-addressed: an existing file is the same bytes
+      counts.written++;
+    } catch (e) {
+      if (e.code !== 'EEXIST') counts.writeErrors++; // memory still serves it; `stats().writeErrors` says the disk did not
+    }
+  };
+  const put = (file, css) => {
+    sheets.set(file, css);
+    while (sheets.size > max) {
+      sheets.delete(sheets.keys().next().value);
+      counts.evictions++;
+    }
+  };
+  /** Adds a sheet (or marks it recently used) and returns its file name. */
   const add = (id, css) => {
-    const file = `${SAFE_ID.test(id) ? id : 'x'}.${hash(css)}.css`;
-    if (!sheets.has(file)) {
+    const m = memo.get(id);
+    let file;
+    if (m !== undefined && m.css === css) file = m.file;
+    else {
+      file = `${SAFE_ID.test(id) ? id : 'x'}.${hash(css)}.css`;
+      memo.set(id, { css, file });
+    }
+    if (sheets.has(file)) {
+      sheets.delete(file); // re-insert: most recent last
       sheets.set(file, css);
-      if (sheets.size > max) sheets.delete(sheets.keys().next().value);
+    } else {
+      put(file, css);
+      persist(file, css);
     }
     return file;
   };
+  /** The css of a file: from memory, else from `dir`. */
+  const get = (file) => {
+    const css = sheets.get(file);
+    if (css !== undefined || !dir || !SAFE_FILE.test(file)) return css;
+    try {
+      const text = readFileSync(join(dir, file), 'utf8');
+      counts.restored++;
+      put(file, text);
+      return text;
+    } catch {
+      return undefined;
+    }
+  };
   /** Connect/Express middleware, mounted at `base`: `app.use(store.base, store.middleware())`. */
   const middleware = () => (req, res, next) => {
-    const css = sheets.get(decodeURIComponent((req.url ?? '').split('?')[0].replace(/^\//, '')));
+    let file;
+    try {
+      file = decodeURIComponent((req.url ?? '').split('?')[0].replace(/^\//, ''));
+    } catch {
+      file = '';
+    }
+    const css = get(file);
     if (css === undefined) return next ? next() : res.writeHead(404).end();
     res.writeHead(200, { 'content-type': 'text/css; charset=utf-8', 'cache-control': 'public, max-age=31536000, immutable' }).end(css);
   };
-  return { base, sheets, add, get: (file) => sheets.get(file), middleware };
+  return { base, sheets, add, get, middleware, stats: () => ({ sheets: sheets.size, max, ...counts }) };
 };
 
 /**
  * @param {string} html a rendered document or fragment (declarative shadow DOM)
  * @param {ReturnType<typeof createShadowStyleStore>} store
- * @param {{ preload?: boolean, minUses?: number }} [options] `minUses` (default 1): only a sheet that starts at least this many shadow roots of the page becomes a link; the others stay inline (no request, no wait for them). 2 or 3 suits pages of many one-off components
- * @returns {{ html: string, files: string[] }} `files`: the sheets the page links, in first-use order
+ * @param {{ preload?: boolean, minUses?: number, seen?: Map }} [options] `minUses` (default 1 here, 3 in `stencilEngine`): only a sheet that starts at least this many shadow roots of the page becomes a link; the others stay inline (no request, no wait for them). 2 or 3 suits pages of many one-off components.
+ * `seen`: for a page written in pieces (a stream), pass the same `Map` for each piece: the uses are counted across them (the roots before the one that reaches `minUses` stay inline)
+ * @returns {{ html: string, files: string[], sheets: { id: string, css: string, file: string }[] }} `files`: the sheets the page links, in first-use order. `sheets`: the same with their css (to re-add them to a store, see `stencilEngine`'s cached pages)
  */
-export const externalizeShadowStyles = (html, store, { preload = false, minUses = 1 } = {}) => {
-  const used = new Set();
-  let counts = null;
-  if (minUses > 1) {
-    counts = new Map();
-    for (const [, , styles] of html.matchAll(ROOT)) for (const [, id, css] of styles.matchAll(STYLE)) counts.set(id + css, (counts.get(id + css) ?? 0) + 1);
+export const externalizeShadowStyles = (html, store, { preload = false, minUses = 1, seen = new Map() } = {}) => {
+  // 1. Find the roots whose first children are `<style sty-id>`, and group the styles by (id, css).
+  let roots = null; // [from, to, item...]: the run of styles starting at `from`, each item { start, end, group }
+  let at = html.indexOf(OPEN);
+  while (at !== -1) {
+    const tagEnd = html.indexOf('>', at);
+    if (tagEnd === -1) break;
+    let pos = tagEnd + 1;
+    let items = null;
+    while (html.startsWith(STYLE_OPEN, pos)) {
+      const idFrom = pos + STYLE_OPEN.length;
+      const quote = html.indexOf('"', idFrom);
+      if (quote <= idFrom || html.charCodeAt(quote + 1) !== 62) break; // `sty-id="<id>">` exactly, as the serializer writes it
+      const cssEnd = html.indexOf(STYLE_CLOSE, quote + 2);
+      if (cssEnd === -1) break;
+      const id = html.slice(idFrom, quote);
+      const css = html.slice(quote + 2, cssEnd);
+      let list = seen.get(id);
+      if (list === undefined) seen.set(id, (list = []));
+      let group = list.find((g) => g.css === css);
+      if (group === undefined) list.push((group = { id, css, uses: 0, file: null }));
+      group.uses++;
+      const end = cssEnd + STYLE_CLOSE.length;
+      (items ??= []).push({ start: pos, end, group });
+      pos = end;
+    }
+    if (items !== null) (roots ??= []).push({ from: items[0].start, items });
+    at = html.indexOf(OPEN, pos);
   }
-  let out = html.replace(ROOT, (_, open, styles) => {
-    let links = '';
-    for (const [whole, id, css] of styles.matchAll(STYLE)) {
-      if (counts && counts.get(id + css) < minUses) {
-        links += whole;
+  if (roots === null) return { html, files: [], sheets: [] };
+
+  // 2. Write each root's styles as links (or leave them), and record which sheets the page uses.
+  const used = new Map(); // file -> { id, css, file }
+  let out = '';
+  let last = 0;
+  for (const { from, items } of roots) {
+    out += html.slice(last, from);
+    for (const { start, end, group } of items) {
+      if (group.uses < minUses) {
+        out += html.slice(start, end);
         continue;
       }
-      const file = store.add(id, css);
-      used.add(file);
-      links += `<link rel="stylesheet" href="${store.base}${file}" sty-id="${id}">`;
+      group.file = store.add(group.id, group.css); // per piece: marks the sheet recently used again, and re-adds one that was evicted
+      if (!used.has(group.file)) used.set(group.file, { id: group.id, css: group.css, file: group.file });
+      out += `<link rel="stylesheet" href="${store.base}${group.file}" sty-id="${group.id}">`;
     }
-    return open + links;
-  });
-  if (preload && used.size > 0 && out.includes('</head>')) {
-    const tags = [...used].map((f) => `<link rel="preload" as="style" href="${store.base}${f}">`).join('');
-    out = out.replace('</head>', tags + '</head>');
+    last = items[items.length - 1].end;
   }
-  return { html: out, files: [...used] };
+  out += html.slice(last);
+  const sheets = [...used.values()];
+  const files = sheets.map((s) => s.file);
+  if (preload && files.length > 0) {
+    const head = out.indexOf('</head>');
+    if (head !== -1) out = out.slice(0, head) + files.map((f) => `<link rel="preload" as="style" href="${store.base}${f}">`).join('') + out.slice(head);
+  }
+  return { html: out, files, sheets };
 };

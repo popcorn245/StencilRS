@@ -217,7 +217,7 @@ async function servePage(browser, html) {
     return route.fulfill({ contentType: 'text/javascript', body: files[path] ?? '' });
   });
   await page.goto('http://rs.test/');
-  const define = () => page.evaluate(() => Promise.all(['/ssr-badge.js', '/ssr-card.js', '/ssr-list.js', '/ssr-shop.js', '/ssr-live.js', '/ssr-deco.js'].map((f) => import(f))));
+  const define = () => page.evaluate(() => Promise.all(['/ssr-badge.js', '/ssr-card.js', '/ssr-list.js', '/ssr-shop.js', '/ssr-live.js', '/ssr-deco.js', '/ssr-gauge.js'].map((f) => import(f))));
   const tick = () => page.evaluate(() => new Promise((r) => setTimeout(r, 20)));
   return { page, errors, define, tick };
 }
@@ -329,6 +329,113 @@ test('client: lazy define (idle) defines the held-back tags when the browser is 
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();
+  }
+});
+
+test('client: lazy define (wake): componentOnReady, forceUpdate and @Methods on a held-back element define the tag and forward', chromiumOnly, async () => {
+  const browser = await chromium.launch();
+  try {
+    const { page, errors, define } = await servePage(browser, await render('<ssr-gauge></ssr-gauge><ssr-gauge></ssr-gauge><div id="plain"></div>', { lazyDefine: 'wake' }));
+    await define();
+    const state = () => page.evaluate(() => ({ defined: !!customElements.get('ssr-gauge'), shim: Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'bump') !== undefined }));
+    assert.deepEqual(await state(), { defined: false, shim: true });
+    // The shim exists only for the held-back tag: other elements see what they saw before.
+    assert.deepEqual(await page.evaluate(() => [typeof document.querySelector('#plain').bump, typeof document.querySelector('ssr-gauge').bump, document.querySelector('#plain').componentOnReady]), ['undefined', 'function', undefined]);
+    assert.equal(await page.evaluate(() => { const d = document.querySelector('#plain'); d.bump = 5; return d.bump; }), 5); // assignment is an own property, as on any element
+    // A public method: defines the tag, upgrades, forwards and returns the method's result.
+    assert.equal(await page.evaluate(() => document.querySelectorAll('ssr-gauge')[1].bump(3)), 3);
+    assert.deepEqual(await state(), { defined: true, shim: false });
+    assert.equal(await page.evaluate(() => document.querySelectorAll('ssr-gauge')[1].textContent), '3');
+    assert.equal(await page.evaluate(() => document.querySelectorAll('ssr-gauge')[0].textContent), '0');
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser.close();
+  }
+  const b2 = await chromium.launch();
+  try {
+    // componentOnReady resolves after the upgrade, with the element.
+    const { page, errors, define } = await servePage(b2, await render('<ssr-gauge></ssr-gauge>', { lazyDefine: 'wake' }));
+    await define();
+    assert.equal(await page.evaluate(async () => { const el = document.querySelector('ssr-gauge'); const r = await el.componentOnReady(); return r === el && !!customElements.get('ssr-gauge'); }), true);
+    assert.deepEqual(errors, []);
+    // forceUpdate of a held-back element defines the tag.
+    const p2 = await servePage(b2, await render('<ssr-gauge></ssr-gauge>', { lazyDefine: 'wake' }));
+    await p2.define();
+    assert.equal(await p2.page.evaluate(async () => { const { forceUpdate } = await import('/runtime.js'); forceUpdate(document.querySelector('ssr-gauge')); return !!customElements.get('ssr-gauge'); }), true);
+    assert.deepEqual(p2.errors, []);
+  } finally {
+    await b2.close();
+  }
+});
+
+test('client: lazy define (wake): an instance created by app code is upgraded, and the observer goes away when nothing is held back', chromiumOnly, async () => {
+  const browser = await chromium.launch();
+  try {
+    const { page, errors, define, tick } = await servePage(browser, await render('<ssr-gauge></ssr-gauge>', { lazyDefine: 'wake' }));
+    await page.evaluate(() => {
+      window.mo = 0;
+      const Orig = MutationObserver;
+      window.MutationObserver = class extends Orig { constructor(cb) { super(cb); window.mo++; window.last = this; const d = this.disconnect; this.disconnect = () => { window.mo--; return d.call(this); }; } };
+    });
+    await define();
+    assert.equal(await page.evaluate(() => window.mo), 1);
+    // innerHTML, createElement + append, importNode: none goes through the runtime's templates.
+    await page.evaluate(() => {
+      const el = document.createElement('ssr-gauge');
+      el.id = 'made';
+      document.body.append(el);
+    });
+    await tick();
+    assert.deepEqual(await page.evaluate(() => ({ defined: !!customElements.get('ssr-gauge'), up: document.querySelector('#made').matches(':defined'), mo: window.mo })), { defined: true, up: true, mo: 0 });
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser.close();
+  }
+  const b2 = await chromium.launch();
+  try {
+    // A subtree inserted as HTML, with the tag deep inside; and an element the page moves is not a reason to wait.
+    const { page, errors, define, tick } = await servePage(b2, await render('<ssr-gauge></ssr-gauge>', { lazyDefine: 'wake' }));
+    await define();
+    await page.evaluate(() => { const d = document.createElement('div'); d.innerHTML = '<p><ssr-gauge id="deep"></ssr-gauge></p>'; document.body.append(d); });
+    await tick();
+    assert.equal(await page.evaluate(() => document.querySelector('#deep').matches(':defined') && !!document.querySelector('#deep button')), true);
+    assert.deepEqual(errors, []);
+  } finally {
+    await b2.close();
+  }
+});
+
+test('client: lazy define (wake): the server instances present at load are not new elements', chromiumOnly, async () => {
+  const browser = await chromium.launch();
+  try {
+    const { page, errors, define, tick } = await servePage(browser, await render('<ssr-gauge></ssr-gauge>', { lazyDefine: 'wake' }));
+    await define();
+    await tick();
+    assert.equal(await page.evaluate(() => !!customElements.get('ssr-gauge')), false);
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser.close();
+  }
+});
+
+test('server: lazyDefine warns once when a <style> in the page uses :defined (both renderers)', async () => {
+  const warnings = [];
+  const orig = console.warn;
+  console.warn = (m) => warnings.push(m);
+  const key = Symbol.for('stencilrs.lazyDefine.definedWarned');
+  try {
+    delete globalThis[key];
+    const page = '<style>ssr-card:not(:defined){visibility:hidden}</style><ssr-badge></ssr-badge>';
+    await render(page, { lazyDefine: null });
+    await render('<ssr-badge></ssr-badge>', { lazyDefine: 'wake' });
+    assert.equal(warnings.length, 0); // no option, or no :defined
+    await render(page, { lazyDefine: 'wake' });
+    await render(page, { lazyDefine: 'wake' });
+    assert.equal(warnings.length, 1);
+    assert.match(warnings[0], /lazyDefine .*:defined/);
+  } finally {
+    console.warn = orig;
+    delete globalThis[key];
   }
 });
 

@@ -95,13 +95,31 @@ export function createRenderCache(renderToString: (html: string, options?: any) 
 
 export interface ShadowStyleStore {
   base: string;
+  /** The sheets in memory, file name to css, least recently used first. */
   sheets: Map<string, string>;
+  /** Adds a sheet (or marks it recently used) and returns its file name, `<id>.<content hash>.css`. */
   add(id: string, css: string): string;
+  /** The css of a file: from memory, else from `dir`. */
   get(file: string): string | undefined;
   /** Connect/Express middleware serving the sheets (`immutable`), mounted at `base`. */
   middleware(): (req: { url?: string }, res: any, next?: () => void) => void;
+  stats(): { sheets: number; max: number; evictions: number; written: number; restored: number; writeErrors: number };
 }
-/** Opt-in: a store of the shared sheets that `externalizeShadowStyles` links to. `base` (default `/c/`) starts and ends with `/`; `max` sheets are kept (default 5000). */
-export function createShadowStyleStore(options?: { base?: string; max?: number }): ShadowStyleStore;
-/** Replaces the `<style sty-id>` that start each declarative shadow root by `<link rel=stylesheet sty-id>` to a file of the store. `preload` adds `<link rel=preload as=style>` to the head. */
-export function externalizeShadowStyles(html: string, store: ShadowStyleStore, options?: { preload?: boolean; minUses?: number }): { html: string; files: string[] };
+/** What `stencilEngine({ shadowStyleLinks: true })` uses. */
+export const SHADOW_STYLE_DEFAULTS: { base: string; max: number; minUses: number };
+/**
+ * Opt-in: a store of the shared sheets that `externalizeShadowStyles` links to (docs/shadow-style-links.md).
+ * `base` (default `/c/`) starts and ends with `/`. `max` (default 5000) sheets are kept in memory, the least recently used going first; every render that uses a sheet marks it used.
+ * `dir`: also write each new sheet to this directory and serve from it what memory no longer has, so a sheet survives eviction, a restart and (on a shared volume) another instance.
+ */
+export function createShadowStyleStore(options?: { base?: string; max?: number; dir?: string }): ShadowStyleStore;
+/**
+ * Replaces the `<style sty-id>` that start each declarative shadow root by `<link rel=stylesheet sty-id>` to a file of the store. `preload` adds `<link rel=preload as=style>` to the head.
+ * `minUses` (default 1): a sheet that starts fewer roots than this stays inline. `seen`: a `Map` kept across the pieces of one page (a stream), so the uses are counted over all of them.
+ * `files` are the sheets linked, in first-use order; `sheets` the same with their css.
+ */
+export function externalizeShadowStyles(
+  html: string,
+  store: ShadowStyleStore,
+  options?: { preload?: boolean; minUses?: number; seen?: Map<string, unknown> }
+): { html: string; files: string[]; sheets: { id: string; css: string; file: string }[] };

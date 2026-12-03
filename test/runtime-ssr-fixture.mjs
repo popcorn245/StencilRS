@@ -71,6 +71,14 @@ const live = (globalThis.__ssrLive ||= (() => {
 export class SsrLive {
   render() { return <p class={live}>{live}</p>; }
 }`,
+  // A waiting component with a public method and a handler.
+  'ssr-gauge': `import { Component, Method, State, forceUpdate, h } from '@stencil/core';
+@Component({ tag: 'ssr-gauge', encapsulation: { type: 'scoped' } })
+export class SsrGauge {
+  @State() level = 0;
+  @Method() async bump(by) { this.level += by; return this.level; }
+  render() { return <button onClick={() => this.level++}>{this.level}</button>; }
+}`,
   // Decorators of a third party (legacy, as TypeScript's `experimentalDecorators`): a field, a method and an accessor.
   'ssr-deco': `import { Component, h } from '@stencil/core';
 const log = (globalThis.__decoLog ||= []);

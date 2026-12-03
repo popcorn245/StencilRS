@@ -1,5 +1,7 @@
 # Spike: per-shadow-root styles in declarative shadow DOM output
 
+> **Status: shipped as an opt-in** (`stencilEngine({ shadowStyleLinks })`). The reference is [shadow-style-links.md](shadow-style-links.md); the text below is the spike as it was written (its "What is left" is answered there: the pass is still a post-process, now an `indexOf` scan of about 0.1 ms; islands, streams and `renderCache` are covered; the store has LRU use-marking and an optional `dir`; `true` means `minUses: 3`).
+
 Question: DSD output repeats each component's full `<style>` inside every shadow root (Ionic `list-50`: ~1 MB of HTML against ~127 KB
 scoped, ~21 KB gzip). What does that cost the browser, and which spec-compliant alternative is cheaper?
 

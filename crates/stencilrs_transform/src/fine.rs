@@ -320,8 +320,14 @@ pub fn generate(
             .or_else(|| cmp.options.get("delegatesFocus"))
             .and_then(|v| v.as_bool())
             .unwrap_or(false);
+        // `@Method`s by name, only when there are some: `lazyDefine` shims them on a tag it holds back.
+        let methods = if cmp.methods.is_empty() {
+            String::new()
+        } else {
+            format!(", methods: [{}]", cmp.methods.iter().map(|m| json(&m.name)).collect::<Vec<_>>().join(", "))
+        };
         defines.push(format!(
-            "__rs_define({name}, {{ tag: {}, scoped: {}, shadow: {}, delegatesFocus: {delegates}, style: {style}, members: {{ {} }}, watchers: {{ {} }}, serializers: {{ {} }}, deserializers: {{ {} }}, listeners: [{}] }});",
+            "__rs_define({name}, {{ tag: {}, scoped: {}, shadow: {}, delegatesFocus: {delegates}, style: {style}, members: {{ {} }}, watchers: {{ {} }}, serializers: {{ {} }}, deserializers: {{ {} }}, listeners: [{}]{methods} }});",
             json(&cmp.tag_name),
             cmp.encapsulation == Encapsulation::Scoped,
             cmp.encapsulation == Encapsulation::Shadow,
