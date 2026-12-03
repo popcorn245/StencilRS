@@ -293,8 +293,8 @@ What differs from the platform while a tag is held back (everything the page can
   instances. A rule such as `:not(:defined) { visibility: hidden }` would keep the cards hidden: the server warns once per
   process when a `<style>` of the rendered page (component styles included) uses `:defined`. Stylesheets loaded with `<link>` are
   not checked. Pages without such a rule are unaffected.
-- Methods before the first wake: `componentOnReady`, and the public methods of the class (every own method that is not a
-  lifecycle hook, listener, watcher or starts with `_`, so `@Method`s and also public helper methods) are installed on
+- Methods before the first wake: `componentOnReady` and the component's `@Method`s (named by the compiler; for a hand-written
+  component without that list, every own method that is not a lifecycle hook, listener, watcher or starts with `_`) are installed on
   `HTMLElement.prototype` as accessors that return a forwarding function for a held-back tag and `undefined` for every other
   element. Calling one defines the tag, upgrades the element and calls the real method, so `await el.componentOnReady()` and
   `await el.bump(1)` work as on a defined element and resolve after the upgrade. The accessors are removed when the tag is

@@ -1119,6 +1119,8 @@ const upgrade = (el, name) => {
   if (typeof el[name] !== 'function') throw new TypeError(`${el.localName}.${name} is not a function`);
 };
 const methodsOf = (Cstr, meta) => {
+  // The compiler names the `@Method`s; a hand-written component (no `methods`) gets its public-looking ones.
+  if (meta.methods) return ['componentOnReady', ...meta.methods];
   const own = new Set(meta.names);
   for (const [, m] of meta.listeners) own.add(m);
   for (const k in meta.watchers) for (const m of meta.watchers[k]) own.add(m);
