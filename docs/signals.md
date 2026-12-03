@@ -92,7 +92,7 @@ decorator of their own compile exactly as before (parity is unchanged).
 
 ## Limits found in the spike
 
-- Only a component with a `@Signal()` or `@Computed()` member has its `render()` tracked. A component with neither that reads a store (`total.get()`) in `render()` does not re-render when the store changes. Pass the signal itself (`{total}`, above) or give the component a decorated member.
+- Only a component with a `@Signal()` or `@Computed()` member has its `render()` tracked. A component with neither that reads a store (`total.get()`) in `render()` does not re-render when the store changes. Pass the signal itself (`{total}`, above), give the component a decorated member, or call `track(proto)` from a decorator of your own (it is idempotent, so a library decorator can call it without importing anything else from here).
 - Don't write a signal inside `render()`. The polyfill (0.2.3) allows it, but the write happens inside the tracked render, so it is a render loop waiting to happen. Stencil warns about the same thing for `@State`.
 - A `@Signal()` field is not a Stencil member: it has no attribute, no `@Watch`, no `componentShouldUpdate` entry, and it isn't in `components.d.ts`.
 - A `@Signal()` write that `render()` never read does not re-render. That's finer-grained than `@State`, and it's intended.

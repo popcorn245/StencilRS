@@ -72,7 +72,7 @@ else globalThis.__RS_SIGNALS__ = parts;
 const states = new WeakMap();
 /** instance → Map(getter → Signal.Computed) */
 const computeds = new WeakMap();
-/** instance → render tracking (see `track`) */
+/** instance → render tracking (see `trackerOf`) */
 const trackers = new WeakMap();
 /** instance → Signal.State bumped by every render, so props and @State reach `@Computed()` too */
 const ticks = new WeakMap();
@@ -110,7 +110,7 @@ export const signalOf = (inst, key) => {
 };
 
 /** Per instance: `render()` inside a Computed, watched while connected. */
-const track = (inst, render) => {
+const trackerOf = (inst, render) => {
   let t = trackers.get(inst);
   if (t) return t;
   const tick = tickOf(inst);
@@ -137,7 +137,11 @@ const track = (inst, render) => {
   return t;
 };
 
-const patch = (proto) => {
+/**
+ * Opts a component class (its prototype) in to render tracking, for a decorator that doesn't use
+ * `@Signal()` or `@Computed()`. Idempotent.
+ */
+export function track(proto) {
   if (Object.prototype.hasOwnProperty.call(proto, PATCHED)) return;
   proto[PATCHED] = true;
   const render = proto.render;
@@ -145,7 +149,7 @@ const patch = (proto) => {
     proto.render = function () {
       // On the server a render happens once: nothing to watch, nothing to leak per request.
       if (!Build.isBrowser) return render.call(this);
-      const t = track(this, render);
+      const t = trackerOf(this, render);
       t.rendering = true;
       try {
         t.tick.set(t.tick.get() + 1);
@@ -178,7 +182,7 @@ const patch = (proto) => {
     }
     return disconnected?.call(this);
   };
-};
+}
 
 /**
  * A component field backed by a TC39 `Signal.State`. Reading it in `render()` subscribes the
@@ -186,7 +190,7 @@ const patch = (proto) => {
  */
 export function Signal(options) {
   return (proto, key) => {
-    patch(proto);
+    track(proto);
     Object.defineProperty(proto, key, {
       configurable: true,
       enumerable: true,
@@ -210,7 +214,7 @@ export function Computed(options) {
   return (proto, key, descriptor) => {
     const get = descriptor?.get;
     if (typeof get !== 'function') throw new Error(`@Computed() goes on a getter; "${String(key)}" is not one.`);
-    patch(proto);
+    track(proto);
     return {
       ...descriptor,
       get() {
