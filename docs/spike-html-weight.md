@@ -9,9 +9,6 @@ CSS). stencilrs output from the string renderer (`createStringRenderer`, identic
 are gzip level 9 and brotli q11 (window 4 MB) of the body HTML; they are deterministic. Astro's page is static (no interactivity), Solid's carries
 hydration keys, Lit's carries DSD and `<!--lit-part-->` markers.
 
-**Status:** the `compactIds` prototype described below is not in the tree yet (decision 2026-12-05): it waits for the list-marks
-spike so the two ship together. The code is kept as a patch (commit 2d4116c, also on the `spike/compact-ids` branch).
-
 ## 1. Baseline
 
 | Page | Raw B | Gzip B | Brotli B | Gzip vs stencilrs |
@@ -58,8 +55,9 @@ Estimated by rewriting the rendered string (not implemented) or measured with a 
 | B | State without keys (`{"2":["Pretty..",1]}`), per-tag schema | 15,626 | 292 (1.8%) | estimate; drop (needs a schema per tag for little) |
 | C | State chunked every 50 cards, next to its cards (to fit gzip's window) | 15,519 | 399 (2.5%) | estimate; drop (brotli does it already, script per chunk) |
 | **D** | **`compactIds`: bare `s-rs`, ids by document order, state as an array by id** | **12,950** | **2,968 (18.6%)** | **prototyped, measured below** |
-| E | Elide the per-item marks of a regular list (`<!--^7--><!--^t8-->` between cards: the marker and the next item's start are `prev+1`) | 12,909 | 3,009 (18.9%) | estimate (deleting them), not built |
-| F | Elide the item hosts' `r:n="2004,2005"` (arithmetic: `-2` per item) | 12,897 | 3,021 (19.0%) | estimate (deleting them), not built |
+| E | Elide the per-item marks of a regular list (`<!--^7--><!--^t8-->` between cards: the marker and the next item's start are `prev+1`) | 12,909 | 3,009 (18.9%) | estimate by deletion; built together with F, see section 4 |
+| F | Elide the item hosts' `r:n="2004,2005"` (arithmetic: `-2` per item) | 12,897 | 3,021 (19.0%) | estimate by deletion; built together with E, see section 4 |
+| **E+F** | **`compactIds: true`: regular lists keep the marks of their first entry only** | **6,884** | **9,034 (56.8%)** | **prototyped, section 4** |
 | G | Drop every text-start `<!--^tN-->` | 14,434 | 1,484 (9.3%) | estimate (deleting them); would need the client to find the text by structure |
 | H | Drop every end marker `<!--^N-->` | 14,414 | 1,504 (9.4%) | estimate; the client needs those comments as the parts' anchors |
 | I | Drop `<!--^0-->` (instance end) | 15,858 | 60 | not worth it |
@@ -152,9 +150,162 @@ Verdict: **opt-in** (`compactIds`). A clean, mechanical 19% gzip on this page (3
 desktop. It is not default because of the document-order assumption (stitching, streaming), not because of measured cost. Not made the default of
 `stringRenderer` either, since a page's markup could be post-processed by users.
 
-## 4. What was not done and what is unverified
+## 4. Prototype E+F: regular lists (`compactIds: true`)
 
-* E and F (regular list marks) are estimates by deletion only; E+F together are worth about 35% on a list-heavy page and are the next candidate.
+`compactIds: true` is now ids + regular lists; `compactIds: 'ids'` is the previous prototype (section 3: ids and state only), kept so the two can
+be compared and tested apart. Same flag, both renderers (the string renderer and happy-dom's, byte-identical: `test/string-oracle.mjs` renders every
+fixture page in three modes and `test/runtime-string.test.js` compares them).
+
+What the page looks like. The 500-card list was, per card, `<!--^t8--><load-card r:n="2002,2003" ...>...</load-card><!--^9-->`; now only the
+first entry has marks, and the list's mark says how many entries there are:
+
+```
+<!--^t6~2005:502*500--><load-card r:n="2004,2005" s-rs>...</load-card><!--^7--><load-card s-rs>...</load-card><load-card s-rs>...</load-card>...
+```
+
+`~<last claim>:<nodes spanned>` is the existing "keep this list as the server left it" mark (`~2005:1500` before); `*500` is new and means "entries
+1..499 left out their start, their marker and the `r:n` of their element".
+
+**When a list qualifies** (server-proven, from what was actually rendered; anything else keeps every mark, exactly as before):
+
+* compactIds `true`, resuming on, at least two entries, and the list is already skippable (`~`: its host rendered once, every component in it resumes);
+* every entry is one element: a template whose only top-level node is an element (string renderer: `Frame.cnt === 1` with a top element op; happy-dom:
+  start text, one element, marker, per entry), claimed by the host the list is written in (bare numbers, no `h.n` claims of another component);
+* arithmetic: with `a` the first start claim, `len` entries and `last` the list's last claim, the claims per entry are `q = (last - a + 1) / len - 2`
+  (an integer, > 0), entry `i` has start `a + 2i`, marker `a + 2i + 1`, and its element's claims are the first element's minus `q * i`
+  (entries are built last to first). The server checks every entry against that formula, in both renderers, from their own data (frames; nodes), and
+  the two must agree (that is what the oracle test checks);
+* what stays: the marks inside an entry (text holes, nested lists, `r:e`, the inner marks of other hosts) are untouched, so entries with text holes
+  (`<li>{name}...</li>`), nested lists and nested components qualify; their marks are just not derived. Entries of different claim counts (a conditional
+  that renders another shape, a hole that is sometimes empty), several top-level nodes, text or null entries, one entry or none do not qualify.
+
+**Client** (`runtime.js`, `expandList`, +200 B gzip on the bundle: 9,052 to 9,255). Nothing changes while the list stays as the server left it (the
+common case: a card wakes, the parent re-renders with equal items, the list is skipped by its `~` mark and `*500` does not matter). When the list
+has to be read (its value changed, or the skip check failed), `scan` first writes the left-out marks back into the DOM (`r:n` on each element, a
+`^t<a+2i>` comment before it and a `^<a+2i+1>` comment after it: the first entry's `r:n` and the list's `last` and `*len` give them), then reads them as
+always. So the resume code after that point is the one that was already tested: the adoption (`claim`) sees the same DOM the server would have sent.
+If the entries are not what the mark says (fewer elements, a text node), `expandList` gives up and the claims fail as they do for any mismatch
+(the host renders again from scratch; nothing new throws).
+
+### Bytes (500-card page, body HTML; gzip level 9, brotli q11 window 4 MB; deterministic)
+
+| | Raw B | Gzip B | Brotli B | Gzip vs default |
+|---|---:|---:|---:|---:|
+| default | 178,447 | 15,918 | 6,751 | 1.00 |
+| `compactIds: 'ids'` (section 3) | 172,659 | 12,950 | 6,058 | 0.81 |
+| **`compactIds: true` (ids + lists)** | **153,289** | **6,884** | **3,567** | **0.43** |
+
+The estimate by deletion was 12,897 minus another 3.0 KB (E and F overlap little): 6.1 KB measured against the 5 to 6 KB estimated. Against the others
+(numbers from section 1; Astro's page is static, Solid's and Lit's are not resumable):
+
+| Page | Gzip B | stencilrs default / ids / lists, as multiples |
+|---|---:|---|
+| Lit, element per card | 4,548 | 3.50x / 2.85x / **1.51x** |
+| Lit, templates only | 3,522 | 4.52x / 3.68x / **1.95x** |
+| Solid `renderToString` (hydratable) | 4,633 | 3.44x / 2.80x / **1.49x** |
+| Astro (static) | 3,244 | 4.91x / 3.99x / **2.12x** |
+
+Brotli: 3,567 against 1,958 (Lit with elements) is 1.8x, from 3.4x. What is left, in order: the state (props), the per-card marks inside each card
+(4 to 5 comments and `r:n` per card, which are card-scope, per host, not list-scope), and the content.
+
+### Time
+
+Server render (500-card page, `render.sync`, interleaved A/B, order alternating, 60 pairs, medians; the string renderer; the box also ran other work,
+so read ratios):
+
+| | A ms | B ms | Median per-pair ratio B/A |
+|---|---:|---:|---:|
+| string, default to ids | 2.37 | 2.25 | 0.97 |
+| string, default to lists | 2.23 | 2.81 | **1.25** |
+| string, ids to lists | 2.15 | 2.64 | **1.21** |
+| happy-dom (12 pairs), default to lists | 84.4 | 84.0 | 1.01 |
+| happy-dom (12 pairs), ids to lists | 82.3 | 93.3 | 1.05 |
+
+So the string renderer pays about 0.4 to 0.5 ms (about +20%, 1 microsecond per entry) for the checks and the extra control markers of its numbering pass
+(`number` is the largest function in the profile; merging the marker of one entry with the start of the next in one piece took 1.23 to 1.17). That is
+the one measurable cost. Happy-dom's renderer is dominated by the DOM (the ratio is inside the noise). It could be cut further by deciding the
+elision at emit time instead of at numbering; not done.
+
+Client, Chromium (bundled, headless), a fresh context per load, 15 interleaved loads per variant (order rotated per round), the same JS bundle for all
+three pages, gzip served, no network throttle (`bench/load/spike-client-time.mjs`); median [IQR]:
+
+| | default | ids | lists |
+|---|---:|---:|---:|
+| desktop: script until interactive (ms) | 4.9 [4.8..5.6] | 5.2 [5.0..5.3] | 5.0 [5.0..5.2] |
+| desktop: interactive (ms from navigation) | 16.6 [15.7..17.0] | 16.1 [15.4..17.2] | 15.4 [14.5..16.1] |
+| desktop: first click on a card (ms) | 7.9 [7.7..8.0] | 7.8 [7.5..9.4] | 8.2 [7.6..11.9] |
+| 4x CPU: script until interactive (ms) | 20.8 [20.1..22.0] | 22.7 [21.2..23.8] | 21.5 [20.8..22.6] |
+| 4x CPU: interactive (ms) | 186.6 [174.9..187.6] | 185.6 [180.1..189.4] | 187.3 [179.2..194.1] |
+| 4x CPU: first click on a card (ms) | 40.5 [38.2..43.3] | 38.7 [33.3..39.8] | 38.6 [38.1..40.3] |
+
+No difference beyond the noise: a page whose list never changes does not read it, and the parse of 19 KB less markup is too small to show. On a slow link the 6 KB gzip fewer are about 30 ms at 1.6 Mbps (not
+measured here, arithmetic).
+
+### Verification
+
+* `test/runtime-string.test.js`: every fixture page, in default, `'ids'` and `true`, is byte-identical between the string renderer and happy-dom
+  (new pages: a regular list, an empty one, a one-entry one, entries of two shapes, lists in lists with equal and different entry sizes; the oracle
+  child now exits after its stdout drains, the larger output was truncated).
+* `test/runtime-ssr.test.js` (Chromium, 6 new tests): a qualifying list writes the first entry's marks only (and the length); a mixed-shape list, an empty
+  one, a one-entry one, and a list without resuming keep every mark; nested lists elide where they qualify. Loaded in Chromium: the page with elided
+  marks and the page with `'ids'` go through the same changes after resume (move, add, remove down to empty, refill, a second list host) and end
+  with the same DOM, the same kept nodes (`window.before.indexOf`), no marks left, no errors; a click wakes only the host it reaches (its badges
+  stay waiting); added entries keep all server nodes; a 300-entry list reversed keeps all 300 nodes. Lists in lists and the mixed list compare
+  with the full-marks page the same way (with the marks of untouched inner lists normalised away: they are read later).
+* `examples/starter/bench/load/check.mjs` passes on the default, `'ids'` and `true` pages, and `spike-check.mjs` (500 waiting; the parent woken twice
+  keeps all 500 nodes; cards 1, 4, 251 and 500 wake alone, card 500 twice; names intact; no console errors) passes on all three.
+* `node --test "test/**/*.test.js"`: 388 tests, 388 pass (382 before: 6 new).
+
+### Risks
+
+* Everything of section 3's risks applies (document order of ids; stitched or reordered pages; streaming).
+* The client derives numbers from the DOM's siblings: anything that inserts, removes or reorders the top-level elements of a list before it is read
+  (another script, an HTML minifier that drops comments is fine, one that reorders is not; a CDN edge that rewrites comments could drop the first
+  entry's marks, which already broke the default pages) makes the derived claims wrong. The result is the existing mismatch path (the host
+  renders again from scratch), not a wrong adoption: `claim` checks the tag of each node. A wrong-but-valid shuffle (two entries swapped) is not
+  detected, though, and would adopt the wrong server node for the key. The default markup has the same weakness for any reorder of marks.
+* The server's proof is arithmetic over claim numbers, not over templates: two different templates with the same claim counts qualify together, and that
+  is correct for the client (it only needs the element, the start and the marker), but it means `elidable` and the happy-dom check must be kept in step
+  (the oracle test is what keeps them so).
+* `expandList` runs on the first read of the list, once, O(entries) and allocation of two comments per entry. A page that changes a 500-entry list on its
+  first interaction pays that (about what parsing the marks cost in the default page).
+* Only entries with one top-level element qualify. A list of text fragments, of fragments `<>...</>` or of components that render a different tag per
+  entry keep today's marks: no size win there.
+* String renderer: +20% render time for the check and the markers (see above).
+
+### Not covered, and what works with the flag
+
+* Works with the flag: both renderers, `createRenderer(load, { renderer: 'string' })` (the option is passed to both, per render too), the fallback from
+  the string renderer to happy-dom on a page it cannot do (the oracle test is exactly that equality), lists in shadow roots (the fixture `x-shadowlist`
+  is rendered in both and equal; the Chromium tests use light DOM lists and shadow hosts as entries).
+* Not exercised: streaming (`express-stream.js`) and islands (`express-islands.js`) do not take or pass `compactIds` (grep), so they render the default pages;
+  the render cache (`render-cache.js`) caches whatever its inner renderer returned, so a cached compact page is as consistent as a cached default one,
+  but a page assembled from cached fragments would break the document-order assumption of the ids and, here, the claim numbering too. Firefox and WebKit
+  were not run; only the Chromium bundled with Playwright. Ionic was not measured (no `node_modules`).
+* A real page's lists were not surveyed: how many lists in typical Stencil apps are one element per entry (cards, rows, `<li>`s of components) is not
+  known here; the bench page is the best case.
+
+### Verdict
+
+Ship `compactIds` (ids and lists together) **as an opt-in**: 57% less gzip (15.9 to 6.9 KB, brotli 6.8 to 3.6 KB) on a page whose weight was a 500-entry list, no
+client cost that Chromium could show, +200 B in the client bundle, +20% on the string renderer's server time (about 0.4 ms here). The page falls to 1.5x Lit
+and Solid (gzip), 2.1x Astro.
+
+Not as the default yet, not even for non-streamed pages:
+
+1. The 20% server time of the string renderer is not free and can be removed (decide at emit time), which is worth doing before a default.
+2. It rests on the document-order ids of section 3 (stitched or cached fragments break it) and now also on the first entry's marks being the template for the
+   rest; a wrong-but-valid shuffle by a third party would adopt the wrong node silently (the default markup has the same weakness, one comment at a time).
+3. One bench page, one browser, one list shape. A default needs a survey of real pages (how often a list qualifies; whether the entries elided are
+   what is heavy in them) and Firefox and WebKit runs.
+
+What would change this: a default for `createRenderer`/`stringRenderer` when the page is one render in document order (no streaming, no fragment
+cache) is a reasonable next step once the render-time cost is removed and the shuffle case has a cheap guard (for example one checksum character in the
+list mark, `*500` turned into `*500.7`, that the client verifies on the entries' count and tags before it trusts the arithmetic).
+
+## 5. What was not done and what is unverified
+
+* E and F were built in section 4 (their estimate, 5 to 6 KB, held: 6.1 KB on top of `compactIds`). The sections below list what section 4 did not cover.
 * Only the 500-card page was measured. Ionic (`examples/ionic`) has no `node_modules` in this clone, so its HTML was not measured; with shadow
   components, the `compactIds` numbering recurses into shadow roots (covered by the fixture test with shadow badges, not by a big page).
 * Firefox/WebKit untested; Chromium only. Streaming pages untested. Throttled-network load time not measured (only bytes).

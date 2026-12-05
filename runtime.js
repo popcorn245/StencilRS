@@ -854,14 +854,16 @@ const parseMark = (d) => {
   const at = d.indexOf('@');
   const til = d.indexOf('~');
   const ids = d.slice(t ? 2 : 1, til >= 0 ? til : at < 0 ? end : at);
-  let r = null, c = 0;
+  let r = null, c = 0, e = 0;
   if (til >= 0) {
     const s = d.slice(til + 1, at < 0 ? end : at);
     const colon = s.indexOf(':');
+    const star = s.indexOf('*');
     r = +s.slice(0, colon);
-    c = +s.slice(colon + 1);
+    c = +s.slice(colon + 1, star < 0 ? s.length : star);
+    if (star >= 0) e = +s.slice(star + 1);
   }
-  return { t, n: ids || null, l: at < 0 ? null : d.slice(at + 1, end), h, r, c };
+  return { t, n: ids || null, l: at < 0 ? null : d.slice(at + 1, end), h, r, c, e };
 };
 
 /**
@@ -871,6 +873,33 @@ const parseMark = (d) => {
  * removed, whichever host gets to it first. Another component's element is not entered unless
  * it holds slotted content (`r:s`), since none of this host's nodes can be inside otherwise.
  */
+/**
+ * A regular list (`^t6~2005:502*500`, compactIds): the server wrote the marks of its first entry only, and its element
+ * claims, starts and markers are arithmetic: entry `i` has start `a + 2i`, marker `a + 2i + 1`, and the first
+ * element's claim numbers minus `q * i`, with `q` the claims each entry took (the list spans `a` to `last`, `a + 2 * len`
+ * of them starts and markers). Writes them back as the server writes them for a list that is not regular, so the marks
+ * are read as usual. Anything that is not that shape is left as it is (the claims then do not match, and the host renders again).
+ */
+const expandList = (parent, n, m) => {
+  const a = +m.n;
+  const len = m.e;
+  const q = (m.r - a + 1) / len - 2;
+  const first = n.nextSibling;
+  const marker = first && first.nextSibling;
+  const base = first && first.nodeType === 1 && first.getAttribute('r:n');
+  if (!base || !marker || marker.nodeType !== 8 || !(q > 0)) return;
+  const xs = base.split(',').map(Number);
+  let el = marker.nextSibling;
+  for (let i = 1; i < len; i++) {
+    if (!el || el.nodeType !== 1) return;
+    const next = el.nextSibling;
+    el.setAttribute('r:n', xs.map((x) => x - q * i).join(','));
+    ins(parent, document.createComment(`^t${a + 2 * i}`), el);
+    ins(parent, document.createComment(`^${a + 2 * i + 1}`), next);
+    el = next;
+  }
+};
+
 const scan = (root, id, first = null, stop = null) => {
   const map = new Map();
   const logical = [];
@@ -901,7 +930,7 @@ const scan = (root, id, first = null, stop = null) => {
         const ids = n.getAttribute('r:n');
         const l = n.getAttribute('r:l');
         if (ids !== null || l !== null) read(n, ids, l);
-        const sr = n.getAttribute('s-rs');
+        const sr = F_HYDRATE ? sidOf(n) : null;
         if ((sr === null || sr === id) && !(n instanceof Base)) visit(n);
         else if (n.hasAttribute('r:s') || n.__rss) {
           // Another component holding slotted content: only marks with this one's id count.
@@ -931,6 +960,7 @@ const scan = (root, id, first = null, stop = null) => {
             }
           }
         }
+        if (m.e && m.r !== null && own(m.n) !== null) expandList(parent, n, m);
         if (m.t) {
           let text = n.nextSibling;
           if (!text || text.nodeType !== 3 || text.__rsMark !== undefined) text = ins(parent, document.createTextNode(''), n.nextSibling);
@@ -947,6 +977,26 @@ const scan = (root, id, first = null, stop = null) => {
   if (first) visit(stop.parentNode, first, stop);
   else visit(root);
   return { map, logical };
+};
+
+/**
+ * A host's id: its `s-rs`. A page rendered with `compactIds` writes the attribute bare, and the ids are the
+ * hosts' places in document order (a host, then the hosts in its shadow tree, then those in its light
+ * children), as the server counted them. Numbered the first time one is needed, over the whole document; a host that
+ * parses later (a page still arriving when the runtime runs) gets the next number, which holds while the document only grows at its end.
+ */
+let sidK = 0;
+const sidWalk = (root) => {
+  for (const c of root.querySelectorAll('[s-rs]')) {
+    if (c.__sid === undefined && c.getAttribute('s-rs') === '') c.__sid = String(++sidK);
+    if (c.shadowRoot) sidWalk(c.shadowRoot);
+  }
+};
+const sidOf = (el) => {
+  const v = el.__sid ?? el.getAttribute('s-rs');
+  if (v !== '') return v;
+  sidWalk(document);
+  return el.__sid ?? null;
 };
 
 const MARK_ATTRS = ['r:n', 'r:e'];
@@ -1330,7 +1380,7 @@ export class Base extends (F_LIGHT ? Light : HTMLElement) {
       this.__f |= CONNECTED_ONCE;
       // Server-rendered on a resumable page: the component takes its state from the page, which
       // it does whether or not it waits (a parent that waits won't pass it its props).
-      const id = F_HYDRATE && !SERVER ? this.getAttribute('s-rs') : null;
+      const id = F_HYDRATE && !SERVER ? sidOf(this) : null;
       // A build without hydration (`runtimeFeatures`) on a page the server rendered would render everything again beside the server's nodes: say so, once.
       if (!F_HYDRATE && !SERVER && !noHydrate && this.hasAttribute('s-rs')) console.error('stencilrs: server-rendered page, build without hydration (runtimeFeatures)'), (noHydrate = 1);
       const resumed = F_RESUME && id !== null && hasState();
@@ -1382,7 +1432,7 @@ export class Base extends (F_LIGHT ? Light : HTMLElement) {
       console.error(e);
     }
     const meta = this.constructor.__meta;
-    const ssr = F_HYDRATE && !SERVER ? this.getAttribute('s-rs') : null;
+    const ssr = F_HYDRATE && !SERVER ? sidOf(this) : null;
     if (ssr !== null) {
       this.removeAttribute('s-rs');
       if (!hydrateEl.call(this, ssr, meta)) {
@@ -1526,7 +1576,7 @@ function resumeEl() {
   if (!this.__lazy) return;
   this.__lazy = false;
   if (this.__ps !== undefined) loadState.call(this);
-  waiting.delete(this.getAttribute('s-rs'));
+  waiting.delete(sidOf(this));
   this.__load();
 }
 

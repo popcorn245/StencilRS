@@ -165,6 +165,28 @@ try {
 }
 const chromiumOnly = { skip: !chromium && 'playwright not installed' };
 
+test('string renderer: compactIds is byte-identical to happy-dom, and only changes the ids and the state', async () => {
+  let n = 0;
+  for (const [i, [name, html, opts, reason]] of PAGES.entries()) {
+    if (reason) continue;
+    const o = { ...opts, compactIds: true };
+    let out = await strRender(html, o);
+    // A few fixtures read a counter that runs on across renders: those compare with the digits blanked.
+    const want = oracle[PAGES.length + i];
+    if (out !== want) assert.equal(out.replace(/\d+/g, '#'), want.replace(/\d+/g, '#'), name);
+    const ids = await strRender(html, { ...opts, compactIds: 'ids' });
+    const wantIds = oracle[2 * PAGES.length + i];
+    if (ids !== wantIds) assert.equal(ids.replace(/\d+/g, '#'), wantIds.replace(/\d+/g, '#'), `${name} (ids)`);
+    const plain = await strRender(html, opts);
+    out = ids;
+    const norm = (h) => h.replace(/ s-rs(="\d+")?/g, ' s-rs').replace(/<script type="rs\/state"([^>]*)>.*?<\/script>/, '<script type="rs/state"$1></script>');
+    if (norm(out) !== norm(plain)) assert.equal(norm(out).replace(/\d+/g, '#'), norm(plain).replace(/\d+/g, '#'), name);
+    if (/ s-rs/.test(out)) assert.doesNotMatch(out, / s-rs="/, name);
+    n++;
+  }
+  assert.ok(n > 10, `only ${n} pages rendered`);
+});
+
 test('string renderer: lazyDefine writes ld/lt (byte-identical to happy-dom: see the fixture pages), leaves the default output alone, and warns once about :defined', async () => {
   const page = '<style>x-click:not(:defined){visibility:hidden}</style><x-click></x-click>';
   const plain = await strRender(page);

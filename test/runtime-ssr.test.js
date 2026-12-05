@@ -198,6 +198,45 @@ test('client: resuming hydrates nothing on load, then only what an event reaches
   }
 });
 
+test('server: compactIds writes s-rs bare and the state as an array by document order, and nothing else changes', async () => {
+  const page = '<ssr-list items="a,b,c"></ssr-list><ssr-card heading="Other"></ssr-card>';
+  const plain = await render(page);
+  const compact = await render(page, { compactIds: true });
+  assert.match(compact, /<script type="rs\/state" e="click">\[0,.*\{.*\}/);
+  assert.doesNotMatch(compact, / s-rs="/);
+  const norm = (h) => h.replace(/ s-rs(="\d+")?/g, ' s-rs').replace(/<script type="rs\/state".*?<\/script>/, '');
+  assert.equal(norm(compact), norm(plain));
+  const ids = [...plain.matchAll(/ s-rs="(\d+)"/g)].map((m) => +m[1]);
+  assert.deepEqual(ids, ids.map((_, i) => i + 1), 'ids are the hosts in document order');
+  const state = (h) => JSON.parse(h.match(/<script type="rs\/state"[^>]*>(.*?)<\/script>/)[1]);
+  const obj = state(plain);
+  assert.deepEqual(state(compact), Array.from({ length: ids.length + 1 }, (_, i) => obj[i] || 0));
+});
+
+test('client: a compactIds page resumes like a default one (ids by document order, shadow hosts included)', chromiumOnly, async () => {
+  const html = await render('<ssr-list items="a,b,c"></ssr-list><ssr-card heading="Other"></ssr-card>', { compactIds: true });
+  const browser = await chromium.launch();
+  try {
+    const { page, errors, define } = await servePage(browser, html);
+    await page.evaluate(() => (window.before = [...document.querySelectorAll('li')]));
+    await define();
+    const waiting = () => page.evaluate(() => [...document.querySelectorAll('ssr-list, ssr-card, ssr-badge')].map((e) => `${e.localName}:${e.__lazy ? 'waiting' : 'awake'}`));
+    assert.deepEqual(await waiting(), ['ssr-list:waiting', 'ssr-card:waiting', 'ssr-badge:waiting', 'ssr-card:waiting', 'ssr-badge:waiting']);
+    assert.equal(await page.evaluate(() => document.querySelectorAll('ssr-card')[1].heading), 'Other');
+    await page.click('body > ssr-card button');
+    await page.evaluate(() => new Promise((r) => setTimeout(r, 10)));
+    assert.deepEqual(await waiting(), ['ssr-list:waiting', 'ssr-card:waiting', 'ssr-badge:waiting', 'ssr-card:awake', 'ssr-badge:awake']);
+    assert.equal(await page.evaluate(() => document.querySelectorAll('ssr-badge')[1].shadowRoot.querySelector('.n').textContent), '1');
+    await page.evaluate(() => (document.querySelector('ssr-list').items = 'c,a'));
+    await page.evaluate(() => new Promise((r) => setTimeout(r, 10)));
+    assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('ssr-list li')].map((li) => li.textContent)), ['c', 'a']);
+    assert.equal(await page.evaluate(() => document.querySelectorAll('ssr-list li')[1] === window.before[0]), true);
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser.close();
+  }
+});
+
 /** Serves `html` and the compiled fixtures to a fresh Chromium page; the components load on `define()`. */
 async function servePage(browser, html) {
   const page = await browser.newPage();
@@ -213,7 +252,7 @@ async function servePage(browser, html) {
     return route.fulfill({ contentType: 'text/javascript', body: files[path] ?? '' });
   });
   await page.goto('http://rs.test/');
-  const define = () => page.evaluate(() => Promise.all(['/ssr-badge.js', '/ssr-card.js', '/ssr-list.js', '/ssr-shop.js', '/ssr-live.js', '/ssr-deco.js', '/ssr-gauge.js'].map((f) => import(f))));
+  const define = () => page.evaluate(() => Promise.all(['/ssr-badge.js', '/ssr-card.js', '/ssr-list.js', '/ssr-shop.js', '/ssr-live.js', '/ssr-deco.js', '/ssr-gauge.js', '/ssr-regular.js', '/ssr-mixed.js', '/ssr-nest.js'].map((f) => import(f))));
   const tick = () => page.evaluate(() => new Promise((r) => setTimeout(r, 20)));
   return { page, errors, define, tick };
 }
@@ -552,6 +591,185 @@ test('client: a server-rendered element upgrades with its decorated accessors in
     // writing through the accessor is the decorator's, the component renders what it reads
     await page.evaluate(() => (document.querySelector('ssr-deco').n = 5));
     assert.equal(await page.evaluate(() => document.querySelector('ssr-deco').twin), 10);
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser.close();
+  }
+});
+
+// ---------------------------------------------------------------------------------------------
+// compactIds: true also leaves out the marks of a regular list's entries after the first.
+
+const LISTS = /~\d+:\d+\*(\d+)/g;
+const lensOf = (html) => [...html.matchAll(LISTS)].map((m) => +m[1]);
+const bare = (html) => html.replace(/<script type="rs\/state".*$/s, '');
+
+test('server: a regular list (every entry one element, claims in arithmetic) writes the marks of its first entry only', async () => {
+  const html = await render('<ssr-regular items="a,bb,ccc,dddd"></ssr-regular>', { compactIds: true });
+  assert.deepEqual(lensOf(html), [4]);
+  // Entry 0 has its start, its claims and its marker; entries 1.. are the bare elements.
+  assert.match(html, /<ul><!--\^t6~21:6\*4--><ssr-badge class="hydrated" r:n="20,21" s-rs>.*?<\/ssr-badge><!--\^7--><ssr-badge class="hydrated" s-rs>/);
+  assert.equal((bare(html).match(/<ssr-badge [^>]*r:n=/g) || []).length, 1);
+  // The same list with only the ids compact keeps every mark, and is longer.
+  const ids = await render('<ssr-regular items="a,bb,ccc,dddd"></ssr-regular>', { compactIds: 'ids' });
+  assert.deepEqual(lensOf(ids), []);
+  assert.equal((bare(ids).match(/<ssr-badge [^>]*r:n=/g) || []).length, 4);
+  assert.ok(html.length < ids.length - 60);
+  // Without resuming nothing is skipped, so nothing is left out either.
+  assert.deepEqual(lensOf(await render('<ssr-regular></ssr-regular>', { compactIds: true, resumable: false })), []);
+});
+
+test('server: lists that are not regular, empty or one entry long keep every mark', async () => {
+  // Entries of two shapes (a different number of claims each).
+  const mixed = await render('<ssr-mixed></ssr-mixed>', { compactIds: true });
+  assert.deepEqual(lensOf(mixed), []);
+  assert.equal(mixed, (await render('<ssr-mixed></ssr-mixed>', { compactIds: 'ids' })));
+  // Empty and one entry.
+  const few = await render('<ssr-regular items=""></ssr-regular><ssr-regular items="x"></ssr-regular>', { compactIds: true });
+  assert.deepEqual(lensOf(few), []);
+  assert.match(few, /<ul><!--\^4--><\/ul>/);
+  // Lists in a list: the outer one is regular when its entries are the same size, the inner ones too; with entries of other
+  // sizes the outer keeps its marks and the inner ones are still regular.
+  assert.deepEqual(lensOf(await render('<ssr-nest></ssr-nest>', { compactIds: true })), [3, 2, 2, 2]);
+  assert.deepEqual(lensOf(await render('<ssr-nest rows="ab,c,def"></ssr-nest>', { compactIds: true })), [2, 3]);
+});
+
+/** Loads `html`, defines the components, and returns the page and what a test needs to look at it. */
+async function resumed(browser, html) {
+  const { page, errors, define, tick } = await servePage(browser, html);
+  await define();
+  await tick();
+  return { page, errors, tick };
+}
+const items = (page, sel) => page.evaluate((q) => [...document.querySelectorAll(q)].map((e) => e.localName + ':' + (e.shadowRoot ? e.shadowRoot.textContent : e.textContent)), sel);
+
+test('client: a regular list is the same page with and without its marks, until it changes and after (add, remove, move)', chromiumOnly, async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = '<ssr-regular items="a,bb,ccc,dddd"></ssr-regular><ssr-regular items=""></ssr-regular>';
+    const small = await render(page, { compactIds: true });
+    const full = await render(page, { compactIds: 'ids' });
+    assert.deepEqual(lensOf(small), [4]);
+    const steps = ['dddd,a', 'a,bb,ccc,dddd,eeeee,ffffff', 'ccc', '', 'x,yy,zzz,wwww,v', 'a,bb,ccc,dddd'];
+    const run = async (html) => {
+      const { page: p, errors, tick } = await servePage(browser, html);
+      await p.evaluate(() => (window.before = [...document.querySelectorAll('ssr-badge')]));
+      await p.evaluate(() => Promise.all(['/ssr-badge.js', '/ssr-regular.js'].map((f) => import(f))));
+      await tick();
+      const log = [];
+      // Nobody woke: every host waits, the cards' badges included, and the server's nodes are still there.
+      log.push(await p.evaluate(() => [...document.querySelectorAll('ssr-regular, ssr-badge')].map((e) => !!e.__lazy)));
+      await p.click('ssr-regular button');
+      await tick();
+      log.push(await p.evaluate(() => [...document.querySelectorAll('ssr-regular, ssr-badge')].map((e) => !!e.__lazy)));
+      for (const step of steps) {
+        await p.evaluate((v) => (document.querySelector('ssr-regular').items = v), step);
+        await tick();
+        log.push(await p.evaluate(() => ({
+          badges: [...document.querySelectorAll('ssr-regular:first-of-type ssr-badge')].map((b) => b.shadowRoot.querySelector('.n').textContent),
+          kept: [...document.querySelectorAll('ssr-regular:first-of-type ssr-badge')].map((b) => window.before.indexOf(b)),
+          marks: document.querySelectorAll('ssr-regular ul [r\\:n]').length,
+          comments: (document.querySelector('ssr-regular ul').innerHTML.match(/<!--/g) || []).length,
+          html: document.querySelector('ssr-regular').innerHTML.replace(/ s-rs/g, ''),
+        })));
+      }
+      await p.evaluate(() => document.querySelectorAll('ssr-regular')[1].items = 'p,qq,rrr');
+      await tick();
+      log.push(await p.evaluate(() => [...document.querySelectorAll('ssr-regular')[1].querySelectorAll('ssr-badge')].map((b) => b.shadowRoot.querySelector('.n').textContent)));
+      assert.deepEqual(errors, []);
+      return log;
+    };
+    const a = await run(small);
+    const b = await run(full);
+    assert.deepEqual(a, b);
+    // Only the first host woke on the click; its entries kept their nodes through the moves.
+    assert.deepEqual(a[0], [true, true, true, true, true, true]);
+    assert.deepEqual(a[1], [false, true, true, true, true, true]);
+    assert.deepEqual(a[2].badges, ['4', '1']);
+    assert.deepEqual(a[2].kept, [3, 0]);
+    assert.equal(a[2].marks, 0);
+    assert.deepEqual(a[3].kept.slice(0, 4), [0, -1, -1, 3]); // `bb` and `ccc` went in step 1
+    assert.equal(a[3].badges.length, 6);
+    assert.deepEqual(a[5].badges, []);
+    assert.deepEqual(a.at(-1), ['1', '2', '3']);
+  } finally {
+    await browser.close();
+  }
+});
+
+test('client: lists in a list, and a list of entries of two shapes, resume like the full marks', chromiumOnly, async () => {
+  const browser = await chromium.launch();
+  try {
+    for (const [tag, page, mutate] of [
+      ['ssr-nest', '<ssr-nest></ssr-nest>', ['ab,cd,ef', 'ef,ab', 'ab,cd,ef,gh', 'x,yy']],
+      ['ssr-nest', '<ssr-nest rows="ab,c,def"></ssr-nest>', ['def,c,ab', 'ab']],
+      ['ssr-mixed', '<ssr-mixed></ssr-mixed>', ['dddd,a', 'a,bb,ccc,dddd,eeeee']],
+    ]) {
+      const prop = tag === 'ssr-nest' ? 'rows' : 'items';
+      const out = [];
+      for (const compact of [true, 'ids']) {
+        const { page: p, errors, tick } = await servePage(browser, await render(page, { compactIds: compact }));
+        await p.evaluate(() => Promise.all(['/ssr-badge.js', '/ssr-nest.js', '/ssr-mixed.js'].map((f) => import(f))));
+        await tick();
+        const log = [];
+        for (const v of mutate) {
+          await p.evaluate(([t, k, val]) => (document.querySelector(t)[k] = val), [tag, prop, v]);
+          await tick();
+          log.push(await p.evaluate(() => document.querySelector('ssr-nest, ssr-mixed').innerHTML.replace(/ s-rs/g, '').replace(/<!--\^[^>]*-->/g, '').replace(/ r:n="[^"]*"(="")?/g, '').replace(/(<ssr-badge class="hydrated")=""/g, '$1')));
+        }
+        assert.deepEqual(errors, []);
+        out.push(log);
+      }
+      assert.deepEqual(out[0], out[1], `${tag} ${page}`);
+    }
+  } finally {
+    await browser.close();
+  }
+});
+
+test('client: entries added after the list was resumed keep every server node, as do entries removed from its middle', chromiumOnly, async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = '<ssr-regular items="a,bb,ccc,dddd,eeeee"></ssr-regular>';
+    const seen = [];
+    for (const compact of [true, 'ids']) {
+      const { page: p, errors, tick } = await servePage(browser, await render(page, { compactIds: compact }));
+      await p.evaluate(() => (window.before = [...document.querySelectorAll('ssr-badge')]));
+      await p.evaluate(() => Promise.all(['/ssr-badge.js', '/ssr-regular.js'].map((f) => import(f))));
+      await tick();
+      const kept = () => p.evaluate(() => [...document.querySelectorAll('ssr-badge')].map((b) => window.before.indexOf(b) + ':' + b.shadowRoot.querySelector('.n').textContent));
+      const log = [];
+      await p.evaluate(() => (document.querySelector('ssr-regular').items = 'a,bb,ccc,dddd,eeeee,ffffff,ggggggg'));
+      await tick();
+      log.push(await kept());
+      await p.evaluate(() => (document.querySelector('ssr-regular').items = 'a,ccc,eeeee,ggggggg'));
+      await tick();
+      log.push(await kept());
+      assert.deepEqual(errors, []);
+      seen.push(log);
+    }
+    assert.deepEqual(seen[0], seen[1]);
+    assert.deepEqual(seen[0][0], ['0:1', '1:2', '2:3', '3:4', '4:5', '-1:6', '-1:7']);
+    assert.deepEqual(seen[0][1], ['0:1', '2:3', '4:5', '-1:7']);
+  } finally {
+    await browser.close();
+  }
+});
+
+test('client: a 300-entry regular list reversed after resume keeps all its server nodes', chromiumOnly, async () => {
+  const browser = await chromium.launch();
+  try {
+    const names = Array.from({ length: 300 }, (_, i) => 'n' + i.toString(36).padStart(3, '0'));
+    const html = await render(`<ssr-regular items="${names.join(',')}"></ssr-regular>`, { compactIds: true });
+    assert.deepEqual(lensOf(html), [300]);
+    const { page, errors, tick } = await servePage(browser, html);
+    await page.evaluate(() => (window.before = [...document.querySelectorAll('ssr-badge')]));
+    await page.evaluate(() => Promise.all(['/ssr-badge.js', '/ssr-regular.js'].map((f) => import(f))));
+    await tick();
+    await page.evaluate((v) => (document.querySelector('ssr-regular').items = v), names.slice().reverse().join(','));
+    await tick();
+    const kept = await page.evaluate(() => [...document.querySelectorAll('ssr-badge')].map((b) => window.before.indexOf(b)));
+    assert.deepEqual(kept, Array.from({ length: 300 }, (_, i) => 299 - i));
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();

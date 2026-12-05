@@ -680,6 +680,8 @@ class Frame {
     this.rse = null;
     this.ph = null;
     this.cnt = 0;
+    this.el = null;
+    this.wrapped = false;
   }
 }
 /** A keyed list (`setList`): the claims of its entries and what each one renders. */
@@ -694,6 +696,9 @@ class List {
     this.last = 0;
     this.k = -1;
     this.conn = false;
+    this.pieces = null;
+    this.eids = [];
+    this.elide = false;
   }
 }
 /** The number of top-level nodes of what was just built: what `serializeKids` counts. */
@@ -860,9 +865,15 @@ const buildList = (items, H, conn) => {
   // A list written straight into a connected parent connects each entry as it is made (so, last to first); inside a
   // template that is not connected yet, the entries connect when the template does, first to last (`emitList`).
   list.items = new Array(len);
+  const lists = RC.cid === true && RC.resume;
+  if (lists) list.pieces = new Array(len);
   let total = 0;
   for (let i = len - 1; i >= 0; i--) {
     const piece = buildValue(items[i], H, conn);
+    if (lists) {
+      list.pieces[i] = piece;
+      if (i > 0 && piece instanceof Frame) piece.el = list;
+    }
     total += CNT + 2;
     list.items[i] = conn ? emitValue(piece) : piece;
   }
@@ -884,6 +895,9 @@ const buildList = (items, H, conn) => {
 // forged, and the pass counts the markers it finds against the ones made.
 
 const M_HOST = '\u0001', M_LISTSTART = '\u0002', M_LISTEND = '\u0003', M_DOT = '\u0004', M_COLON = '\u0005';
+// compactIds: what a regular list leaves out of its entries 1.. (see `elidable`) is written between these two, with the
+// same index, and the numbering pass blanks it when the list is kept as the server left it (`~`).
+const M_EO = '\u0007', M_EC = '\u0008';
 let MARKS = 0;
 const mark = (kind, val) => {
   MARKS++;
@@ -907,6 +921,37 @@ const emitValue = (p) => {
   return '';
 };
 
+/**
+ * A regular list (compactIds, resuming): every entry is one element, written by the same kind of template, and the claim
+ * numbers of its start text, its marker and its element are what the client can compute from the first entry's: the starts
+ * and markers are `a + 2i` and `a + 2i + 1`, and the element's claims are the first entry's minus `q * i`, where `q` is the
+ * claims each entry took (entries are built last to first). The client (`expandList` in runtime.js) writes them back.
+ * Anything else keeps every mark.
+ */
+const elidable = (list) => {
+  const fr = list.pieces;
+  const H = list.H;
+  const len = fr ? fr.length : 0;
+  if (len < 2 || H !== CTX) return false;
+  const a = list.starts[0];
+  const span = list.last - a + 1;
+  if (span % len !== 0 || span / len < 3) return false;
+  const q = span / len - 2;
+  let x0 = null;
+  for (let i = 0; i < len; i++) {
+    const f = fr[i];
+    if (!(f instanceof Frame) || f.H !== H || f.cnt !== 1 || (i > 0 && !f.wrapped)) return false;
+    const s = f.s;
+    const op = (s.topOp ??= s.prog.find((o) => typeof o !== 'string' && o.k === OPEN && o.top >= 0) || null);
+    if (op === null) return false;
+    const x = f.base + op.top;
+    const y = op.m >= 0 ? f.base + s.T + op.m : -1;
+    if (i === 0) x0 = [x, y];
+    else if (x !== x0[0] - q * i || (y !== -1 ? y !== x0[1] - q * i : x0[1] !== -1)) return false;
+  }
+  return true;
+};
+
 const emitList = (list) => {
   const items = list.items;
   if (items === null) return '';
@@ -924,10 +969,25 @@ const emitList = (list) => {
     for (let i = 0; i < len; i++) bodies[i] = emitValue(items[i]);
   }
   let out = '';
-  for (let i = 0; i < len; i++) {
-    let buf = claims('<!--^t', H, list.starts[i], undefined, M_DOT);
-    if (i === 0 && k >= 0) buf += mark(M_LISTSTART, k);
-    out += buf + '-->' + bodies[i] + claims('<!--^', H, list.marks[i], undefined, M_DOT) + '-->';
+  const el = k >= 0 && list.pieces !== null && elidable(list);
+  list.elide = el;
+  if (el) {
+    // Entry 0 whole; then, between two bodies, the marker of the entry before and the start of the next, in one piece.
+    out = claims('<!--^t', H, list.starts[0], undefined, M_DOT) + mark(M_LISTSTART, k) + '-->' + bodies[0] + claims('<!--^', H, list.marks[0], undefined, M_DOT) + '-->';
+    for (let i = 1; i < len; i++) {
+      const e = RC.el++;
+      list.eids.push(e);
+      out += mark(M_EO, e) + (i > 1 ? claims('<!--^', H, list.marks[i - 1], undefined, M_DOT) + '-->' : '') + claims('<!--^t', H, list.starts[i], undefined, M_DOT) + '-->' + mark(M_EC, e) + bodies[i];
+    }
+    const e = RC.el++;
+    list.eids.push(e);
+    out += mark(M_EO, e) + claims('<!--^', H, list.marks[len - 1], undefined, M_DOT) + '-->' + mark(M_EC, e);
+  } else {
+    for (let i = 0; i < len; i++) {
+      let buf = claims('<!--^t', H, list.starts[i], undefined, M_DOT);
+      if (i === 0 && k >= 0) buf += mark(M_LISTSTART, k);
+      out += buf + '-->' + bodies[i] + claims('<!--^', H, list.marks[i], undefined, M_DOT) + '-->';
+    }
   }
   if (k >= 0) out += mark(M_LISTEND, k);
   return out;
@@ -961,7 +1021,13 @@ const emitFrame = (f) => {
         else if (res && !ops && !op.attrs.length && res.classOnly) str = `<${op.tag} class="${res.classOnly}"`;
         else str = `<${op.tag}${attrStr(applyOps(op.attrs, res ? (ops ? ops.concat(res.ops) : res.ops) : ops))}`;
         buf += str;
-        if (H && (op.top >= 0 || op.m >= 0)) {
+        if (H && f.el !== null && op.top >= 0 && H === CTX) {
+          // Entry 1.. of a list that may leave its claims out (`elidable`); the numbering pass decides.
+          const e = RC.el++;
+          f.el.eids.push(e);
+          f.wrapped = true;
+          buf = claims(buf + mark(M_EO, e) + ' r:n="', H, f.base + op.top, op.m >= 0 ? f.base + s.T + op.m : undefined, M_DOT) + '"' + mark(M_EC, e);
+        } else if (H && (op.top >= 0 || op.m >= 0)) {
           buf = (op.top >= 0 ? claims(buf + ' r:n="', H, f.base + op.top, op.m >= 0 ? f.base + s.T + op.m : undefined, M_DOT) : claims(buf + ' r:n="', H, f.base + s.T + op.m, undefined, M_DOT)) + '"';
         }
         if (res) buf += mark(M_HOST, res.idx);
@@ -1223,13 +1289,13 @@ const warnDefined = (html) => {
  * page uses something this renderer does not model (runtime-server.js's `createRenderer(load, { renderer: 'string' })`
  * catches it and renders that page with happy-dom).
  */
-export async function createStringRenderer(load, { resumable = true, url = 'http://localhost/', lazyDefine = null } = {}) {
+export async function createStringRenderer(load, { resumable = true, url = 'http://localhost/', lazyDefine = null, compactIds = false } = {}) {
   BASE_URL = url;
   globalThis.__RS_SERVER__ = true;
   await load();
   if (!tags.size) throw new Error('stencilrs: the string renderer found no components. The server bundle must import its runtime from @popcorn245/stencilrs/runtime/string (build it with `stringRenderer: true`), and from this copy of the package.');
 
-  const run = (html, resume, ld) => {
+  const run = (html, resume, ld, cid) => {
     FELL = null;
     MARKS = 0;
     let tmpl = pageCache.get(html);
@@ -1238,12 +1304,12 @@ export async function createStringRenderer(load, { resumable = true, url = 'http
       pageCache.set(html, (tmpl = template(html, [])));
     }
     const st = arm();
-    const page = (RC = { hosts: [], lists: [], listen: Object.create(null), resume, root: { styles: [], done: new Set() }, late: null });
+    const page = (RC = { hosts: [], lists: [], listen: Object.create(null), resume, cid, el: 0, root: { styles: [], done: new Set() }, late: null });
     CTX = null;
     try {
       compiled(tmpl, true);
       const f = build(tmpl, [], null, 0);
-      const out = number(emitFrame(f), page, resume, ld);
+      const out = number(emitFrame(f), page, resume, ld, cid);
       if (ld) warnDefined(out);
       if (FELL !== null) throw new Fallback(FELL);
       // What a component's `disconnectedCallback` does when the page is thrown away.
@@ -1262,26 +1328,34 @@ export async function createStringRenderer(load, { resumable = true, url = 'http
       disarm(st);
     }
   };
-  const render = async (html, { resumable: resume = resumable, lazyDefine: ld = lazyDefine } = {}) => {
-    const { html: out, ctx } = run(html, resume, ld);
+  const render = async (html, { resumable: resume = resumable, lazyDefine: ld = lazyDefine, compactIds: cid = compactIds } = {}) => {
+    const { html: out, ctx } = run(html, resume, ld, cid);
     // Whatever a hook left for a microtask has happened by now; if it changed a component, the page is stale.
     await new Promise((r) => setImmediate(r));
     if (ctx.late) throw new Fallback(ctx.late);
     return out;
   };
-  render.sync = (html, opts = {}) => run(html, opts.resumable ?? resumable, opts.lazyDefine ?? lazyDefine).html;
+  render.sync = (html, opts = {}) => run(html, opts.resumable ?? resumable, opts.lazyDefine ?? lazyDefine, opts.compactIds ?? compactIds).html;
   return render;
 }
 
+/** State by host id as an array (compactIds): the ids are the document order of the hosts, so the index is the id; hosts without state hold 0. */
+const positional = (state, n) => {
+  const a = new Array(n + 1).fill(0);
+  for (const id in state) a[id] = state[id];
+  return a;
+};
+
 /** The numbering pass: the markers of the markup become ids, `s-rs`, list skips and the state script. */
-const MARKER = /([\u0001-\u0005])(\d+)\u0006/;
-const number = (html, page, resume, ld) => {
+const MARKER = /([\u0001-\u0005\u0007\u0008])(\d+)\u0006/;
+const number = (html, page, resume, ld, cid) => {
   const state = resume ? {} : null;
   const types = new Set();
   const seen = new Set(), eager = new Set();
   const ids = new Array(page.hosts.length);
   const startAt = [];
   const startCount = [];
+  const elAt = [];
   let next = 0;
   let stateless = 0;
   // [text, kind, index, text, kind, index, ..., text]: each marker's kind slot becomes what it stands for.
@@ -1310,7 +1384,7 @@ const number = (html, page, resume, ld) => {
         const tag = host.constructor.__meta.tag;
         seen.add(tag);
         if (now) eager.add(tag);
-        OUT[i] = ` s-rs="${id}"${now ? ' s-rh' : ''}`;
+        OUT[i] = ` s-rs${cid ? '' : `="${id}"`}${now ? ' s-rh' : ''}`;
         break;
       }
       case M_LISTSTART:
@@ -1318,8 +1392,23 @@ const number = (html, page, resume, ld) => {
         startCount[val] = stateless;
         OUT[i] = '';
         break;
-      case M_LISTEND:
-        if (state && stateless === startCount[val]) OUT[startAt[val]] = `~${page.lists[val].last}:${page.lists[val].total}`;
+      case M_LISTEND: {
+        const list = page.lists[val];
+        if (state && stateless === startCount[val]) {
+          if (list.elide) {
+            const len = list.items.length;
+            OUT[startAt[val]] = `~${list.last}:${list.total - 2 * (len - 1)}*${len}`;
+            for (const e of list.eids) OUT[elAt[e] + 2] = '';
+          } else OUT[startAt[val]] = `~${list.last}:${list.total}`;
+        }
+        OUT[i] = '';
+        break;
+      }
+      case M_EO:
+        elAt[val] = i;
+        OUT[i] = '';
+        break;
+      case M_EC:
         OUT[i] = '';
         break;
       case M_DOT:
@@ -1332,7 +1421,7 @@ const number = (html, page, resume, ld) => {
   let out = page.root.styles.join('') + OUT.join('');
   if (state) {
     const e = [...types].join(',');
-    out += `<script type="rs/state" e="${e}"${ld ? ` ld="${ld}" lt="${[...seen].filter((t) => !eager.has(t))}"` : ''}>${JSON.stringify(state).replace(/</g, '\\u003c')}</script>`;
+    out += `<script type="rs/state" e="${e}"${ld ? ` ld="${ld}" lt="${[...seen].filter((t) => !eager.has(t))}"` : ''}>${JSON.stringify(cid ? positional(state, next) : state).replace(/</g, '\\u003c')}</script>`;
     if (e) out += `<script>(d=>{const q=[],t="${e}".split(","),f=e=>q.push([e,e.composedPath()]);for(const k of t)d.addEventListener(k,f,!0);d.__rsq={q,off(){for(const k of t)d.removeEventListener(k,f,!0)}};d.dispatchEvent(new Event("rsinit"))})(document)</script>`;
   }
   return out;
