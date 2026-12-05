@@ -261,6 +261,27 @@ This is Qwik's resumability, adapted: Qwik also skips running components on load
 events. Unlike Qwik, the component's code is already loaded (9.5 KB gzip for the whole runtime, less when `runtimeFeatures` leaves parts out),
 so waking it costs a render, not a network round trip.
 
+### Smaller resumable HTML: `compactIds` (opt-in)
+
+```js
+const render = await createRenderer(load, { compactIds: true }); // or per render: render(html, { compactIds: true })
+```
+
+Most of a resumable page's gzipped weight is marks and state, not content. `compactIds` trims both:
+
+- `s-rs` is written bare and the state script becomes an array; the client numbers hosts in document order.
+- A regular list (two or more entries, each one element of the same host, claim numbers in step) keeps only its first
+  entry's marks; the list mark carries the count (`~2005:502*500`) and the client writes the rest back before it reads them.
+  Any other list keeps every mark.
+
+The 500-card benchmark page: 15,918 → 6,884 B gzip (-57%), 6,751 → 3,567 B brotli. Client load and first click
+unchanged in Chromium; the client runtime grows about 200 B gzip; the string renderer takes about 20% longer
+(+0.45 ms for 500 entries). `compactIds: 'ids'` keeps only the first part.
+
+Limits: ids rely on document order, so do not use it on pages that are stitched, reordered or streamed out of order.
+The streaming and islands responders do not pass it through yet (they render default pages). A third party that
+reorders a list's entries before the runtime reads them is not detected. Details: [spike-html-weight.md](spike-html-weight.md).
+
 ### Lazy define: `lazyDefine: 'wake'` (opt-in, deviates from the web platform)
 
 On a resumed page, most of the load-time JavaScript is the browser upgrading every server-rendered card when
