@@ -5,7 +5,8 @@ import { createRenderer } from '../runtime-server.js';
 import { PAGES } from './string-fixtures.mjs';
 
 const urls = JSON.parse(process.argv[2]);
-const render = await createRenderer(() => Promise.all(urls.map((u) => import(u))));
+// The eager output: the string tests compare it with a string renderer made with `lazyDefine: null` (the default is 'wake').
+const render = await createRenderer(() => Promise.all(urls.map((u) => import(u))), { lazyDefine: null });
 const out = [];
 for (const [, html, opts] of PAGES) out.push(await render(html, opts));
 // The same pages with `compactIds` (a second list, after the first).

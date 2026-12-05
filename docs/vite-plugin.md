@@ -57,6 +57,8 @@ stencilrs({ hydrateClient: true });
 stencilrs({ hydrateClient: { split: true, manifest: 'components.json', dir: 'components', tags: {}, collections: ['ionicons'], islands: true } });
 ```
 
+`hydrateClient` is for pages rendered by Stencil's hydrate app. The stencilrs runtime's own renderer (`createRenderer`) defaults to `lazyDefine: 'wake'` and resumes through `runtime.js`, not through this option (docs/runtime.md, "Lazy define").
+
 | Option | Default | Meaning |
 |---|---|---|
 | `hydrateClient` | `false` | `false`: nothing changes (the default output is byte for byte what it was; `test/vite-hydrate-client.test.js` compares it, and the Ionic build was compared before and after, `diff -r` on the whole output folder). `true`, or an object: sets `BUILD.hydrateClientSide = true` in every component module (it wins over `buildFlags`), and emits per-component modules and a manifest in a production build |
