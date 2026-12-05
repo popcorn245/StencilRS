@@ -314,8 +314,9 @@ What differs from the platform while a tag is held back (everything the page can
   methods.
 - `whenDefined` in app code or a third-party loader hangs until a wake, so do not wait for a tag that nothing touches.
 
-It stays opt-in because of the list above. Only Chromium and happy-dom are tested for it, not Firefox or WebKit
-(the browser APIs used are standard: `MutationObserver`, `customElements.upgrade`).
+It stays opt-in because of the list above. The `wake` tests (`:defined` and pending `whenDefined`, the `componentOnReady`/`@Method` shim before a wake, `forceUpdate`, the
+`MutationObserver` for instances app code creates, replayed pre-runtime events) and the `idle` test pass in Chromium, Firefox and WebKit ([CI run](https://github.com/popcorn245/StencilRS/actions/runs/47453201014),
+`PW_BROWSER=firefox|webkit node --test test/runtime-ssr.test.js`). Timings are the same in all three (median of 5 in CI, import to the replayed click applied: default 16 to 26 ms, `wake` 16 to 27 ms).
 
 ## Page-load benchmark against Qwik
 
