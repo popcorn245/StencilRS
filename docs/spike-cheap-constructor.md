@@ -9,6 +9,9 @@ roughly 3% of the page's 23-25 ms main-thread JS, for a compiler change, a new `
 below the noise of the page-level benchmarks in `spike-lazy-define.md` (their min-max ranges are 2-18 ms). It is not worth shipping,
 not even opt-in. The prototype is kept in the tree only so the numbers can be reproduced.
 
+The prototype runtime, bench scripts and tests below were not merged (verdict drop); they are kept out of the tree, and the
+file paths named here refer to that unmerged prototype.
+
 ## What was prototyped
 
 Runtime (`runtime.js`, `runtime-string.js`); the compiler was not changed (see below).
