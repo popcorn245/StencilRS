@@ -30,11 +30,18 @@ export declare function createRenderer(
      * See docs/runtime.md, "Lazy define".
      */
     lazyDefine?: 'wake' | 'idle' | null;
+    /**
+     * Opt-in, off by default: a resumable page writes each host's `s-rs` bare and the state script as an array by host
+     * id, instead of numbering every host and keying the state. The client numbers the hosts in document order itself.
+     * 500-card page: 15.9 to 13.0 KB gzip (-19%). Needs the whole page to be one render, in document order (not for
+     * fragments the client sees out of order, or pages that are split and stitched). See docs/spike-html-weight.md.
+     */
+    compactIds?: boolean;
     /** `renderer: 'string'`: called with the reason, for each page rendered by the happy-dom renderer instead. */
     onFallback?: (reason: string, html: string) => void;
   },
 ): Promise<
-  ((html: string, options?: { resumable?: boolean; /** Per render, see `lazyDefine` above. */ lazyDefine?: 'wake' | 'idle' | null }) => Promise<string>) & {
+  ((html: string, options?: { resumable?: boolean; /** Per render, see `lazyDefine` above. */ lazyDefine?: 'wake' | 'idle' | null; /** Per render, see `compactIds` above. */ compactIds?: boolean }) => Promise<string>) & {
     /** `renderer: 'string'`: how many pages fell back to the happy-dom renderer, and why the last one did. */
     fallbacks?: number;
     lastFallback?: string | null;

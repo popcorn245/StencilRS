@@ -23,6 +23,13 @@ export interface StringRenderOptions {
    * See docs/runtime.md, "Lazy define".
    */
   lazyDefine?: 'wake' | 'idle' | null;
+  /**
+   * Opt-in, off by default: a resumable page writes each host's `s-rs` bare and the state script as an array by host
+   * id, instead of numbering every host and keying the state. The client numbers the hosts in document order itself.
+   * 500-card page: 15.9 to 13.0 KB gzip (-19%). Needs the whole page to be one render, in document order (not for
+   * fragments the client sees out of order, or pages that are split and stitched). See docs/spike-html-weight.md.
+   */
+  compactIds?: boolean;
 }
 
 /**

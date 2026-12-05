@@ -101,7 +101,7 @@ const warnDefined = (html) => {
   }
 };
 
-async function createDomRenderer(load, { url = 'http://localhost/', settleRounds = 20, resumable = true, lazyDefine = null } = {}, isolate) {
+async function createDomRenderer(load, { url = 'http://localhost/', settleRounds = 20, resumable = true, lazyDefine = null, compactIds = false } = {}, isolate) {
   const { Window } = await import('happy-dom');
   const window = new Window({ url });
   const uninstallLoad = installGlobals(window);
@@ -114,7 +114,7 @@ async function createDomRenderer(load, { url = 'http://localhost/', settleRounds
 
   const document = window.document;
   let queue = Promise.resolve();
-  const renderPage = async (html, { resumable: resume = resumable, lazyDefine: ld = lazyDefine } = {}) => {
+  const renderPage = async (html, { resumable: resume = resumable, lazyDefine: ld = lazyDefine, compactIds: cid = compactIds } = {}) => {
     // Fresh state per request: no styles or components left from the last one.
     document.body.replaceChildren();
     for (const s of document.head.querySelectorAll('style[sty-id]')) s.remove();
@@ -156,6 +156,7 @@ async function createDomRenderer(load, { url = 'http://localhost/', settleRounds
       if (now) eager.add(host.localName);
       return id;
     };
+    nextId.cid = cid;
     nextId.stateless = () => (state ? stateless : -1);
     let out = '';
     out += serializeKids(document.body.firstChild, ids, nextId, null);
@@ -164,7 +165,7 @@ async function createDomRenderer(load, { url = 'http://localhost/', settleRounds
     // `e`: the events to delegate, for the components that wait.
     if (state) {
       const e = [...types].join(',');
-      out += `<script type="rs/state" e="${e}"${ld ? ` ld="${ld}" lt="${[...seen].filter((t) => !eager.has(t))}"` : ''}>${JSON.stringify(state).replace(/</g, '\\u003c')}</script>`;
+      out += `<script type="rs/state" e="${e}"${ld ? ` ld="${ld}" lt="${[...seen].filter((t) => !eager.has(t))}"` : ''}>${JSON.stringify(cid ? Array.from({ length: next + 1 }, (_, i) => state[i] || 0) : state).replace(/</g, '\\u003c')}</script>`;
       // Interactive before the runtime arrives: this catches those events until it does (which
       // replays them, see `replay` in runtime.js), and says so with an `rsinit` event.
       if (e) out += `<script>(d=>{const q=[],t="${e}".split(","),f=e=>q.push([e,e.composedPath()]);for(const k of t)d.addEventListener(k,f,!0);d.__rsq={q,off(){for(const k of t)d.removeEventListener(k,f,!0)}};d.dispatchEvent(new Event("rsinit"))})(document)</script>`;
@@ -194,11 +195,11 @@ async function createDomRenderer(load, { url = 'http://localhost/', settleRounds
  * render of the default renderer does.
  */
 async function createHybrid(load, options) {
-  const { url, resumable = true, lazyDefine = null, onFallback = null } = options;
+  const { url, resumable = true, lazyDefine = null, compactIds = false, onFallback = null } = options;
   const { createStringRenderer } = await import('./runtime-string.js');
   let strRender;
   try {
-    strRender = await createStringRenderer(() => load({ renderer: 'string' }), { resumable, lazyDefine, url });
+    strRender = await createStringRenderer(() => load({ renderer: 'string' }), { resumable, lazyDefine, compactIds, url });
   } catch (e) {
     if (e?.code === 'ERR_MODULE_NOT_FOUND' || e?.code === 'ERR_PACKAGE_PATH_NOT_EXPORTED') e.message += `\n[stencilrs] renderer: 'string' needs the server bundle built for it: set stringRenderer: true in stencilrs() and run the SSR build again (docs/runtime.md).`;
     throw e;
@@ -363,7 +364,7 @@ function serialize(node, ids, nextId, ctx) {
   if (isHost(node)) {
     const id = nextId(node);
     ids.set(node, id);
-    attrs += ` s-rs="${id}"${nextId.now ? ' s-rh' : ''}`;
+    attrs += ` s-rs${nextId.cid ? '' : `="${id}"`}${nextId.now ? ' s-rh' : ''}`;
   }
   // The events this element listens to, and the id of the component listening (it may be the
   // element itself, for `<Host onClick>`).

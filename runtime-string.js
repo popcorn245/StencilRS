@@ -1223,13 +1223,13 @@ const warnDefined = (html) => {
  * page uses something this renderer does not model (runtime-server.js's `createRenderer(load, { renderer: 'string' })`
  * catches it and renders that page with happy-dom).
  */
-export async function createStringRenderer(load, { resumable = true, url = 'http://localhost/', lazyDefine = null } = {}) {
+export async function createStringRenderer(load, { resumable = true, url = 'http://localhost/', lazyDefine = null, compactIds = false } = {}) {
   BASE_URL = url;
   globalThis.__RS_SERVER__ = true;
   await load();
   if (!tags.size) throw new Error('stencilrs: the string renderer found no components. The server bundle must import its runtime from @popcorn245/stencilrs/runtime/string (build it with `stringRenderer: true`), and from this copy of the package.');
 
-  const run = (html, resume, ld) => {
+  const run = (html, resume, ld, cid) => {
     FELL = null;
     MARKS = 0;
     let tmpl = pageCache.get(html);
@@ -1243,7 +1243,7 @@ export async function createStringRenderer(load, { resumable = true, url = 'http
     try {
       compiled(tmpl, true);
       const f = build(tmpl, [], null, 0);
-      const out = number(emitFrame(f), page, resume, ld);
+      const out = number(emitFrame(f), page, resume, ld, cid);
       if (ld) warnDefined(out);
       if (FELL !== null) throw new Fallback(FELL);
       // What a component's `disconnectedCallback` does when the page is thrown away.
@@ -1262,20 +1262,27 @@ export async function createStringRenderer(load, { resumable = true, url = 'http
       disarm(st);
     }
   };
-  const render = async (html, { resumable: resume = resumable, lazyDefine: ld = lazyDefine } = {}) => {
-    const { html: out, ctx } = run(html, resume, ld);
+  const render = async (html, { resumable: resume = resumable, lazyDefine: ld = lazyDefine, compactIds: cid = compactIds } = {}) => {
+    const { html: out, ctx } = run(html, resume, ld, cid);
     // Whatever a hook left for a microtask has happened by now; if it changed a component, the page is stale.
     await new Promise((r) => setImmediate(r));
     if (ctx.late) throw new Fallback(ctx.late);
     return out;
   };
-  render.sync = (html, opts = {}) => run(html, opts.resumable ?? resumable, opts.lazyDefine ?? lazyDefine).html;
+  render.sync = (html, opts = {}) => run(html, opts.resumable ?? resumable, opts.lazyDefine ?? lazyDefine, opts.compactIds ?? compactIds).html;
   return render;
 }
 
+/** State by host id as an array (compactIds): the ids are the document order of the hosts, so the index is the id; hosts without state hold 0. */
+const positional = (state, n) => {
+  const a = new Array(n + 1).fill(0);
+  for (const id in state) a[id] = state[id];
+  return a;
+};
+
 /** The numbering pass: the markers of the markup become ids, `s-rs`, list skips and the state script. */
 const MARKER = /([\u0001-\u0005])(\d+)\u0006/;
-const number = (html, page, resume, ld) => {
+const number = (html, page, resume, ld, cid) => {
   const state = resume ? {} : null;
   const types = new Set();
   const seen = new Set(), eager = new Set();
@@ -1310,7 +1317,7 @@ const number = (html, page, resume, ld) => {
         const tag = host.constructor.__meta.tag;
         seen.add(tag);
         if (now) eager.add(tag);
-        OUT[i] = ` s-rs="${id}"${now ? ' s-rh' : ''}`;
+        OUT[i] = ` s-rs${cid ? '' : `="${id}"`}${now ? ' s-rh' : ''}`;
         break;
       }
       case M_LISTSTART:
@@ -1332,7 +1339,7 @@ const number = (html, page, resume, ld) => {
   let out = page.root.styles.join('') + OUT.join('');
   if (state) {
     const e = [...types].join(',');
-    out += `<script type="rs/state" e="${e}"${ld ? ` ld="${ld}" lt="${[...seen].filter((t) => !eager.has(t))}"` : ''}>${JSON.stringify(state).replace(/</g, '\\u003c')}</script>`;
+    out += `<script type="rs/state" e="${e}"${ld ? ` ld="${ld}" lt="${[...seen].filter((t) => !eager.has(t))}"` : ''}>${JSON.stringify(cid ? positional(state, next) : state).replace(/</g, '\\u003c')}</script>`;
     if (e) out += `<script>(d=>{const q=[],t="${e}".split(","),f=e=>q.push([e,e.composedPath()]);for(const k of t)d.addEventListener(k,f,!0);d.__rsq={q,off(){for(const k of t)d.removeEventListener(k,f,!0)}};d.dispatchEvent(new Event("rsinit"))})(document)</script>`;
   }
   return out;
