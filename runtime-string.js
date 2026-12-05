@@ -1201,6 +1201,23 @@ const disarm = (st) => {
 };
 
 /**
+ * `lazyDefine` leaves the instances of a held-back tag undefined until something wakes them, so a rule such as
+ * `:not(:defined) { visibility: hidden }` would keep them hidden. Warns once per process (the hybrid renderer
+ * runs both renderers) when a <style> in the output uses `:defined`. Stylesheets loaded by <link> aren't read.
+ */
+const warnDefined = (html) => {
+  const key = Symbol.for('stencilrs.lazyDefine.definedWarned');
+  if (globalThis[key] || !html.includes(':defined')) return;
+  for (const m of html.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)) {
+    if (/:defined\b/.test(m[1])) {
+      globalThis[key] = true;
+      console.warn('stencilrs: lazyDefine holds back customElements.define, so `:defined` is false for a tag that has not woken yet: a rule such as `:not(:defined) { visibility: hidden }` would keep those elements hidden. Stylesheets loaded by <link> are not checked (docs/runtime.md, "Lazy define").');
+      return;
+    }
+  }
+};
+
+/**
  * `createStringRenderer(load, { resumable, url, lazyDefine })`: `load` imports the server bundle built for this
  * runtime. `render(html)` returns the same string as runtime-server.js's renderer, or throws `Fallback` when the
  * page uses something this renderer does not model (runtime-server.js's `createRenderer(load, { renderer: 'string' })`
@@ -1227,6 +1244,7 @@ export async function createStringRenderer(load, { resumable = true, url = 'http
       compiled(tmpl, true);
       const f = build(tmpl, [], null, 0);
       const out = number(emitFrame(f), page, resume, ld);
+      if (ld) warnDefined(out);
       if (FELL !== null) throw new Fallback(FELL);
       // What a component's `disconnectedCallback` does when the page is thrown away.
       for (const host of page.hosts) hook(host, '__disconnected', 'disconnectedCallback');

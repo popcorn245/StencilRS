@@ -65,6 +65,66 @@ jobs:
         with:
           path: site/dist
 
+  # lazyDefine 'wake' and shadowStyleLinks in the other engines. PW_BROWSER picks the Playwright browser the tests launch;
+  # the probe (test/browser-probe.test.js) records the FOUC and timing data per engine instead of failing on it.
+  browsers:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, firefox, webkit]
+    env:
+      PW_BROWSER: ${{ matrix.browser }}
+      PLAYWRIGHT_VERSION: 1.64.1
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo and target
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-
+
+      - name: Cache npm
+        uses: actions/cache@v4
+        with:
+          path: ~/.npm
+          key: npm-${{ runner.os }}-${{ hashFiles('**/package-lock.json') }}
+          restore-keys: npm-${{ runner.os }}-
+
+      - run: npm ci
+      - run: npm run build:native
+
+      # The root does not depend on Playwright (the ui-kit pins it); the browser tests load it when it is there.
+      - name: Install Playwright and ${{ matrix.browser }}
+        run: |
+          npm install --no-save --no-package-lock playwright@${PLAYWRIGHT_VERSION}
+          npx -y playwright@${PLAYWRIGHT_VERSION} install --with-deps ${{ matrix.browser }}
+
+      - name: lazyDefine, shadowStyleLinks and the probe in ${{ matrix.browser }}
+        run: >
+          node --test
+          test/runtime-ssr.test.js
+          test/shadow-style-links-hydrate.test.js
+          test/browser-probe.test.js
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: browser-probe-${{ matrix.browser }}
+          path: test-results/
+          if-no-files-found: ignore
+
   deploy:
     needs: build
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'

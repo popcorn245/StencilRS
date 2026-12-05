@@ -165,6 +165,33 @@ try {
 }
 const chromiumOnly = { skip: !chromium && 'playwright not installed' };
 
+test('string renderer: lazyDefine writes ld/lt (byte-identical to happy-dom: see the fixture pages), leaves the default output alone, and warns once about :defined', async () => {
+  const page = '<style>x-click:not(:defined){visibility:hidden}</style><x-click></x-click>';
+  const plain = await strRender(page);
+  assert.doesNotMatch(plain, / ld=/);
+  for (const mode of ['wake', 'idle']) {
+    const out = await strRender(page, { lazyDefine: mode });
+    assert.match(out, new RegExp(`<script type="rs/state" e="click" ld="${mode}" lt="x-click">`));
+    assert.equal(out.replace(` ld="${mode}" lt="x-click"`, ''), plain);
+  }
+  const warnings = [];
+  const orig = console.warn;
+  console.warn = (m) => warnings.push(m);
+  const key = Symbol.for('stencilrs.lazyDefine.definedWarned');
+  try {
+    delete globalThis[key];
+    await strRender(page);
+    await strRender('<x-click></x-click>', { lazyDefine: 'wake' });
+    assert.equal(warnings.length, 0);
+    await strRender(page, { lazyDefine: 'wake' });
+    strRender.sync(page, { lazyDefine: 'wake' });
+    assert.equal(warnings.length, 1);
+  } finally {
+    console.warn = orig;
+    delete globalThis[key];
+  }
+});
+
 test('client: the string output hydrates keeping every server node, resumes, and clicks work', chromiumOnly, async () => {
   for (const resumable of [false, true]) {
     const html = await strRender('<x-click></x-click>', { resumable });

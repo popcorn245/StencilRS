@@ -185,3 +185,20 @@ export class CmpF {
   assert.match(code, /__rs_t\(__rs_tmpl\d, \[i\], i\)/);
   assert.match(code, /__rs_define\(CmpF, \{\s*tag: "cmp-f",\s*scoped: false,\s*shadow: true/);
 });
+
+test("componentExport 'stencilrs' names the @Methods for lazyDefine's shim, and only when there are some", () => {
+  const src = `import { Component, Method, h } from '@stencil/core';
+@Component({ tag: 'cmp-m', encapsulation: { type: 'shadow' } })
+export class CmpM {
+  @Method() async open() {}
+  @Method() async close() {}
+  helper() {}
+  render() { return <p />; }
+}`;
+  const { code, diagnostics } = transpile(src, { file: 'cmp-m.tsx', componentExport: 'stencilrs' });
+  assert.deepEqual(diagnostics, []);
+  assert.match(code, /listeners: \[\],\s*methods: \["open", "close"\]\s*\}\);/);
+  assert.doesNotMatch(code, /"helper"\]/);
+  const plain = transpile(src.replace(/@Method\(\) /g, ''), { file: 'cmp-m.tsx', componentExport: 'stencilrs' }).code;
+  assert.doesNotMatch(plain, /methods:/);
+});
