@@ -312,8 +312,50 @@ const markData = (node, m) => `^${node.nodeType === 3 ? 't' : ''}${m.n ?? ''}${m
  * marker shows that: its host rendered once, resuming is on, every component in it got a state
  * entry, and its first node is a plain mark in the same parent.
  */
+/**
+ * compactIds: a regular list (every entry is a start text, one element and a marker, and their claims are what the
+ * client can compute from the first entry's) keeps the marks of its first entry only. Entry `i` has start `a + 2i`,
+ * marker `a + 2i + 1` and, on its element, the first element's claims minus `q * i`, `q` being the claims each entry took
+ * (`last` is the list's last claim; entries are built last to first). The string renderer decides the same from its
+ * frames (`elidable` in runtime-string.js); runtime.js's `expandList` writes them back. Returns the entries, 0 when the
+ * list is not regular (nothing is changed).
+ */
+function elideList(out, kids, from, ctx, last) {
+  // The entries' nodes that write something (an entry's empty text range start writes nothing).
+  const at = [];
+  for (let j = from; j < kids.length; j++) if (out[j] !== '') at.push(j);
+  if (at.length % 3 !== 0) return 0;
+  const len = at.length / 3;
+  if (len < 2) return 0;
+  const a = kids[at[0]].__rsn?.[0];
+  const span = last - a + 1;
+  if (!(span % len === 0 && span / len > 2)) return 0;
+  const q = span / len - 2;
+  let x0 = null;
+  for (let i = 0; i < len; i++) {
+    const [js, je, jm] = [at[3 * i], at[3 * i + 1], at[3 * i + 2]];
+    const [S, E, M] = [kids[js], kids[je], kids[jm]];
+    if (S.nodeType !== 3 || S.data !== '' || S.__rsn?.length !== 1 || S.__rsn[0] !== a + 2 * i || S.__rsh !== ctx || S.__lp || !/^<!--\^t\d+-->$/.test(out[js])) return 0;
+    if (M.nodeType !== 8 || M.data !== '' || M.__rsn?.length !== 1 || M.__rsn[0] !== a + 2 * i + 1 || M.__rsh !== ctx || M.__lp || !/^<!--\^\d+-->$/.test(out[jm])) return 0;
+    const x = E.nodeType === 1 && E.__rsh === ctx && !E.__lp && E.__rsn;
+    const off = E.__rnOff;
+    if (!x || !x.length || !off || !out[je].startsWith(' r:n="', off[0])) return 0;
+    if (i === 0) x0 = x;
+    else if (x.length !== x0.length || x.some((v, k) => v !== x0[k] - q * i)) return 0;
+  }
+  for (let i = 1; i < len; i++) {
+    const [js, je, jm] = [at[3 * i], at[3 * i + 1], at[3 * i + 2]];
+    const [b, e] = kids[je].__rnOff;
+    out[js] = '';
+    out[jm] = '';
+    out[je] = out[je].slice(0, b) + out[je].slice(e);
+  }
+  return len;
+}
+
 function serializeKids(first, ids, nextId, ctx) {
   const out = [];
+  const kids = []; // the node of each entry of `out`
   let open = null;
   let count = 0; // nodes the browser will parse from what is written so far
   let prevText = false;
@@ -324,11 +366,15 @@ function serializeKids(first, ids, nextId, ctx) {
       // `~<last claim>:<nodes before the marker>`, so the client steps over them without reading.
       const r = n.__rsr;
       const s = nextId.stateless();
-      if (r && n.__rsh.__rc === 1 && s >= 0 && s === o.s && !o.merged && /^<!--\^t[\d.,]+-->$/.test(out[o.i])) out[o.i] = `${out[o.i].slice(0, -3)}~${r[1]}:${count - o.c}-->`;
+      if (r && n.__rsh.__rc === 1 && s >= 0 && s === o.s && !o.merged && /^<!--\^t[\d.,]+-->$/.test(out[o.i])) {
+        const len = nextId.cid === true ? elideList(out, kids, o.i, ctx, r[1]) : 0;
+        out[o.i] = `${out[o.i].slice(0, -3)}~${r[1]}:${count - o.c - 2 * Math.max(len - 1, 0)}${len ? `*${len}` : ''}-->`;
+      }
       open.delete(n);
     }
     const html = serialize(n, ids, nextId, ctx);
     out.push(html);
+    kids.push(n);
     if (html === '') continue;
     // Count the nodes: a text the parser would merge into the one before it doesn't count.
     const startsText = html[0] !== '<';
@@ -357,7 +403,11 @@ function serialize(node, ids, nextId, ctx) {
   for (const a of node.attributes) attrs += a.value === '' ? ` ${a.name}` : ` ${a.name}="${escAttr(a.value)}"`;
   const m = marks(node, ids, ctx);
   if (m) {
-    if (m.n) attrs += ` r:n="${m.n}"`;
+    if (m.n) {
+      const at = 1 + tag.length + attrs.length;
+      attrs += ` r:n="${m.n}"`;
+      node.__rnOff = [at, 1 + tag.length + attrs.length];
+    }
     if (m.l) attrs += ` r:l="${m.l}"${m.h ? ' r:h' : ''}`;
   }
   let inner = '';

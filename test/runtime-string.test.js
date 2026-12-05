@@ -170,11 +170,15 @@ test('string renderer: compactIds is byte-identical to happy-dom, and only chang
   for (const [i, [name, html, opts, reason]] of PAGES.entries()) {
     if (reason) continue;
     const o = { ...opts, compactIds: true };
-    const out = await strRender(html, o);
+    let out = await strRender(html, o);
     // A few fixtures read a counter that runs on across renders: those compare with the digits blanked.
     const want = oracle[PAGES.length + i];
     if (out !== want) assert.equal(out.replace(/\d+/g, '#'), want.replace(/\d+/g, '#'), name);
+    const ids = await strRender(html, { ...opts, compactIds: 'ids' });
+    const wantIds = oracle[2 * PAGES.length + i];
+    if (ids !== wantIds) assert.equal(ids.replace(/\d+/g, '#'), wantIds.replace(/\d+/g, '#'), `${name} (ids)`);
     const plain = await strRender(html, opts);
+    out = ids;
     const norm = (h) => h.replace(/ s-rs(="\d+")?/g, ' s-rs').replace(/<script type="rs\/state"([^>]*)>.*?<\/script>/, '<script type="rs/state"$1></script>');
     if (norm(out) !== norm(plain)) assert.equal(norm(out).replace(/\d+/g, '#'), norm(plain).replace(/\d+/g, '#'), name);
     if (/ s-rs/.test(out)) assert.doesNotMatch(out, / s-rs="/, name);

@@ -854,14 +854,16 @@ const parseMark = (d) => {
   const at = d.indexOf('@');
   const til = d.indexOf('~');
   const ids = d.slice(t ? 2 : 1, til >= 0 ? til : at < 0 ? end : at);
-  let r = null, c = 0;
+  let r = null, c = 0, e = 0;
   if (til >= 0) {
     const s = d.slice(til + 1, at < 0 ? end : at);
     const colon = s.indexOf(':');
+    const star = s.indexOf('*');
     r = +s.slice(0, colon);
-    c = +s.slice(colon + 1);
+    c = +s.slice(colon + 1, star < 0 ? s.length : star);
+    if (star >= 0) e = +s.slice(star + 1);
   }
-  return { t, n: ids || null, l: at < 0 ? null : d.slice(at + 1, end), h, r, c };
+  return { t, n: ids || null, l: at < 0 ? null : d.slice(at + 1, end), h, r, c, e };
 };
 
 /**
@@ -871,6 +873,33 @@ const parseMark = (d) => {
  * removed, whichever host gets to it first. Another component's element is not entered unless
  * it holds slotted content (`r:s`), since none of this host's nodes can be inside otherwise.
  */
+/**
+ * A regular list (`^t6~2005:502*500`, compactIds): the server wrote the marks of its first entry only, and its element
+ * claims, starts and markers are arithmetic: entry `i` has start `a + 2i`, marker `a + 2i + 1`, and the first
+ * element's claim numbers minus `q * i`, with `q` the claims each entry took (the list spans `a` to `last`, `a + 2 * len`
+ * of them starts and markers). Writes them back as the server writes them for a list that is not regular, so the marks
+ * are read as usual. Anything that is not that shape is left as it is (the claims then do not match, and the host renders again).
+ */
+const expandList = (parent, n, m) => {
+  const a = +m.n;
+  const len = m.e;
+  const q = (m.r - a + 1) / len - 2;
+  const first = n.nextSibling;
+  const marker = first && first.nextSibling;
+  const base = first && first.nodeType === 1 && first.getAttribute('r:n');
+  if (!base || !marker || marker.nodeType !== 8 || !(q > 0)) return;
+  const xs = base.split(',').map(Number);
+  let el = marker.nextSibling;
+  for (let i = 1; i < len; i++) {
+    if (!el || el.nodeType !== 1) return;
+    const next = el.nextSibling;
+    el.setAttribute('r:n', xs.map((x) => x - q * i).join(','));
+    ins(parent, document.createComment(`^t${a + 2 * i}`), el);
+    ins(parent, document.createComment(`^${a + 2 * i + 1}`), next);
+    el = next;
+  }
+};
+
 const scan = (root, id, first = null, stop = null) => {
   const map = new Map();
   const logical = [];
@@ -931,6 +960,7 @@ const scan = (root, id, first = null, stop = null) => {
             }
           }
         }
+        if (m.e && m.r !== null && own(m.n) !== null) expandList(parent, n, m);
         if (m.t) {
           let text = n.nextSibling;
           if (!text || text.nodeType !== 3 || text.__rsMark !== undefined) text = ins(parent, document.createTextNode(''), n.nextSibling);
