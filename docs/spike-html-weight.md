@@ -9,6 +9,9 @@ CSS). stencilrs output from the string renderer (`createStringRenderer`, identic
 are gzip level 9 and brotli q11 (window 4 MB) of the body HTML; they are deterministic. Astro's page is static (no interactivity), Solid's carries
 hydration keys, Lit's carries DSD and `<!--lit-part-->` markers.
 
+**Status:** the `compactIds` prototype described below is not in the tree yet (decision 2026-12-05): it waits for the list-marks
+spike so the two ship together. The code is kept as a patch (commit 2d4116c, also on the `spike/compact-ids` branch).
+
 ## 1. Baseline
 
 | Page | Raw B | Gzip B | Brotli B | Gzip vs stencilrs |

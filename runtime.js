@@ -901,7 +901,7 @@ const scan = (root, id, first = null, stop = null) => {
         const ids = n.getAttribute('r:n');
         const l = n.getAttribute('r:l');
         if (ids !== null || l !== null) read(n, ids, l);
-        const sr = F_HYDRATE ? sidOf(n) : null;
+        const sr = n.getAttribute('s-rs');
         if ((sr === null || sr === id) && !(n instanceof Base)) visit(n);
         else if (n.hasAttribute('r:s') || n.__rss) {
           // Another component holding slotted content: only marks with this one's id count.
@@ -947,26 +947,6 @@ const scan = (root, id, first = null, stop = null) => {
   if (first) visit(stop.parentNode, first, stop);
   else visit(root);
   return { map, logical };
-};
-
-/**
- * A host's id: its `s-rs`. A page rendered with `compactIds` writes the attribute bare, and the ids are the
- * hosts' places in document order (a host, then the hosts in its shadow tree, then those in its light
- * children), as the server counted them. Numbered the first time one is needed, over the whole document; a host that
- * parses later (a page still arriving when the runtime runs) gets the next number, which holds while the document only grows at its end.
- */
-let sidK = 0;
-const sidWalk = (root) => {
-  for (const c of root.querySelectorAll('[s-rs]')) {
-    if (c.__sid === undefined && c.getAttribute('s-rs') === '') c.__sid = String(++sidK);
-    if (c.shadowRoot) sidWalk(c.shadowRoot);
-  }
-};
-const sidOf = (el) => {
-  const v = el.__sid ?? el.getAttribute('s-rs');
-  if (v !== '') return v;
-  sidWalk(document);
-  return el.__sid ?? null;
 };
 
 const MARK_ATTRS = ['r:n', 'r:e'];
@@ -1350,7 +1330,7 @@ export class Base extends (F_LIGHT ? Light : HTMLElement) {
       this.__f |= CONNECTED_ONCE;
       // Server-rendered on a resumable page: the component takes its state from the page, which
       // it does whether or not it waits (a parent that waits won't pass it its props).
-      const id = F_HYDRATE && !SERVER ? sidOf(this) : null;
+      const id = F_HYDRATE && !SERVER ? this.getAttribute('s-rs') : null;
       // A build without hydration (`runtimeFeatures`) on a page the server rendered would render everything again beside the server's nodes: say so, once.
       if (!F_HYDRATE && !SERVER && !noHydrate && this.hasAttribute('s-rs')) console.error('stencilrs: server-rendered page, build without hydration (runtimeFeatures)'), (noHydrate = 1);
       const resumed = F_RESUME && id !== null && hasState();
@@ -1402,7 +1382,7 @@ export class Base extends (F_LIGHT ? Light : HTMLElement) {
       console.error(e);
     }
     const meta = this.constructor.__meta;
-    const ssr = F_HYDRATE && !SERVER ? sidOf(this) : null;
+    const ssr = F_HYDRATE && !SERVER ? this.getAttribute('s-rs') : null;
     if (ssr !== null) {
       this.removeAttribute('s-rs');
       if (!hydrateEl.call(this, ssr, meta)) {
@@ -1546,7 +1526,7 @@ function resumeEl() {
   if (!this.__lazy) return;
   this.__lazy = false;
   if (this.__ps !== undefined) loadState.call(this);
-  waiting.delete(sidOf(this));
+  waiting.delete(this.getAttribute('s-rs'));
   this.__load();
 }
 

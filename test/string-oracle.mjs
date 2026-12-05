@@ -8,7 +8,5 @@ const urls = JSON.parse(process.argv[2]);
 const render = await createRenderer(() => Promise.all(urls.map((u) => import(u))));
 const out = [];
 for (const [, html, opts] of PAGES) out.push(await render(html, opts));
-// The same pages with `compactIds` (a second list, after the first).
-for (const [, html, opts] of PAGES) out.push(await render(html, { ...opts, compactIds: true }));
 process.stdout.write(JSON.stringify(out));
 process.exit(0);

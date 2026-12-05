@@ -198,45 +198,6 @@ test('client: resuming hydrates nothing on load, then only what an event reaches
   }
 });
 
-test('server: compactIds writes s-rs bare and the state as an array by document order, and nothing else changes', async () => {
-  const page = '<ssr-list items="a,b,c"></ssr-list><ssr-card heading="Other"></ssr-card>';
-  const plain = await render(page);
-  const compact = await render(page, { compactIds: true });
-  assert.match(compact, /<script type="rs\/state" e="click">\[0,.*\{.*\}/);
-  assert.doesNotMatch(compact, / s-rs="/);
-  const norm = (h) => h.replace(/ s-rs(="\d+")?/g, ' s-rs').replace(/<script type="rs\/state".*?<\/script>/, '');
-  assert.equal(norm(compact), norm(plain));
-  const ids = [...plain.matchAll(/ s-rs="(\d+)"/g)].map((m) => +m[1]);
-  assert.deepEqual(ids, ids.map((_, i) => i + 1), 'ids are the hosts in document order');
-  const state = (h) => JSON.parse(h.match(/<script type="rs\/state"[^>]*>(.*?)<\/script>/)[1]);
-  const obj = state(plain);
-  assert.deepEqual(state(compact), Array.from({ length: ids.length + 1 }, (_, i) => obj[i] || 0));
-});
-
-test('client: a compactIds page resumes like a default one (ids by document order, shadow hosts included)', chromiumOnly, async () => {
-  const html = await render('<ssr-list items="a,b,c"></ssr-list><ssr-card heading="Other"></ssr-card>', { compactIds: true });
-  const browser = await chromium.launch();
-  try {
-    const { page, errors, define } = await servePage(browser, html);
-    await page.evaluate(() => (window.before = [...document.querySelectorAll('li')]));
-    await define();
-    const waiting = () => page.evaluate(() => [...document.querySelectorAll('ssr-list, ssr-card, ssr-badge')].map((e) => `${e.localName}:${e.__lazy ? 'waiting' : 'awake'}`));
-    assert.deepEqual(await waiting(), ['ssr-list:waiting', 'ssr-card:waiting', 'ssr-badge:waiting', 'ssr-card:waiting', 'ssr-badge:waiting']);
-    assert.equal(await page.evaluate(() => document.querySelectorAll('ssr-card')[1].heading), 'Other');
-    await page.click('body > ssr-card button');
-    await page.evaluate(() => new Promise((r) => setTimeout(r, 10)));
-    assert.deepEqual(await waiting(), ['ssr-list:waiting', 'ssr-card:waiting', 'ssr-badge:waiting', 'ssr-card:awake', 'ssr-badge:awake']);
-    assert.equal(await page.evaluate(() => document.querySelectorAll('ssr-badge')[1].shadowRoot.querySelector('.n').textContent), '1');
-    await page.evaluate(() => (document.querySelector('ssr-list').items = 'c,a'));
-    await page.evaluate(() => new Promise((r) => setTimeout(r, 10)));
-    assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('ssr-list li')].map((li) => li.textContent)), ['c', 'a']);
-    assert.equal(await page.evaluate(() => document.querySelectorAll('ssr-list li')[1] === window.before[0]), true);
-    assert.deepEqual(errors, []);
-  } finally {
-    await browser.close();
-  }
-});
-
 /** Serves `html` and the compiled fixtures to a fresh Chromium page; the components load on `define()`. */
 async function servePage(browser, html) {
   const page = await browser.newPage();
