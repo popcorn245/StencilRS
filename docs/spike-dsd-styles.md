@@ -194,7 +194,7 @@ twice in memory as today's inline `<style>` + adopted sheet.
 
 ## What is left
 
-- Cross-browser FOUC/render-blocking behaviour (Firefox, WebKit); only Chromium was available.
+- ~~Cross-browser FOUC/render-blocking behaviour~~ measured: Firefox flashes, Chromium and WebKit do not (see docs/shadow-style-links.md, [CI run](https://github.com/popcorn245/StencilRS/actions/runs/47453201014)).
 - A serializer-level implementation (avoid the second pass), and sharing the sheets across pages of one app: one file per component is what
   a build could emit once (`/c/<tag>.<hash>.css`) instead of the server learning them at render time, so the first request for the page
   and its sheets could be parallelised by `Link: <...>; rel=preload` headers / 103 Early Hints (not measured).

@@ -1,24 +1,18 @@
-// `shadowStyleLinks` in Chromium (the only browser installed where this was written): a page whose shadow roots link their styles is styled by
+// `shadowStyleLinks` in the browser PW_BROWSER names (Chromium by default): a page whose shadow roots link their styles is styled by
 // them, hydrates exactly like the page with inline styles (every server node adopted, the click works, no errors), and `sty-id` stays on the link.
-// Firefox and WebKit are not covered.
+// CI runs it in Firefox and WebKit too (the `browsers` job).
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createRequire } from 'node:module';
 import { after, test } from 'node:test';
 
+import { browserType, skipReason } from './browser-engine.mjs';
 import { stencilEngine } from '../express.js';
 import { ISLAND_A, ISLAND_B, SHELL } from './fixtures/islands/build.mjs';
 import { buildFixture } from './fixtures/islands/setup.mjs';
 
-let chromium;
-try {
-  ({ chromium } = createRequire(import.meta.url)('playwright'));
-} catch {
-  // no browser here
-}
-const skip = !chromium && 'playwright not installed';
+const skip = skipReason;
 
 const built = await buildFixture({ client: true });
 const clientJs = readFileSync(`${built.client}/components.js`, 'utf8');
@@ -110,7 +104,7 @@ test('linked shadow styles style the page, and it hydrates like the inline one',
   assert.doesNotMatch(withLinks, /<template shadowrootmode="open"[^>]*><style/);
   assert.match(withLinks, /<link rel="stylesheet" href="\/c\/sc-isl-counter\.[0-9a-f]+\.css" sty-id="sc-isl-counter/);
 
-  const browser = await chromium.launch();
+  const browser = await browserType.launch();
   try {
     const a = await visit(browser, inline, null);
     const b = await visit(browser, withLinks, linked.shadowStyles);
@@ -138,7 +132,7 @@ test('an islands view with the render cache: the page of a cache hit hydrates th
   islands.shadowStyles.sheets.clear(); // the store lost its sheets: a hit must not leave the page without them
   const again = await render(islands, file);
   assert.equal(again, first);
-  const browser = await chromium.launch();
+  const browser = await browserType.launch();
   try {
     const r = await visit(browser, again, islands.shadowStyles);
     assert.deepEqual(r.errors, []);
@@ -153,7 +147,7 @@ test('an islands view with the render cache: the page of a cache hit hydrates th
 
 test('a streamed islands page (in order and out of order) links its sheets and hydrates the same', { skip }, async () => {
   const file = write('stream.html', page(SHELL(`<stencil-island name="a" client="visible">${ISLAND_A}</stencil-island>`, `<stencil-island name="b">${ISLAND_B}</stencil-island>`)));
-  const browser = await chromium.launch();
+  const browser = await browserType.launch();
   try {
     for (const mode of ['in-order', 'out-of-order']) {
       let html = '';

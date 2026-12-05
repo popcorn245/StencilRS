@@ -2,7 +2,6 @@
 // then load the markup in Chromium with the same components and check that the client takes over.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
 import { test } from 'node:test';
 
 import { createRenderer } from '../runtime-server.js';
@@ -35,12 +34,8 @@ test('server: renders are independent', async () => {
   assert.equal(html, '<ssr-badge count="3" class="hydrated" s-rs="1"><template shadowrootmode="open"><style sty-id="ssr-badge">:host{color:red}</style><span class="n">3</span></template></ssr-badge>');
 });
 
-let chromium;
-try {
-  ({ chromium } = createRequire(import.meta.url)('playwright'));
-} catch {
-  // no browser here
-}
+// PW_BROWSER picks the engine of the `lazy define` tests below; the others stay Chromium-only (skipped under another engine).
+import { browserType, chromium, engine, skipReason } from './browser-engine.mjs';
 
 async function hydrateInChromium(html) {
   const browser = await chromium.launch();
@@ -87,7 +82,8 @@ async function hydrateInChromium(html) {
   return state;
 }
 
-const chromiumOnly = { skip: !chromium && 'playwright not installed' };
+const chromiumOnly = { skip: !chromium && (skipReason || `Chromium only (PW_BROWSER=${engine})`) };
+const anyEngine = { skip: skipReason };
 
 test('client: hydrates in place, keeping every server node, and takes over', chromiumOnly, async () => {
   const state = await hydrateInChromium(await render(PAGE, { resumable: false }));
@@ -284,8 +280,8 @@ test('client: events from before the runtime arrived are replayed once it has', 
   }
 });
 
-test('client: lazy define (wake) keeps waiting tags undefined until an event, a render or a replay needs them', chromiumOnly, async () => {
-  const browser = await chromium.launch();
+test('client: lazy define (wake) keeps waiting tags undefined until an event, a render or a replay needs them', anyEngine, async () => {
+  const browser = await browserType.launch();
   try {
     const { page, errors, define, tick } = await servePage(browser, await render('<ssr-shop></ssr-shop>', { lazyDefine: 'wake' }));
     // An event from before the runtime: caught by the inline catcher, replayed once the tag is defined.
@@ -318,8 +314,8 @@ test('client: lazy define (wake) keeps waiting tags undefined until an event, a 
   }
 });
 
-test('client: lazy define (idle) defines the held-back tags when the browser is idle', chromiumOnly, async () => {
-  const browser = await chromium.launch();
+test('client: lazy define (idle) defines the held-back tags when the browser is idle', anyEngine, async () => {
+  const browser = await browserType.launch();
   try {
     const { page, errors, define } = await servePage(browser, await render('<ssr-shop></ssr-shop>', { lazyDefine: 'idle' }));
     await define();
@@ -332,8 +328,8 @@ test('client: lazy define (idle) defines the held-back tags when the browser is 
   }
 });
 
-test('client: lazy define (wake): componentOnReady, forceUpdate and @Methods on a held-back element define the tag and forward', chromiumOnly, async () => {
-  const browser = await chromium.launch();
+test('client: lazy define (wake): componentOnReady, forceUpdate and @Methods on a held-back element define the tag and forward', anyEngine, async () => {
+  const browser = await browserType.launch();
   try {
     const { page, errors, define } = await servePage(browser, await render('<ssr-gauge></ssr-gauge><ssr-gauge></ssr-gauge><div id="plain"></div>', { lazyDefine: 'wake' }));
     await define();
@@ -351,7 +347,7 @@ test('client: lazy define (wake): componentOnReady, forceUpdate and @Methods on 
   } finally {
     await browser.close();
   }
-  const b2 = await chromium.launch();
+  const b2 = await browserType.launch();
   try {
     // componentOnReady resolves after the upgrade, with the element.
     const { page, errors, define } = await servePage(b2, await render('<ssr-gauge></ssr-gauge>', { lazyDefine: 'wake' }));
@@ -368,8 +364,8 @@ test('client: lazy define (wake): componentOnReady, forceUpdate and @Methods on 
   }
 });
 
-test('client: lazy define (wake): an instance created by app code is upgraded, and the observer goes away when nothing is held back', chromiumOnly, async () => {
-  const browser = await chromium.launch();
+test('client: lazy define (wake): an instance created by app code is upgraded, and the observer goes away when nothing is held back', anyEngine, async () => {
+  const browser = await browserType.launch();
   try {
     const { page, errors, define, tick } = await servePage(browser, await render('<ssr-gauge></ssr-gauge>', { lazyDefine: 'wake' }));
     await page.evaluate(() => {
@@ -391,7 +387,7 @@ test('client: lazy define (wake): an instance created by app code is upgraded, a
   } finally {
     await browser.close();
   }
-  const b2 = await chromium.launch();
+  const b2 = await browserType.launch();
   try {
     // A subtree inserted as HTML, with the tag deep inside; and an element the page moves is not a reason to wait.
     const { page, errors, define, tick } = await servePage(b2, await render('<ssr-gauge></ssr-gauge>', { lazyDefine: 'wake' }));
@@ -405,8 +401,8 @@ test('client: lazy define (wake): an instance created by app code is upgraded, a
   }
 });
 
-test('client: lazy define (wake): the server instances present at load are not new elements', chromiumOnly, async () => {
-  const browser = await chromium.launch();
+test('client: lazy define (wake): the server instances present at load are not new elements', anyEngine, async () => {
+  const browser = await browserType.launch();
   try {
     const { page, errors, define, tick } = await servePage(browser, await render('<ssr-gauge></ssr-gauge>', { lazyDefine: 'wake' }));
     await define();
@@ -439,8 +435,8 @@ test('server: lazyDefine warns once when a <style> in the page uses :defined (bo
   }
 });
 
-test('client: lazy define leaves a tag with an instance that must hydrate on load alone', chromiumOnly, async () => {
-  const browser = await chromium.launch();
+test('client: lazy define leaves a tag with an instance that must hydrate on load alone', anyEngine, async () => {
+  const browser = await browserType.launch();
   try {
     // ssr-live binds a signal: it can't wait, so its tag is defined at once.
     const { page, errors, define } = await servePage(browser, await render('<ssr-live></ssr-live>', { lazyDefine: 'wake' }));

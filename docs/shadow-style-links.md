@@ -124,11 +124,19 @@ streamed in order and out of order), with every server node adopted, no errors, 
 
 - **Content Security Policy.** `style-src` must allow the origin the sheets are served from (`'self'` when `base` is on your origin). Inline `<style>`
   needs `'unsafe-inline'` or a nonce; links do not, so enabling this can let you tighten the policy for the shadow styles.
-- **Firefox and WebKit are unverified.** Only Chromium was tested. In Chromium a `<link rel=stylesheet>` in a shadow root holds back the content
-  after it until the sheet arrives, so there is no flash of unstyled content (checked with sheets served 1.2 s late). The HTML Standard only
-  makes parser-inserted links in `<head>` render-blocking; a link in a shadow root in `<body>` is not blocking per spec, so another engine may paint
-  the component before its sheet arrives: a possible flash of unstyled content. Test your pages there before turning it on; `minUses` and keeping
-  above-the-fold roots inline limit the exposure.
+- **Firefox flashes unstyled content; Chromium and WebKit do not** ([CI run](https://github.com/popcorn245/StencilRS/actions/runs/47453201014), `test/browser-probe.test.js`, Playwright 1.64.1, sheet served 800 ms late).
+  The linked-sheet hydrate tests (`test/shadow-style-links-hydrate.test.js`) pass in Chromium, Firefox and WebKit: styled before any script, same hydrated DOM, one request.
+  The probe samples every animation frame during load for a shadow `.box`'s computed border (it is 1px only once the sheet applies), and screenshots the shadow hosts' region at about 300 ms:
+
+  | engine | shared `<link>` | inline `<style>` | what the probe saw with the link |
+  |---|---|---|---|
+  | Chromium | no flash | no flash | 0 unstyled frames; the region is blank at 300 ms (content held back) |
+  | WebKit | no flash | no flash | 0 unstyled frames; the screenshot waited about 0.83 s for the first paint, then showed the styled page |
+  | Firefox | **flash** | no flash | 51 of 69 frames rendered with the shadow content unstyled, the first at 13 ms; the content is laid out and drawn before the sheet arrives |
+
+  So a link in a shadow root in `<body>` does not block rendering in Firefox, as the HTML Standard predicts. The Firefox evidence is rendered frames with unstyled computed style (a screenshot
+  there also waited for the sheet, so it could not show pixels); it is the same signal the other engines gave 0 frames on. Until that is solved (for example a render-blocking `<link>` in
+  `<head>` for the first paint, or a hidden-until-styled rule), do not make it a default; opting in is fine where Firefox users can see a brief flash, or for content below the fold.
 - The sheets are one request each (h2/h3 make that cheap; HTTP/1.1 makes 30 of them expensive).
 - The Stencil client keeps the sheet twice in memory after hydration (the link's and the adopted one), as it does with the inline style.
 - `dir` writes synchronously, once per distinct sheet, on the render that first sees it.
