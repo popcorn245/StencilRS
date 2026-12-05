@@ -1277,10 +1277,18 @@ const warnDefined = (html) => {
   for (const m of html.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)) {
     if (/:defined\b/.test(m[1])) {
       globalThis[key] = true;
-      console.warn('stencilrs: lazyDefine holds back customElements.define, so `:defined` is false for a tag that has not woken yet: a rule such as `:not(:defined) { visibility: hidden }` would keep those elements hidden. Stylesheets loaded by <link> are not checked (docs/runtime.md, "Lazy define").');
+      console.warn('stencilrs: lazyDefine (the default, \'wake\') holds back customElements.define, so `:defined` is false for a tag that has not woken yet: a rule such as `:not(:defined) { visibility: hidden }` would keep those elements hidden. Pass `lazyDefine: null` to createRenderer (or per render) to turn it off. Stylesheets loaded by <link> are not checked (docs/runtime.md, "Lazy define").');
       return;
     }
   }
+};
+
+/** `lazyDefine` as the renderers use it: `undefined` is the default, 'wake'; `null` and `false` are off. */
+export const lazyMode = (v) => {
+  if (v === undefined) return 'wake';
+  if (v === null || v === false) return null;
+  if (v === 'wake' || v === 'idle') return v;
+  throw new TypeError(`stencilrs: lazyDefine must be 'wake', 'idle', null or false, got ${JSON.stringify(v)}`);
 };
 
 /**
@@ -1289,7 +1297,8 @@ const warnDefined = (html) => {
  * page uses something this renderer does not model (runtime-server.js's `createRenderer(load, { renderer: 'string' })`
  * catches it and renders that page with happy-dom).
  */
-export async function createStringRenderer(load, { resumable = true, url = 'http://localhost/', lazyDefine = null, compactIds = false } = {}) {
+export async function createStringRenderer(load, { resumable = true, url = 'http://localhost/', lazyDefine, compactIds = false } = {}) {
+  lazyDefine = lazyMode(lazyDefine);
   BASE_URL = url;
   globalThis.__RS_SERVER__ = true;
   await load();
@@ -1310,7 +1319,7 @@ export async function createStringRenderer(load, { resumable = true, url = 'http
       compiled(tmpl, true);
       const f = build(tmpl, [], null, 0);
       const out = number(emitFrame(f), page, resume, ld, cid);
-      if (ld) warnDefined(out);
+      if (ld && resume) warnDefined(out);
       if (FELL !== null) throw new Fallback(FELL);
       // What a component's `disconnectedCallback` does when the page is thrown away.
       for (const host of page.hosts) hook(host, '__disconnected', 'disconnectedCallback');
@@ -1329,13 +1338,13 @@ export async function createStringRenderer(load, { resumable = true, url = 'http
     }
   };
   const render = async (html, { resumable: resume = resumable, lazyDefine: ld = lazyDefine, compactIds: cid = compactIds } = {}) => {
-    const { html: out, ctx } = run(html, resume, ld, cid);
+    const { html: out, ctx } = run(html, resume, lazyMode(ld), cid);
     // Whatever a hook left for a microtask has happened by now; if it changed a component, the page is stale.
     await new Promise((r) => setImmediate(r));
     if (ctx.late) throw new Fallback(ctx.late);
     return out;
   };
-  render.sync = (html, opts = {}) => run(html, opts.resumable ?? resumable, opts.lazyDefine ?? lazyDefine, opts.compactIds ?? compactIds).html;
+  render.sync = (html, opts = {}) => run(html, opts.resumable ?? resumable, lazyMode(opts.lazyDefine === undefined ? lazyDefine : opts.lazyDefine), opts.compactIds ?? compactIds).html;
   return render;
 }
 

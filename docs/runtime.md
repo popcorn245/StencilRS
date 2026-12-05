@@ -282,12 +282,11 @@ Limits: ids rely on document order, so do not use it on pages that are stitched,
 The streaming and islands responders do not pass it through yet (they render default pages). A third party that
 reorders a list's entries before the runtime reads them is not detected. Details: [spike-html-weight.md](spike-html-weight.md).
 
-### Lazy define: `lazyDefine: 'wake'` (opt-in, deviates from the web platform)
+### Lazy define: `lazyDefine: 'wake'` (the default, deviates from the web platform)
 
 On a resumed page, most of the load-time JavaScript is the browser upgrading every server-rendered card when
 `customElements.define` runs (500 cards: define plus constructors plus `connectedCallback`, about two thirds of the load
-script). `createRenderer(load, { lazyDefine: 'wake' })` (or per render: `render(html, { lazyDefine: 'wake' })`; both
-renderers) writes `ld="wake"` and `lt="tag1,tag2"` on the state script. `lt` lists the tags with no instance that must
+script). `createRenderer(load)` (both renderers) does this by default: it writes `ld="wake"` and `lt="tag1,tag2"` on the state script. `lt` lists the tags with no instance that must
 hydrate on load. The client does not call `customElements.define` for those tags; it defines a tag the first time
 something needs it:
 
@@ -300,19 +299,26 @@ something needs it:
 Defining upgrades every instance of the tag at once, so the cost moves to that moment. Measured on the 500-card load
 page (median of 15 loads, desktop / mobile profile = 4x CPU, 150 ms RTT; `docs/spike-lazy-define.md`): main-thread JS
 during load 5 to 2 ms / 23 to 11 ms (Qwik 2 / 9), interactive time unchanged, first click to DOM about +4 ms desktop and
-+8 ms mobile (about 55 ms against Qwik's 83 ms), next clicks unchanged. Without the option the output is byte-identical to
-before.
++8 ms mobile (about 55 ms against Qwik's 83 ms), next clicks unchanged. With `lazyDefine: null` the output is byte-identical to
+what renderers wrote before `'wake'` became the default.
+
+**Opting out.** `createRenderer(load, { lazyDefine: null })` for every render, or `render(html, { lazyDefine: null })` for one
+(`false` is the same as `null`; a per-render value wins over the renderer's). Opt out when a page cannot live with the list below,
+for example one that waits on `customElements.whenDefined(tag)` for a tag nothing touches, or a `:not(:defined)` rule. Only
+resumable renders are affected: `resumable: false` writes no state script, so there is nothing to hold back and no `ld` / `lt`.
+It is a `createRenderer` / `createStringRenderer` option only: Stencil's hydrate app (`runtime: 'stencil'`, `stencilEngine`,
+islands and streaming, which render through it) does not read it.
 
 **Recommended mode: `'wake'`.** `'idle'` (define one held-back tag per background task when the browser is idle) still works but
 does not remove work, it moves it: the load figure does not change (25 to 25 ms mobile), only the first click gets cheaper. It is
-not worth the deviations below on its own, so `'wake'` is the mode to use. Keep both off in development (hot reload expects
+not worth the deviations below on its own, so `'wake'` is the mode to use. Turn both off in development (`lazyDefine: null`) (hot reload expects
 the tag to be registered when the module runs).
 
 What differs from the platform while a tag is held back (everything the page can observe):
 
 - `customElements.get(tag)` is `undefined`, `customElements.whenDefined(tag)` stays pending, and `:defined` does not match its
   instances. A rule such as `:not(:defined) { visibility: hidden }` would keep the cards hidden: the server warns once per
-  process when a `<style>` of the rendered page (component styles included) uses `:defined`. Stylesheets loaded with `<link>` are
+  process when a `<style>` of a resumable page (component styles included) uses `:defined`; the message names `lazyDefine: null` as the way out. Stylesheets loaded with `<link>` are
   not checked. Pages without such a rule are unaffected.
 - Methods before the first wake: `componentOnReady` and the component's `@Method`s (named by the compiler; for a hand-written
   component without that list, every own method that is not a lifecycle hook, listener, watcher or starts with `_`) are installed on
@@ -335,7 +341,8 @@ What differs from the platform while a tag is held back (everything the page can
   methods.
 - `whenDefined` in app code or a third-party loader hangs until a wake, so do not wait for a tag that nothing touches.
 
-It stays opt-in because of the list above. The `wake` tests (`:defined` and pending `whenDefined`, the `componentOnReady`/`@Method` shim before a wake, `forceUpdate`, the
+It is the default because the cost is the list above and the load saving is large; `lazyDefine: null` restores the platform
+behaviour. The `wake` tests (`:defined` and pending `whenDefined`, the `componentOnReady`/`@Method` shim before a wake, `forceUpdate`, the
 `MutationObserver` for instances app code creates, replayed pre-runtime events) and the `idle` test pass in Chromium, Firefox and WebKit ([CI run](https://github.com/popcorn245/StencilRS/actions/runs/47453201014),
 `PW_BROWSER=firefox|webkit node --test test/runtime-ssr.test.js`). Timings are the same in all three (median of 5 in CI, import to the replayed click applied: default 16 to 26 ms, `wake` 16 to 27 ms).
 

@@ -14,15 +14,16 @@ export interface StringRenderOptions {
   /** Write each component's state so components resume without rendering on load (default true). */
   resumable?: boolean;
   /**
-   * Opt-in, deviates from the web platform: do not define (`customElements.define`) the tags whose instances all wait
-   * on a resumed page until an event, a render, a method call (`componentOnReady`, `forceUpdate`, a public method) or
-   * app code connecting a new element needs them. `'wake'` is the recommended mode: mobile load JS on the 500-card page
-   * 23 to 11 ms, the first click +8 ms. `'idle'` defines one held-back tag per idle task: it moves the work and removes
-   * none, so prefer `'wake'`. `:defined` stays false, and `whenDefined` pending, until a tag wakes; a `<style>` in the page
-   * that uses `:defined` makes the server warn once (stylesheets loaded by `<link>` are not checked). Needs `resumable`.
-   * See docs/runtime.md, "Lazy define".
+   * Default `'wake'`: do not define (`customElements.define`) the tags whose instances all wait on a resumed page until an
+     * event, a render, a method call (`componentOnReady`, `forceUpdate`, a public method) or app code connecting a new element
+     * needs them. Deviates from the web platform: mobile load JS on the 500-card page 23 to 11 ms, the first click +8 ms.
+     * `'idle'` defines one held-back tag per idle task: it moves the work and removes none, so prefer `'wake'`. `null` (or
+     * `false`) turns it off: every tag is defined on load, as before 'wake' became the default. While a tag is held back
+     * `:defined` is false and `whenDefined` stays pending; a `<style>` in the page that uses `:defined` makes the server warn once
+     * (stylesheets loaded by `<link>` are not checked). Only affects resumable renders (`resumable: false` writes no `ld`).
+     * Applies to this runtime's renderers only, not to Stencil's hydrate app. See docs/runtime.md, "Lazy define".
    */
-  lazyDefine?: 'wake' | 'idle' | null;
+  lazyDefine?: 'wake' | 'idle' | null | false;
   /**
    * Opt-in, off by default: a resumable page writes each host's `s-rs` bare and the state script as an array by host
    * id, instead of numbering every host and keying the state. The client numbers the hosts in document order itself.

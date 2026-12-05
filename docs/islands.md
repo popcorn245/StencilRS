@@ -187,6 +187,7 @@ The helper resolves `view` like `res.render` (the `views` directory and `view en
   component that reads its *siblings* or its ancestor's other children while it renders (rare in Ionic) sees less than in the whole page. `islands.context: false` turns the wrapper off.
 - **No page cache for island views**: `renderCache` (whole pages) is bypassed for a view with islands; cache its islands instead (below). **`maxQueue`** counts every render: a page with `n` islands queues `n + 1`.
 - **`maxHydrateCount`** (Stencil's 300 components per render) applies per island.
+- **`lazyDefine`** (the stencilrs runtime renderers' default, [runtime.md](runtime.md#lazy-define-lazydefine-wake-the-default-deviates-from-the-web-platform)) does not apply: islands, their client directives and the streaming responders render with Stencil's hydrate app, which neither writes `ld` / `lt` nor holds back `customElements.define`.
 
 ## Client directives (`islands.client`)
 

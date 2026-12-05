@@ -20,7 +20,7 @@ const root = fileURLToPath(new URL('..', import.meta.url));
 const domBundle = writeBundle(RUNTIME_URL);
 const strBundle = writeBundle(STRING_URL);
 const oracle = JSON.parse(execFileSync(process.execPath, ['test/string-oracle.mjs', JSON.stringify(domBundle.urls)], { cwd: root, maxBuffer: 1 << 28 }));
-const strRender = await createStringRenderer(strBundle.load);
+const strRender = await createStringRenderer(strBundle.load, { lazyDefine: null }); // the eager path; the default has its own test below
 
 test('string renderer: every fixture page is byte-identical to happy-dom, or falls back for its reason', async () => {
   let identical = 0;
@@ -51,7 +51,7 @@ test('string renderer: a page renders the same after a fallback', async () => {
   assert.equal(await strRender(html), a);
 });
 
-const hybrid = (opts = {}) => createRenderer(({ renderer }) => (renderer === 'string' ? strBundle : domBundle).load(), { renderer: 'string', ...opts });
+const hybrid = (opts = {}) => createRenderer(({ renderer }) => (renderer === 'string' ? strBundle : domBundle).load(), { renderer: 'string', lazyDefine: null, ...opts });
 
 test('hybrid: a page that falls back is rendered by happy-dom, and reported', async () => {
   const seen = [];
@@ -108,7 +108,7 @@ test('hybrid: renders interleaved with a slow load and fallbacks do not mix', as
       if (renderer === 'dom' && ++loads === 1) await gate; // the isolated DOM renderer's first load is slow
       return (renderer === 'string' ? strBundle : domBundle).load();
     },
-    { renderer: 'string' },
+    { renderer: 'string', lazyDefine: null },
   );
   const pages = ['<x-async></x-async>', '<x-text></x-text>', '<x-timer></x-timer>', '<x-attrs></x-attrs>', '<x-async></x-async>'];
   const sequential = [];
@@ -187,7 +187,7 @@ test('string renderer: compactIds is byte-identical to happy-dom, and only chang
   assert.ok(n > 10, `only ${n} pages rendered`);
 });
 
-test('string renderer: lazyDefine writes ld/lt (byte-identical to happy-dom: see the fixture pages), leaves the default output alone, and warns once about :defined', async () => {
+test('string renderer: lazyDefine writes ld/lt (byte-identical to happy-dom: see the fixture pages), null leaves the eager output alone, and warns once about :defined', async () => {
   const page = '<style>x-click:not(:defined){visibility:hidden}</style><x-click></x-click>';
   const plain = await strRender(page);
   assert.doesNotMatch(plain, / ld=/);
@@ -203,11 +203,14 @@ test('string renderer: lazyDefine writes ld/lt (byte-identical to happy-dom: see
   try {
     delete globalThis[key];
     await strRender(page);
+    await strRender(page, { lazyDefine: false });
+    await strRender(page, { resumable: false, lazyDefine: 'wake' }); // nothing is held back: no warning
     await strRender('<x-click></x-click>', { lazyDefine: 'wake' });
     assert.equal(warnings.length, 0);
     await strRender(page, { lazyDefine: 'wake' });
     strRender.sync(page, { lazyDefine: 'wake' });
     assert.equal(warnings.length, 1);
+    assert.match(warnings[0], /lazyDefine: null/);
   } finally {
     console.warn = orig;
     delete globalThis[key];
@@ -243,4 +246,30 @@ test('client: the string output hydrates keeping every server node, resumes, and
     assert.deepEqual(errors, []);
     await browser.close();
   }
+});
+
+test("lazyDefine is 'wake' by default (string renderer, hybrid, happy-dom); null and false opt out, per renderer and per render", async () => {
+  const page = '<x-click></x-click>';
+  const wake = /<script type="rs\/state" e="click" ld="wake" lt="x-click">/;
+  const [byDefault, off, offFalse] = await Promise.all([createStringRenderer(strBundle.load), createStringRenderer(strBundle.load, { lazyDefine: null }), createStringRenderer(strBundle.load, { lazyDefine: false })]);
+  assert.match(await byDefault(page), wake);
+  assert.match(byDefault.sync(page), wake);
+  for (const r of [off, offFalse]) assert.doesNotMatch(await r(page), / ld=/);
+  assert.doesNotMatch(await byDefault(page, { lazyDefine: null }), / ld=/);
+  assert.doesNotMatch(await byDefault(page, { lazyDefine: false }), / ld=/);
+  assert.doesNotMatch(byDefault.sync(page, { lazyDefine: null }), / ld=/);
+  assert.match(await off(page, { lazyDefine: 'wake' }), wake);
+  assert.match(await off(page, { lazyDefine: undefined }) + 'x', /^(?![^]* ld=)/);
+  assert.doesNotMatch(await byDefault(page, { resumable: false }), / ld=/);
+  await assert.rejects(byDefault(page, { lazyDefine: 'later' }), TypeError);
+  // The hybrid renderer, for a page the string renderer takes and one it hands to happy-dom.
+  const hy = await createRenderer(({ renderer }) => (renderer === 'string' ? strBundle : domBundle).load(), { renderer: 'string' });
+  assert.match(await hy(page), wake);
+  assert.match(await hy('<x-async></x-async>'), / ld="wake"/);
+  assert.equal(hy.fallbacks, 1);
+  assert.doesNotMatch(await hy('<x-async></x-async>', { lazyDefine: null }), / ld=/);
+  assert.doesNotMatch(await hy(page, { lazyDefine: false }), / ld=/);
+  const hyOff = await createRenderer(({ renderer }) => (renderer === 'string' ? strBundle : domBundle).load(), { renderer: 'string', lazyDefine: false });
+  assert.doesNotMatch(await hyOff('<x-async></x-async>'), / ld=/);
+  assert.doesNotMatch(await hyOff(page), / ld=/);
 });

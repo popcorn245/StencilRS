@@ -7,7 +7,9 @@ import { test } from 'node:test';
 import { createRenderer } from '../runtime-server.js';
 import { compiledSources, compileFixtures } from './runtime-ssr-fixture.mjs';
 
-const render = await createRenderer(compileFixtures());
+// `lazyDefine: null`: most of these tests are about the eager path; the default ('wake') has its own tests below.
+const renderDefault = await createRenderer(compileFixtures());
+const render = (html, options) => renderDefault(html, { lazyDefine: null, ...options });
 const PAGE = '<ssr-card heading="Hi"><b slot="title">T</b>body <i>text</i></ssr-card>';
 
 const strip = (html) => html.replace(/<!--\^[^>]*-->/g, '').replace(/ r:[nes](="[^"]*")?/g, '').replace(/<script type="rs\/state">.*<\/script>$/, '');
@@ -344,6 +346,38 @@ test('client: lazy define (wake) keeps waiting tags undefined until an event, a 
     assert.equal((await defined()).badge, true); // the list changed: its templates carry the tag
     assert.equal(await page.evaluate(() => window.badgeDefined), true);
     assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('ssr-shop li')].map((li) => li.textContent + li.querySelector('ssr-badge').count)), ['ccc3', 'a1', 'bb2', 'dddd4']);
+    await page.click('ssr-shop button');
+    await tick();
+    assert.equal(await page.textContent('ssr-shop button'), '2');
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser.close();
+  }
+});
+
+test("server: lazyDefine is 'wake' by default; null and false opt out (renderer and render); resumable: false writes no ld", async () => {
+  const wake = /<script type="rs\/state" e="click" ld="wake" lt="[^"]*ssr-shop[^"]*">/;
+  const html = await renderDefault('<ssr-shop></ssr-shop>');
+  assert.match(html, wake);
+  assert.equal(html.replace(/ ld="wake" lt="[^"]*"/, ''), await render('<ssr-shop></ssr-shop>'), 'only the ld/lt attributes differ from the eager page');
+  assert.doesNotMatch(await renderDefault('<ssr-shop></ssr-shop>', { lazyDefine: null }), / ld=/);
+  assert.doesNotMatch(await renderDefault('<ssr-shop></ssr-shop>', { lazyDefine: false }), / ld=/);
+  assert.match(await render('<ssr-shop></ssr-shop>', { lazyDefine: 'wake' }), wake);
+  assert.doesNotMatch(await renderDefault('<ssr-shop></ssr-shop>', { resumable: false }), /rs\/state| ld=/);
+  await assert.rejects(renderDefault('<ssr-shop></ssr-shop>', { lazyDefine: 'soon' }), TypeError);
+});
+
+test('client: a page rendered with the default options resumes, stays undefined, and replays a click', anyEngine, async () => {
+  const browser = await browserType.launch();
+  try {
+    const html = await renderDefault('<ssr-shop></ssr-shop>');
+    assert.match(html, / ld="wake" lt="/);
+    const { page, errors, define, tick } = await servePage(browser, html);
+    await page.click('ssr-shop button'); // before the runtime: caught by the inline catcher
+    await define();
+    await tick();
+    assert.equal(await page.textContent('ssr-shop button'), '1', 'the click was replayed');
+    assert.equal(await page.evaluate(() => !!customElements.get('ssr-badge')), false, 'the badges are still held back');
     await page.click('ssr-shop button');
     await tick();
     assert.equal(await page.textContent('ssr-shop button'), '2');

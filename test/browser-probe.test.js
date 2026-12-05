@@ -176,7 +176,7 @@ test('timing: import to every component hydrated, shadowStyleLinks vs the inline
 });
 
 // ---- lazyDefine: 'wake' timing ----------------------------------------------------------------------------------------------------
-const ssr = await createRenderer(compileFixtures());
+const ssr = await createRenderer(compileFixtures(), { lazyDefine: null }); // the eager baseline
 
 async function shopTime(browser, html) {
   const page = await browser.newPage();
