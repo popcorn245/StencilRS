@@ -63,9 +63,12 @@ function report(doc) {
   };
 }
 async function click(doc) {
+  const texts = () => [...doc.querySelectorAll('isl-counter')].map((c) => c.shadowRoot.querySelector('button').textContent.trim());
+  const before = texts();
   for (const c of doc.querySelectorAll('isl-counter')) c.shadowRoot.querySelector('button').click();
-  await new Promise((r) => setTimeout(r, 100));
-  return [...doc.querySelectorAll('isl-counter')].map((c) => c.shadowRoot.querySelector('button').textContent.trim());
+  // wait for the re-render rather than a fixed delay (WebKit on CI can take longer than 100 ms); give up after 5 s
+  for (let t = 0; t < 5000 && texts().some((v, i) => v === before[i]); t += 25) await new Promise((r) => setTimeout(r, 25));
+  return texts();
 }
 
 const visit = async (browser, html, store) => {
@@ -90,6 +93,9 @@ const visit = async (browser, html, store) => {
   const styled = await tab.evaluate(`(${report})(document)`); // before the client runs: what the server's links give
   await tab.addScriptTag({ type: 'module', content: "import '/components.js';" });
   await tab.waitForFunction(() => [...document.querySelectorAll('isl-counter')].every((c) => c.shadowRoot?.querySelector('button')), null, { timeout: 30_000 });
+  // the server's buttons exist before hydration: wait until every host has hydrated (its listeners are attached) before clicking;
+  // a timeout here falls through so the notHydrated assertion reports it
+  await tab.waitForFunction(() => [...document.querySelectorAll('isl-counter, isl-tag')].every((h) => h.classList.contains('hydrated')), null, { timeout: 30_000 }).catch(() => {});
   await tab.waitForTimeout(300);
   const state = await tab.evaluate(`(${report})(document)`);
   const clicked = await tab.evaluate(`(${click})(document)`);
