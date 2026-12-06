@@ -2,8 +2,8 @@
 // `@stencil/sass` 3.3.3 that keeps ONE sass-embedded compiler process for the whole build.
 //
 // Why: @stencil/sass calls sass-embedded's legacy `render()` once per stylesheet, and every legacy call starts its own
-// Dart compiler process; its `importer` callback (there for `~pkg/...` URLs) also makes each @import a JS round trip
-// (an Ionic sheet makes about 17). Here Sass resolves relative and load-path imports itself, and only `~` URLs go
+// Dart compiler process, and the legacy layer and its JS `importer` callback (291 calls for Ionic's 154 component sheets)
+// cost about as much again. Here Sass resolves relative and load-path imports itself, and only `~` URLs go
 // through JS. Output is byte-identical to @stencil/sass for Ionic (docs/spike-sass.md, round 2). About 7 s off the
 // 21 s `build:stencil` and 3 s off the 14 s `build:ssr` on a 4-vCPU box.
 //

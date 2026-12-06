@@ -154,7 +154,7 @@ So the stencilrs build is not where Ionic's test time goes: the two Stencil refe
 
 `@stencil/sass` 3.3.3 calls sass-embedded's legacy `render()` once per stylesheet (its own source comment: "sass-embedded
 starts a compiler process for each legacy render() call"), with up to `maxConcurrentWorkers` in flight, and passes a JS
-`importer` callback (for `~pkg/` URLs) that every `@import` goes through (17 a sheet on average for Ionic). It also
+`importer` callback (for `~pkg/` URLs; reached for imports `includePaths` does not resolve: 291 calls for 154 sheets). It also
 leaves Ionic's deprecations on: 6,291 warnings, 86,741 log lines per `build:stencil`.
 
 `examples/ionic/config/stencil-sass.ts` is a drop-in Stencil CSS plugin: one `initAsyncCompiler()` for the whole
@@ -177,7 +177,15 @@ shared compiler alone saves about 7.5 s; together about 7.5 to 8 s. `npm run che
 default. One `check` run reported 11 of 820,000 pixels off by one level in the ios smoke shot; two reruns on the same
 build and one on the stock build passed, and `dist-stencil/` was byte-identical across the two, so that is screenshot noise.
 
-This is also an upstream bug worth reporting to `@stencil/sass` (every Stencil project with sass-embedded pays it).
+Inside `build:stencil`, with timers in the plugins: `@stencil/sass` makes **462** compiles (153 stylesheets, 2 to 6
+times each with identical source: Stencil calls the CSS plugin once per place it needs the sheet), with Sass in flight
+for 7.7 s of the build. The shared compiler makes the same 462 in 1.7-2.4 s. Memoizing by file + source in the plugin
+(not in this PR) cuts that to 153 compiles and 0.8-1.2 s, about 1 s off the build, same output. Standalone
+(`spike/sass/legacy-vs-shared.mjs`, 154 component sheets): `render()` 1,342 ms, one-shot modern `compileStringAsync`
+(also a process per call) 732 ms, shared compiler 331 ms.
+
+This is also an upstream bug worth reporting to `@stencil/sass` (every Stencil project with sass-embedded pays it), and
+the repeated `transform` calls one for `@stencil/core`.
 
 ### What did not help the stencilrs (Vite) build
 
