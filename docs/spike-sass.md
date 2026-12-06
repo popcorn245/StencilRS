@@ -130,3 +130,102 @@ no tests were affected.
 A `@use` migration; A on a quiet machine (load was 2.3-8); a cold build with the OS page cache dropped (not permitted
 here); the post-Sass-output persistence as an A/B; cache portability across checkout paths (read from the code, not
 tested); a grass build wired into the napi binding.
+
+---
+
+## Round 2 (2026-12-06): what is left, and the Stencil builds
+
+Question: after the disk cache (lever A above), is there any Sass win left for Ionic, chiefly for the harness's test runs
+(`ci.sh` runs `build:stencil`, `build:stencilrs`, `check`, `build:ssr`, `check:ssr`)? Measured on `next` at `18fa30b`, same
+harness, Node 22.23, sass-embedded 1.99.0, 4 vCPU. **The box was quiet this time** (load 0.1 to 2.9, no sibling builds), so
+these numbers are tighter than round 1's. Scripts in `examples/ionic/spike/sass/`.
+
+### Where the time is
+
+| Step of an Ionic test run | Wall, this box | Sass in it |
+|---|---|---|
+| `build:stencilrs` (Vite + stencilrs), cold | 1.0 to 1.45 s (warm cache: 0.6 to 0.8 s) | 0.6 to 0.78 s of Sass wall (union), 182 compiles |
+| `build:stencil` (Stencil v5 + `@stencil/sass`) | **20.4 to 26.6 s** | one Dart process **per stylesheet**, see below |
+| `build:ssr` (Stencil v5, `ssr` target) | **11.9 to 14.2 s** | same plugin |
+
+So the stencilrs build is not where Ionic's test time goes: the two Stencil reference builds are 35 s of the run.
+
+### The win: `@stencil/sass` starts a compiler process per stylesheet
+
+`@stencil/sass` 3.3.3 calls sass-embedded's legacy `render()` once per stylesheet (its own source comment: "sass-embedded
+starts a compiler process for each legacy render() call"), with up to `maxConcurrentWorkers` in flight, and passes a JS
+`importer` callback (for `~pkg/` URLs) that every `@import` goes through (17 a sheet on average for Ionic). It also
+leaves Ionic's deprecations on: 6,291 warnings, 86,741 log lines per `build:stencil`.
+
+`examples/ionic/config/stencil-sass.ts` is a drop-in Stencil CSS plugin: one `initAsyncCompiler()` for the whole
+build, the modern `compileStringAsync` with the sheet's file URL (Sass resolves relative and load-path imports
+itself), only `~` URLs through JS, `includePaths` / `injectGlobalPaths` kept, deprecations silenced as in
+`vite.config.ts`. `scripts/migrate.mjs` wires it into the v5 config; `IONIC_STENCIL_SASS=stock` keeps `@stencil/sass`,
+and `bench.mjs` sets that so the published Stencil rows still measure the stock toolchain.
+
+`spike/sass/stencil-ab.sh`, 3 interleaved rounds each, wall of `node scripts/build.mjs <target>`:
+
+| Build | `@stencil/sass` | shared compiler | Output |
+|---|---|---|---|
+| `build:stencil` | 21.6 s (20.4-26.6) | **15.1 s (13.2-15.1)** | byte-identical (all files but `docs.json`'s timestamp) |
+| `build:stencil`, earlier 3 rounds | 21.5 s (21.2-22.1) | 13.8 s (13.5-14.3) | identical |
+| `build:ssr` | 13.2 s (12.6-13.8) | **11.3 s (10.3-11.9)** | identical |
+| `build:ssr`, earlier 3 rounds | 14.0 s (11.9-14.2) | 10.4 s (10.1-11.4) | identical |
+
+Split (earlier rounds, 4 variants): silencing the deprecations alone saves about 2.5 s of `build:stencil` (log volume); the
+shared compiler alone saves about 7.5 s; together about 7.5 to 8 s. `npm run check` and `npm run check:ssr` pass on the new
+default. One `check` run reported 11 of 820,000 pixels off by one level in the ios smoke shot; two reruns on the same
+build and one on the stock build passed, and `dist-stencil/` was byte-identical across the two, so that is screenshot noise.
+
+This is also an upstream bug worth reporting to `@stencil/sass` (every Stencil project with sass-embedded pays it).
+
+### What did not help the stencilrs (Vite) build
+
+All interleaved, n = 8 cold builds (`spike/sass/ab.mjs`), all with the same output hash:
+
+| Variant | Cold build, median (min-max) | Paired delta |
+|---|---|---|
+| Baseline | 1126 ms (1027-1198) | 0 |
+| Prewarm: start every component sheet's compile at `buildStart` (in-flight dedupe; `prewarm-in-flight.prototype.patch`) | 1181 ms (1044-1257) | +45 ms |
+| 3 compiles in flight instead of 4 | 1156 ms (1041-1221) | +8 ms |
+| 2 in flight | 1275 ms (1129-1334) | +139 ms |
+| Prewarm + 3 in flight | 1157 ms (1046-1245) | +29 ms |
+| Baseline (second batch) | 1039 ms (988-1104) | 0 |
+| 2 compiler processes, round-robin | 1069 ms (924-1107) | -16 ms |
+| 4 compiler processes | 1121 ms (921-1189) | +40 ms |
+
+A cold build uses about 2.3 to 2.5 s of CPU (user + sys) in about 1.0 s wall, a warm one about 1.1 s: Sass is about 1.4 s
+of CPU and the 4 cores are busy. The Sass work starts early enough already; only less Sass CPU would help.
+
+Standalone, outside Vite (`spike/sass/warm-par.mjs`, 182 sheets, n = 3):
+
+* **Keeping the compiler warm buys nothing.** Spawning `initAsyncCompiler()` takes 2 ms, and the first pass over the sheets in a
+  fresh process is as fast as the second and third (pass 1/2/3 at 4 in flight: 339/361/401 ms). The Dart side is an AOT
+  snapshot: no JIT warm-up to keep. Across runs the disk cache is the warm state.
+* **In flight per process:** 1: 870-930 ms, 2: 485, **4: 339-401**, 8: 516-546, 16: about 600, all at once: 573-642. Four
+  (= cores) is best, which is what the plugin does; more is slower.
+* **Several processes:** 1 x 4 in flight 463 ms, 2 x 4 323 ms, 4 x 2 265-299 ms standalone, but not in the build (table
+  above): the build's other work takes the cores.
+* **The shared theme prelude is most of every compile.** A stub that only `@import`s the theme globals a sheet uses costs
+  228 ms for the 156 component sheets against 344 ms for the real sheets (serially 3.2-4.5 ms against 4.4-5.0 ms a sheet,
+  `spike/sass/prelude-cost.mjs`). Sass `@import` does not deduplicate: a sheet loads files under `themes/` 14 times
+  (median; max 84 for `ionic.bundle`; `count-imports.mjs`), but within one compilation the parse is cached and a repeat
+  costs about 0.6 ms of evaluation (`globals.md` once 3.2 ms, twice 4.5, four times 5.6). Dart Sass keeps nothing between
+  compilations, so each sheet parses about 47 kB of theme Sass again.
+* **Deduplicating repeated `@import`s with a custom importer** (`dedupe.mjs`: empty contents for a theme file the global
+  scope already has; `@use` loads untouched): 180 of 182 sheets byte-equal (both `select-modal.md`, which `@use`s a module
+  that imports the same theme files), and **slower**: 847 ms against 543 ms, because every load becomes a JS round trip
+  and loses the parse cache. Don't.
+* **`sass` (dart2js) in-process:** 1.6-2.1 s serially for the 182 sheets, 2.4x slower than one embedded process. Don't.
+* **grass** was measured in round 1 (wrong colours and RTL rules on 21 sheets); not repeated.
+
+### Verdicts, round 2
+
+| Lever | Verdict |
+|---|---|
+| Shared-compiler Sass plugin for the harness's Stencil v5 builds | **Done** (`config/stencil-sass.ts`): about 7 s off `build:stencil`, 2 to 3.5 s off `build:ssr`, same output |
+| Report the per-render process spawn to `@stencil/sass` | Worth filing; the fix is the same one |
+| Warm compiler across files / runs | Already the case across files; across runs it buys about 2 ms (the disk cache is the real warm state) |
+| More parallelism (in flight, processes, prewarm at `buildStart`) | No gain in the build: CPU-bound |
+| Precompiling the theme partials | Not possible as CSS (they are variables, functions, mixins); the per-compile parse is the cost, and only Dart Sass could cache it. A batch compile of many sheets in one compilation would share the parse, but needs output splitting and changes `@import` scoping between sheets: not built |
+| Persist the CSS cache in CI | `ci.sh` runs `npm ci` in `examples/ionic` (wipes `node_modules/.cache`), so every CI build is cold; worth about 0.5 s a build. Small, not done |

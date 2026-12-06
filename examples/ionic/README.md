@@ -52,6 +52,12 @@ side. `build:stencil` writes `logs/stencil.log`, `build:stencil4` writes `logs/s
 deprecation warnings Ionic's `@import`-based Sass triggers (about 80,000 lines per build) are kept in the log
 and filtered from the console.
 
+The v5 builds (`build:stencil`, `build:ssr`) compile Sass with `config/stencil-sass.ts`, not `@stencil/sass`: the same
+dart-sass, but one sass-embedded compiler process for the whole build instead of one per stylesheet, and Ionic's Sass
+deprecations silenced as in the stencilrs build. The output is byte-identical; `build:stencil` takes about 14 s instead of
+21 s, `build:ssr` about 11 s instead of 13 s (docs/spike-sass.md, round 2). `IONIC_STENCIL_SASS=stock` uses
+`@stencil/sass` as upstream does; `npm run bench` sets it, so its Stencil rows measure the stock toolchain.
+
 ## What was changed in Ionic, and why
 
 Starting point: `core/` of v9.0.12, which Ionic builds with Stencil 4.45.

@@ -96,6 +96,34 @@ console.log('(full stencil migrate output: logs/migrate.log)\n');
   copyFileSync(join(root, 'config', 'ionicons-css-fix.ts'), join(dest, 'ionicons-css-fix.ts'));
 }
 
+// 4a'''''' config: Sass through one shared sass-embedded compiler (config/stencil-sass.ts) instead of @stencil/sass, which
+// starts a compiler process per stylesheet; same output, about a third off `build:stencil`. The deprecations are silenced as
+// in the stencilrs build (vite.config.ts). IONIC_STENCIL_SASS=stock at build time keeps @stencil/sass as upstream has it
+// (`npm run bench` sets it, so its Stencil rows measure the stock toolchain).
+{
+  const file = join(dest, 'stencil.config.ts');
+  const text = readFileSync(file, 'utf8');
+  const anchors = ["import { sass } from '@stencil/sass';", 'export const config: Config = {'];
+  for (const anchor of anchors) if (!text.includes(anchor)) throw new Error(`stencil.config.ts: anchor not found: ${anchor}`);
+  writeFileSync(
+    file,
+    text
+      .replace(anchors[0], "import { sass as stencilSass } from '@stencil/sass';\nimport { sharedCompilerSass } from './stencil-sass';")
+      .replace(
+        anchors[1],
+        [
+          'const sass = () =>',
+          "  process.env.IONIC_STENCIL_SASS === 'stock'",
+          '    ? stencilSass()',
+          "    : sharedCompilerSass({ silenceDeprecations: ['import', 'global-builtin', 'color-functions', 'if-function'] });",
+          '',
+          anchors[1],
+        ].join('\n')
+      )
+  );
+  copyFileSync(join(root, 'config', 'stencil-sass.ts'), join(dest, 'stencil-sass.ts'));
+}
+
 // 4a''''. the standalone-only config of the benchmark's `stencil-standalone` row (it imports ./stencil.config).
 copyFileSync(join(root, 'config', 'stencil.config.standalone.ts'), join(dest, 'stencil.standalone.config.ts'));
 // 4a'''''. the ssr-only config of the SSR benchmark's `stencil5` row (bench-ssr.mjs; `npm run build:ssr`).
