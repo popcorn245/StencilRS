@@ -627,7 +627,10 @@ class AttrPart {
     this.n = name;
     this.svg = svg;
     this.v = undefined;
-    this.prop = !svg && name !== 'list' && name !== 'type' && name !== 'form' && name in el;
+    // A custom element's members are properties, whatever their name (`type`); `list` and `form` of a
+    // native element are read-only or reflect differently, so they stay attributes.
+    this.ce = !svg && el.localName.includes('-');
+    this.prop = !svg && (this.ce || (name !== 'list' && name !== 'type' && name !== 'form')) && name in el;
   }
   set(v) {
     if (v === this.v) return;
@@ -635,9 +638,31 @@ class AttrPart {
     const { el, n } = this;
     const complex = v != null && (typeof v === 'object' || typeof v === 'function');
     if (SERVER && complex && this.h) this.h.__live = (this.h.__live | 0) + 1;
-    if (this.prop || complex) {
+    // The element may not be upgraded when the part is made (a template's clone is in an inert document,
+    // and a tag can be defined later or held back), so its members aren't on it: those of its class are.
+    let C;
+    const prop = this.prop || (this.prop = this.ce && (n in el || ((C = customElements.get(el.localName)) !== undefined && n in C.prototype)));
+    if (prop || complex) {
       el[n] = v == null && typeof el[n] === 'string' ? '' : v;
-      if (complex || this.prop) return;
+      if (complex || prop) return;
+    } else if (this.ce && !n.includes('-') && !(C ??= customElements.get(el.localName))) {
+      // Not defined yet, so its members aren't there to find, but will be: Stencil's proxies exist before
+      // anything renders. The value goes on as a property too, which the element takes when it is
+      // upgraded: for a `Base` there, the attribute is removed again unless the member reflects. If the tag
+      // turns out to be one that observes attributes only, that is what it has.
+      if (v == null) delete el[n];
+      else el[n] = v;
+      (el.__pa ||= new Set()).add(n.toLowerCase());
+      if (!this.w) {
+        // Defined by something else (a Stencil build of its own): the member it has by then is the value's way in.
+        this.w = true;
+        customElements.whenDefined(el.localName).then(() => {
+          if (!el.constructor.__meta && n in el && el.hasAttribute(n)) {
+            el.removeAttribute(n);
+            el[n] = this.v;
+          }
+        });
+      }
     }
     if (v == null || v === false) {
       if (v !== false || el.getAttribute(n) === '') el.removeAttribute(n);
@@ -795,7 +820,7 @@ class SlotPart {
     this.slotted = [];
     this.taken = false;
     this.fb = null;
-    host?.__slotParts?.set(name, this);
+    if (host?.__slotParts) host.__slotParts.set(name, this);
   }
   set(fallback) {
     this.fb = fallback;
@@ -870,7 +895,7 @@ const MUTABLE = 16, REFLECT = 32;
 
 const parseProp = (v, flags) => {
   if (v == null || (v !== null && typeof v === 'object') || typeof v === 'function') return v;
-  if (flags & T_BOOLEAN) return v === 'false' ? false : v === '' || !!v;
+  if (flags & T_BOOLEAN) return v === '' || !!v; // as Stencil 5: the string "false" is truthy
   if (flags & T_NUMBER) return typeof v === 'number' ? v : parseFloat(v);
   if (flags & T_STRING) return String(v);
   return v;
@@ -1414,21 +1439,6 @@ class Light extends HTMLElement {
       detach(n);
     }
   }
-  /**
-   * The first render had no `<slot>`: as in Stencil (relocation only exists where a component has a
-   * slot) the children stay in the host as they were, text included, and later ones are plain.
-   */
-  __unslot() {
-    const nodes = this.__slotted;
-    this.__slotted = this.__slotParts = undefined;
-    let prev = null;
-    for (const n of nodes) {
-      n.__lp = n.__slot = undefined;
-      unhide(n);
-      if (n.parentNode === this) prev = n;
-      else super.insertBefore(n, prev ? prev.nextSibling : this.firstChild), (prev = n);
-    }
-  }
   // Outside shadow DOM, children added after the first render go to their slot too.
   appendChild(n) {
     if (this.__slotParts === undefined) return super.appendChild(n);
@@ -1474,6 +1484,8 @@ export class Base extends (F_LIGHT ? Light : HTMLElement) {
       if (Object.prototype.hasOwnProperty.call(this, name)) {
         (early ||= []).push([name, this[name]]);
         delete this[name];
+        // An attribute a template wrote only because this tag wasn't defined yet (`AttrPart`).
+        if (this.__pa !== undefined && this.__pa.has(name.toLowerCase()) && !(meta.members[name][0] & REFLECT) && !meta.serializers[name]) this.removeAttribute(name.toLowerCase());
       }
     }
     this.__early = early;
@@ -1600,8 +1612,9 @@ export class Base extends (F_LIGHT ? Light : HTMLElement) {
       this.__f &= ~DIRTY;
       this.__render(true);
       this.__f |= HAS_LOADED;
+      // Stencil puts `-s` on a slot's parent element: the host itself when a <slot> sits right under it (`.sc-x-s ion-button`).
+      if (F_LIGHT && meta.scoped && this.__slotParts) for (const sp of this.__slotParts.values()) if (sp.m.parentNode === this) { this.classList.add(`${scopeOf(this)}-s`); break; }
     }
-    if (F_LIGHT && this.__slotParts !== undefined && !this.__slotParts.size) this.__unslot();
     if (this.__wr) for (const f of this.__wr.splice(0)) f();
     // State set during the first render's lifecycle (componentDidRender, say) renders again.
     if (this.__f & DIRTY) this.__schedule();
