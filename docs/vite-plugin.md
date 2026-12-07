@@ -65,6 +65,7 @@ stencilrs({ hydrateClient: { split: true, manifest: 'components.json', dir: 'com
 | `split` | `true` | every component file is also an entry of its own, `<dir>/<tag>.js`, which defines the tag when it is evaluated. The shared code (runtime, helpers) becomes chunks the modules import. `false`: the flag only, one bundle |
 | `manifest` | `'components.json'` | the asset that lists the modules: `{ version: 1, tags: { "ion-button": "components/ion-button.js" }, imports: { "components/ion-button.js": ["runtime-AbC123.js", ...] } }`. `imports` is the static closure of chunks of this build (for `modulepreload`), paths relative to the output directory. `false`: none |
 | `dir` | `'components'` | the folder of the modules, under the output directory |
+| `group` | `false` | group the small chunks that tags share (Rolldown, Vite 8): a size in bytes of source under which a chunk is merged into its closest neighbour (`true` is 16000); `false`: the chunks as split (fewest bytes). Not applied when the project sets `output.codeSplitting`, `advancedChunks`, `manualChunks` or `preserveModules` itself |
 | `tags` | `{}` | `{ tag: file }`: a custom element the project does not compile, whose module (a file that defines it) is emitted and listed like a component |
 | `islands` | `false` | also emits the islands client (`islands-client.js`, `@popcorn245/stencilrs/islands`, about 1.5 KB gzipped) as `islands.js`: it reads the page's `<script type="application/json" id="stencil-islands">` (`stencilEngine`'s `islands.client`) and loads and hydrates the islands by their `client` directive, from this build's modules and manifest ([docs/islands.md](https://github.com/popcorn245/StencilRS/blob/next/docs/islands.md#client-directives-islandsclient)) |
 | `collections` | `[]` | packages built by `stencil build` whose components are compiled by stencilrs as the project's own (the same `readCollections` as `buildHydrate`'s `collections`), emitted and listed like the others. Needed for `ionicons`: its `ion-icon` ships compiled with a runtime of its own (`ionicons/components/index.js`, hydration compiled out), so server-rendered icons would be rendered again |
@@ -102,7 +103,7 @@ build writes one module per tag and a loader of about 1 KB gzipped, and a page d
 
 ```ts
 stencilrs({ runtime: 'stencilrs', lazy: true });
-stencilrs({ runtime: 'stencilrs', lazy: { manifest: 'components.json', dir: 'components', preload: true, tags: { 'ion-icon': './src/ion-icon.ts' } } });
+stencilrs({ runtime: 'stencilrs', lazy: { manifest: 'components.json', dir: 'components', preload: true, group: 16000, tags: { 'ion-icon': './src/ion-icon.ts' } } });
 ```
 
 It is its own option, not `hydrateClient.split`: that one emits the same per-tag modules for pages a Stencil hydrate app rendered, and leaves loading them to
@@ -114,6 +115,7 @@ you (`islands-client.js`, or your own script). `lazy` also loads them, and it is
 | `dir` | `'components'` | the folder of the per-tag modules (`<dir>/<tag>.js`, each defines its tag when it is evaluated); shared code becomes chunks |
 | `manifest` | `'components.json'` | the manifest as an asset, for tooling: `hydrateClient`'s (`tags`, `imports`) plus `uses`. `false`: none (the loader has its own copy, below) |
 | `preload` | `true` | the loader and an html entry preload the shared chunks of the tags they load; `false`: no `modulepreload` links |
+| `group` | `false` | group the small chunks that tags share (Rolldown, Vite 8): a size in bytes of source under which a chunk is merged into its closest neighbour (`true` is 16000); `false`: the chunks as split (fewest bytes). Not applied when the project sets `output.codeSplitting`, `advancedChunks`, `manualChunks` or `preserveModules` itself |
 | `tags` | `{}` | `{ tag: file }`: a custom element the project does not compile (`ion-icon`, which `ionicons` ships compiled), whose module is emitted and listed. The file has to define the tag when it is evaluated |
 
 What the build does:
@@ -135,12 +137,16 @@ What the build does:
   `customElements.whenDefined` and `componentOnReady` mean what they did: they resolve when the tag is defined and the element is ready.
 - **An html entry.** `index.html` gets `<link rel="modulepreload">` for the tags its markup uses, with their `uses` and shared chunks, so a page's first tags start
   downloading with the html (`base` is respected).
+- **Fewer requests.** The code that several tags share (the runtime's helpers, the theme, `overlays`, ...) would be one chunk per set of tags that import it. With
+  Rolldown, `lazy.group` has the plugin set `output.codeSplitting` to one `entriesAware` group (`minShareCount: 2`): modules stay split by the tags that use them, and a
+  set smaller than the threshold is merged into its closest neighbour. On Ionic's 34-tag page that is 46 requests, not 62, for 10 KB gzip more than the unmerged chunks (1.7 KB more on a one-tag page). Off by default, since bytes cost more than requests over HTTP/2; turn it on (`group: true`) for a page of many tags. A higher threshold saves a few more requests and costs bytes: set `group` to tune it, or `codeSplitting` yourself.
 - **The loader** is `lazy-client.js`: `globalThis.$rsLazy.load('ion-button', ...)` loads tags on purpose and resolves when they are defined; `$rsLazy.requested` is
   the set asked for. A module that fails to load is logged (`console.error`) and tried again when the tag is next seen.
 
 What it does not do: a tag that no template, markup or `whenDefined` mentions is not loaded (`document.createElement('x-foo')` that is never connected, or an
-`innerHTML` inside a shadow root that no template writes: load it with `$rsLazy.load`); `document.createElement('ion-alert')` alone (`ion-select` does it to warm
-the tag) does not preload it. A source map of an entry does not know the loader's lines.
+`innerHTML` inside a shadow root that no template writes: load it with `$rsLazy.load`). `document.createElement('ion-alert')` before it is connected (`ion-select`
+does it to warm the tag) is a hint: the loader adds `modulepreload` links for the tag's module, its `uses` and their chunks, and defines nothing; the tag loads when
+an element connects, when something waits on `whenDefined` or when `componentOnReady` is called, as before. A source map of an entry does not know the loader's lines.
 
 ## Which parts of the stencilrs runtime ship (`runtimeFeatures`)
 

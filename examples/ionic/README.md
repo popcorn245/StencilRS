@@ -195,17 +195,16 @@ fixtures, which have no `ion-page` / no matching route) is not new.
 
 **Known differences** (reported under "Known differences" in `report.md`, not counted as failures; the check matches the exact line shape):
 
-- `toolbar-title-class`: `<ion-toolbar>` has `toolbar-title-default` / `toolbar-title-large` on this runtime and not on the
-  default one (`ion-app`, `ion-footer`, `ion-header`, `ion-menu` pages). `ion-title` emits `ionStyle` from its
-  `connectedCallback`, which the default custom-elements build runs on connect; `ion-title` is defined before `ion-toolbar`,
-  so the toolbar has no listener yet and the event is lost, and the toolbar never gets the class. Stock Ionic on Stencil's lazy
-  loader (`dist-stencil`) does set the class, so the class is what Ionic users see and ours is the right result. Here it
-  comes about indirectly: our first `connectedCallback` is also on connect (the shadow root and listeners need it), and
-  loses the event the same way, but a light-DOM parent that relocates its children (`ion-header`, ...) renders into a
-  fragment and moves them in, which reconnects them, and `ion-title` emits again. A bare `<ion-toolbar><ion-title>` with
-  no such parent has no class on either runtime (stock lazy has it). Open: not moving children that are already in place
-  (as Stencil does) would stop the reconnect, and the class would then go missing here as well, so it needs a way to hand
-  early events to a listener that is defined later (Stencil lazy: queued until the instance is ready).
+- `toolbar-child-style`: `<ion-toolbar>` has the classes its children ask for (`toolbar-title-default` / `-large` / `-small`
+  from `ion-title`, `toolbar-searchbar` from `ion-searchbar`) on this runtime and not on the default one. The children emit
+  `ionStyle` from their `connectedCallback`; the default custom-elements build runs that on connect, when the children
+  (defined first) have no listener above them yet (ion-toolbar is defined later), so the event is lost. This runtime
+  delivers an event emitted from a component's first `connectedCallback` when it loads (after every tag of the wave is
+  defined), which is what stock Ionic on Stencil's lazy loader (`dist-stencil`) does: there the class is set, bare
+  `<ion-toolbar><ion-title>` included (checked: `toolbar-title-default`, `-small` and `toolbar-searchbar` match
+  `dist-stencil` exactly). The class is what Ionic users see, so ours is the right result. Slotted children already in
+  place are no longer moved and reconnected by a relocating parent's first render (Stencil's `relocateSlotContent`), so
+  none of this depends on a parent such as `ion-header`.
 
 ## Ionic's hydrate app from stencilrs (`build:hydrate`, `check:ssr`)
 

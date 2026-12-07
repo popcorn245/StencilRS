@@ -107,13 +107,33 @@ the tag in `HTMLElementTagNameMap`, typed custom events, and JSX `IntrinsicEleme
 is called. It is off by default. `dts: { fileName: 'types/components.d.ts' }` picks the path inside the output directory.
 `generateTypes([{ file, source }], { outFile })` does the same without Vite.
 
-Types a component imports from its own relative modules are imported again relative to the `.d.ts`,
-so ship declarations at those paths too, or call `generateTypes` with `outFile` next to the sources.
-A type that cannot be resolved (a local type that isn't exported, for example) becomes `any`, with a
-build warning. Differences from `stencil build`'s file that remain: a prop whose type the source never
-writes (`@Prop() mode = getIonMode(this)`) and a `@Method` without a return annotation are `any` /
+A library is published as `dist/`, so the declarations must not point at the sources. The types a
+component uses are written into `components.d.ts`: those it declares in its own file (exported or
+not) and those it imports from another module of the library by a relative path (`./types`), with
+what they themselves name, once even when several components use the same declaration (two
+different ones with the same name become `Detail` and `Detail1`). Types from packages stay imports.
+A type that cannot be written in (a class, a name the module only re-exports, `keyof typeof SOME_CONST`,
+which needs a value) is imported from where it came from, relative to the `.d.ts`: ship declarations at
+that path too, or call `generateTypes` with `outFile` next to the sources. A type that cannot be
+resolved at all becomes `any`, with a build warning. An object literal type may have method signatures
+(`{ check(items: unknown[]): unknown }`); they are members, not types to import. Differences from
+`stencil build`'s file that remain: a prop whose type the source never writes
+(`@Prop() mode = getIonMode(this)`) and a `@Method` without a return annotation are `any` /
 `Promise<any>` (there is no checker to infer them), and import aliases for same-named types from
 different files may be numbered differently.
+
+The default output suits a Stencil app that consumes its own components: it imports
+`HTMLStencilElement` and `JSXBase` from `@stencil/core/runtime` and augments `@stencil/core`'s
+`JSX`. For a library used by apps that are not Stencil apps (plain TypeScript, React, Vue), where
+`@stencil/core` is not installed, write standalone declarations:
+
+```ts
+stencilrs({ dts: { standalone: true } }); // generateTypes(modules, { outFile, standalone: true })
+```
+
+Elements then extend `HTMLElement` directly (with the typed `addEventListener` overloads), there is
+no `declare module "@stencil/core"`, and `LocalJSX` is exported (also as `JSX`) for the consumer to
+merge into its own framework's JSX, for example `declare module 'react' { namespace JSX { interface IntrinsicElements extends LocalJSX.IntrinsicElements {} } }`.
 
 ### Type-check the build
 

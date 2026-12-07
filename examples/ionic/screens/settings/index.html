@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Settings</title>
+  <!--IONIC-->
+</head>
+<body>
+  <ion-app>
+    <ion-header><ion-toolbar><ion-title>Settings</ion-title></ion-toolbar></ion-header>
+    <ion-content color="light">
+      <ion-list inset="true">
+        <ion-list-header><ion-label>General</ion-label></ion-list-header>
+        <ion-item><ion-toggle id="notify" checked>Notifications</ion-toggle></ion-item>
+        <ion-item><ion-toggle id="dark">Dark palette</ion-toggle></ion-item>
+        <ion-item>
+          <ion-select id="sel-alert" label="Language" interface="alert" value="en" cancel-text="Dismiss"><ion-select-option value="en">English</ion-select-option><ion-select-option value="de">Deutsch</ion-select-option><ion-select-option value="fr">Francais</ion-select-option></ion-select>
+        </ion-item>
+        <ion-item>
+          <ion-select id="sel-popover" label="Theme" interface="popover" value="blue"><ion-select-option value="blue">Blue</ion-select-option><ion-select-option value="green">Green</ion-select-option><ion-select-option value="red">Red</ion-select-option></ion-select>
+        </ion-item>
+        <ion-item>
+          <ion-select id="sel-sheet" label="Sync" interface="action-sheet" placeholder="Choose"><ion-select-option value="wifi">Wi-Fi only</ion-select-option><ion-select-option value="any">Any network</ion-select-option></ion-select>
+        </ion-item>
+      </ion-list>
+      <ion-list inset="true">
+        <ion-list-header><ion-label>Schedule</ion-label></ion-list-header>
+        <ion-item><ion-label>Reminder</ion-label><ion-datetime-button datetime="dt"></ion-datetime-button></ion-item>
+        <ion-item><ion-range id="volume" label="Volume" min="0" max="100" value="30" pin="true"><ion-icon slot="start" id="i-low"></ion-icon></ion-range></ion-item>
+        <ion-item>
+          <ion-segment id="seg" value="week"><ion-segment-button value="day"><ion-label>Day</ion-label></ion-segment-button><ion-segment-button value="week"><ion-label>Week</ion-label></ion-segment-button><ion-segment-button value="month"><ion-label>Month</ion-label></ion-segment-button></ion-segment>
+        </ion-item>
+      </ion-list>
+      <ion-list inset="true">
+        <ion-radio-group id="radios" value="medium">
+          <ion-list-header><ion-label>Text size</ion-label></ion-list-header>
+          <ion-item><ion-radio value="small">Small</ion-radio></ion-item>
+          <ion-item><ion-radio value="medium">Medium</ion-radio></ion-item>
+          <ion-item><ion-radio value="large">Large</ion-radio></ion-item>
+        </ion-radio-group>
+      </ion-list>
+      <ion-modal keep-contents-mounted="true" id="dt-modal"><ion-datetime id="dt" value="2026-03-14T10:30:00" presentation="date-time" show-default-buttons="true"></ion-datetime></ion-modal>
+      <p id="summary" style="padding:0 16px;font-size:12px"></p>
+    </ion-content>
+  </ion-app>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

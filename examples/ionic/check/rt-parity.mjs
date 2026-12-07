@@ -121,18 +121,16 @@ const lineDiff = (a, b) => {
 
 // Known, intended differences (README "Known differences"): reported in their own section, not counted as failures.
 // Each names the exact line shape that may differ and nothing else.
-//  toolbar-title-class: the runtime build's <ion-toolbar> has `toolbar-title-default` / `toolbar-title-large` and the
-//  reference's lacks it. <ion-title> emits `ionStyle` from its connectedCallback. In the default custom-elements build
-//  that runs on connect, when ion-title is defined, before ion-toolbar: the toolbar has no listener yet and the event is
-//  lost (stock Ionic on Stencil's lazy loader delivers it: listeners are attached before any instance exists). Ours
-//  loses the first emit too, but a light-DOM parent that relocates its children (ion-header, ion-footer, ion-app,
-//  ion-menu) renders into a fragment and moves them, which disconnects and reconnects them, so ion-title emits a second
-//  time and the toolbar (defined by then) takes it. README "Known differences".
+//  toolbar-child-style: the runtime build's <ion-toolbar> has the classes its children ask for (`toolbar-title-default`,
+//  `-large`, `-small`, `toolbar-searchbar`, from their `ionStyle` events) and the reference's lacks them. The children emit
+//  from their connectedCallback; in the default custom-elements build that runs on connect, when they are defined before
+//  ion-toolbar, so the toolbar has no listener yet and the event is lost. Here an event emitted from the first
+//  connectedCallback is delivered when the component loads, as with Stencil's lazy loader (stock Ionic has the classes).
 const KNOWN = [
   {
-    id: 'toolbar-title-class',
-    // `+ <ion-toolbar ...>` whose only extra classes are those two, paired with an identical `- <ion-toolbar ...>` without them
-    strip: (l) => (/^\+ +<ion-toolbar /.test(l) ? l.replace(/ toolbar-title-(?:default|large)(?=[ "])/g, '') : null),
+    id: 'toolbar-child-style',
+    // `+ <ion-toolbar ...>` whose only extra classes are those, paired with an identical `- <ion-toolbar ...>` without them
+    strip: (l) => (/^\+ +<ion-toolbar /.test(l) ? l.replace(/ toolbar-(?:title-(?:default|large|small)|searchbar)(?=[ "])/g, '') : null),
   },
 ];
 const splitKnown = (lines) => {

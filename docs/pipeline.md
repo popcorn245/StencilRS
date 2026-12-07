@@ -138,7 +138,7 @@ Inside the Pass A transformers, the checker supplies:
 - **Semantic diagnostics**: `tsgo --noEmit` as a parallel subprocess. Works with TS 7.0 today.
 - **`.d.ts` for the `types` target**: the component declarations (`components.d.ts`: `Components`,
   `HTML*Element`, `*CustomEvent`, `LocalJSX`) need no checker: `generateTypes` (`vite-types.js`, behind
-  `stencilrs({ dts: true })`) writes them from `analyze()`'s `complexTypeOriginal`, events, methods
+  `stencilrs({ dts: true })`; `dts: { standalone: true }` for consumers without `@stencil/core`) writes them from `analyze()`'s `complexTypeOriginal`, events, methods
   and docs, taking each type name from the module's own imports. What it does not do is emit
   declarations for the rest of the source (helper types, exported functions, classes): that stays
   `tsgo --emitDeclarationOnly` plus a Rust post-process for alias rewriting, or oxc isolated

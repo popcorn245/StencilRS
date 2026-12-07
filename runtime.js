@@ -304,6 +304,7 @@ const drop = (n) => {
   const lp = F_LIGHT ? n.__lp : undefined;
   if (lp !== undefined) {
     lp.__slotted.delete(n);
+    if (n.__slot) n.__slot.remove(n);
     n.__slot = null;
   }
 };
@@ -828,6 +829,7 @@ class SlotPart {
     this.host = host;
     this.fallback = new NodePart(marker, host);
     this.slotted = [];
+    this.cap = 16;
     this.taken = false;
     this.fb = null;
     if (host?.__slotParts) host.__slotParts.set(name, this);
@@ -836,22 +838,53 @@ class SlotPart {
     this.fb = fallback;
     if (!this.taken) {
       this.taken = true;
-      const parent = this.m.parentNode;
+      const take = [];
       for (const n of this.host?.__slotted || []) {
         if (slotName(n) !== this.name) continue;
         unhide(n);
-        // Hydrating, the server already put it here.
-        if (!adopting(this.host) || n.parentNode !== parent) ins(parent, n, this.m);
         n.__slot = this;
         this.slotted.push(n);
+        take.push(n);
+      }
+      // The marker is still in a fragment the render builds (the template, not yet in the host): the nodes are placed once
+      // it has been inserted, when it is known which of them already sit where they belong.
+      if (take.length) {
+        if (this.m.parentNode?.nodeType === 11 && this.host) (this.host.__late ||= []).push(this, take);
+        else this.__place(take);
       }
     }
     this.fallback.set(this.has() ? null : fallback);
   }
+  /**
+   * Stencil's relocateSlotContent: a node already in place (only the render's own comment and text markers between it and the slot) is left alone,
+   * so it is not disconnected and connected again. Hydrating, the server already put it here.
+   */
+  __place(nodes) {
+    const parent = this.m.parentNode;
+    let ref = this.m;
+    for (let i = nodes.length - 1; i >= 0; i--) {
+      const n = nodes[i];
+      let at = n.parentNode === parent;
+      if (at) for (let x = n.nextSibling; x !== ref; x = x.nextSibling) if (x.nodeType !== 8 && x.nodeType !== 3) at = false;
+      if (!at && !(adopting(this.host) && n.parentNode === parent)) ins(parent, n, ref);
+      ref = n;
+    }
+  }
   /** A node the host routed here after the first render. */
   add(n) {
     this.slotted.push(n);
+    // Nodes taken out natively (`el.remove()`) never tell the host: sweep them out when the list has doubled.
+    if (this.slotted.length > this.cap) {
+      const parent = this.m.parentNode;
+      this.slotted = this.slotted.filter((x) => x.__slot === this && x.parentNode === parent);
+      this.cap = Math.max(16, this.slotted.length * 2);
+    }
     if (this.fallback.v != null && real(n)) this.fallback.set(null);
+  }
+  /** A node that left (it was dropped, or another slot took it). */
+  remove(n) {
+    const i = this.slotted.indexOf(n);
+    if (i >= 0) this.slotted.splice(i, 1);
   }
   has() {
     this.slotted = this.slotted.filter((n) => n.__slot === this);
@@ -1434,6 +1467,7 @@ class Light extends HTMLElement {
     const parent = sp.m.parentNode;
     unhide(node);
     ins(parent, node, ref && ref.__slot === sp && ref.parentNode === parent ? ref : sp.m);
+    if (node.__slot) node.__slot.remove(node);
     node.__slot = sp;
     sp.add(node);
   }
@@ -1442,6 +1476,7 @@ class Light extends HTMLElement {
    * hidden (so `el.querySelector('[slot=x]')` still finds it); text and comments leave.
    */
   __stash(n) {
+    if (n.__slot) n.__slot.remove(n);
     n.__slot = null;
     if (n.nodeType === 1) {
       if (!n.hidden) {
@@ -1541,7 +1576,18 @@ export class Base extends (F_LIGHT ? Light : HTMLElement) {
         const t = target === 'window' ? window : target === 'document' ? document : target === 'body' ? document.body : this;
         t.addEventListener(ev, (e) => this[method](e));
       }
-      this.__connected?.();
+      // As Stencil on the lazy loader, whose instance connects once every host of the wave exists: an event emitted
+      // from here waits for the load (`createEvent`), so a listener an ancestor defined later in the wave gets it.
+      if (!SERVER && this.__connected) {
+        this.__eq = [];
+        try {
+          this.__connected();
+        } finally {
+          this.__eq.hold = false;
+        }
+      } else {
+        this.__connected?.();
+      }
       if (wait) {
         this.__lazy = true;
         waiting.set(id, this);
@@ -1584,6 +1630,11 @@ export class Base extends (F_LIGHT ? Light : HTMLElement) {
     }
   }
   async __load() {
+    if (this.__eq) {
+      const q = this.__eq;
+      this.__eq = null;
+      for (const ev of q) this.dispatchEvent(ev);
+    }
     try {
       const will = this.componentWillLoad?.();
       if (will && typeof will.then === 'function') await will;
@@ -1686,6 +1737,12 @@ export class Base extends (F_LIGHT ? Light : HTMLElement) {
         }
       } else {
         this.__root.set(out);
+      }
+      // Slotted children wait for their slot's fragment to be in the host (SlotPart.set): the ones already in place stay.
+      if (F_LIGHT && this.__late !== undefined) {
+        const late = this.__late;
+        this.__late = undefined;
+        for (let i = 0; i < late.length; i += 2) late[i].__place(late[i + 1]);
       }
       // Logical children whose slot this render removed go back to the host, hidden.
       if (F_LIGHT && this.__slotted !== undefined && this.__slotted.size) {
@@ -1963,7 +2020,8 @@ export const createEvent = (el, name, flags) => ({
   emit: (detail) => {
     if (F_RESUME && !SERVER) wakeAncestors(el, name);
     const ev = new CustomEvent(name, { bubbles: !!(flags & 4), composed: !!(flags & 2), cancelable: !!(flags & 1), detail });
-    el.dispatchEvent(ev);
+    if (el.__eq && el.__eq.hold !== false) el.__eq.push(ev);
+    else el.dispatchEvent(ev);
     return ev;
   },
 });

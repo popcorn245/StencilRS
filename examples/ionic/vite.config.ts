@@ -188,14 +188,13 @@ export default defineConfig({
   // The dev server's watcher opens an fs.watch per file under migrated/ (slow on Windows). `stencil build` (npm run
   // build:stencil, in this folder) writes dist/ (types, collection) and .stencil/ there; the plugin's default also
   // skips www/, loader/ and hydrate/. `components/` is Stencil's standalone output folder (never source: that is src/).
-  plugins: [stencilrs({ ...runtime, ...(lazy ? { lazy: { tags: { 'ion-icon': join(libDir, 'ion-icon.ts') } } } : {}), dts: process.env.IONIC_DTS === '1', watchIgnore: ['.stencil', '.stencil-standalone', 'www', 'dist', 'loader', 'hydrate', 'components'], css: { sass: { silenceDeprecations: [...silenceDeprecations] } }, verbose: true, ...(process.env.IONIC_MODES ? { styleModes: process.env.IONIC_MODES.split(',') } : {}), ...(process.env.IONIC_FOLD === '0' ? { foldRuntimeFlags: false } : subset ? { foldRuntimeFlags: { dirs: [...subset].map((c) => join(src, 'components', c)) } } : {}), ...(hydrateClient ? { hydrateClient: { collections: ['ionicons'], islands: true, split: process.env.IONIC_HYDRATE_SPLIT !== '0' }, css: hydrateCss } : { buildFlags: { hydrateClientSide: false } }) }), globalCss()],
+  plugins: [stencilrs({ ...runtime, ...(lazy ? { lazy: { group: true, tags: { 'ion-icon': join(libDir, 'ion-icon.ts') } } } : {}), dts: process.env.IONIC_DTS === '1', watchIgnore: ['.stencil', '.stencil-standalone', 'www', 'dist', 'loader', 'hydrate', 'components'], css: { sass: { silenceDeprecations: [...silenceDeprecations] } }, verbose: true, ...(process.env.IONIC_MODES ? { styleModes: process.env.IONIC_MODES.split(',') } : {}), ...(process.env.IONIC_FOLD === '0' ? { foldRuntimeFlags: false } : subset ? { foldRuntimeFlags: { dirs: [...subset].map((c) => join(src, 'components', c)) } } : {}), ...(hydrateClient ? { hydrateClient: { collections: ['ionicons'], islands: true, split: process.env.IONIC_HYDRATE_SPLIT !== '0' }, css: hydrateCss } : { buildFlags: { hydrateClientSide: false } }) }), globalCss()],
   build: {
     outDir: process.env.IONIC_OUT_DIR ?? join(here, 'dist-stencilrs'),
     emptyOutDir: true,
     minify: process.env.IONIC_NO_MINIFY ? false : true,
     lib: hydrateClient && process.env.IONIC_HYDRATE_SPLIT !== '0' ? { entry: { ionic: entry, init: join(libDir, 'init.ts') }, formats: ['es'], fileName: (_f, name) => `${name}.js` } : { entry, formats: ['es'], fileName: 'ionic' },
-    // Lazy builds: rolldown's `codeSplitting` merges the chunks that 40 or more tags share (the runtime, helpers, theme: every page needs them) into one: 67 requests
-    // become 61 for a 34-tag page. IONIC_SPLIT=0: off; IONIC_SPLIT=b: a second group for what 9 or more share (fewer requests, +9 KB gzip on a one-tag page).
-    rollupOptions: { output: { assetFileNames: '[name][extname]', ...(lazy && process.env.IONIC_SPLIT !== '0' ? { codeSplitting: { groups: process.env.IONIC_SPLIT !== 'b' ? [{ name: 'core', minShareCount: 40 }] : [{ name: 'core', minShareCount: 40, priority: 2 }, { name: 'common', minShareCount: 9, priority: 1 }] } } : {}) } },
+    // Lazy builds: the plugin groups the small chunks the tags share (`lazy.group`), and nothing is tuned here.
+    rollupOptions: { output: { assetFileNames: '[name][extname]' } },
   },
 });

@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Menu and overlays</title>
+  <!--IONIC-->
+</head>
+<body>
+  <ion-app>
+    <ion-menu content-id="main" side="start" id="menu">
+      <ion-header><ion-toolbar color="primary"><ion-title>Menu</ion-title></ion-toolbar></ion-header>
+      <ion-content>
+        <ion-list>
+          <ion-menu-toggle><ion-item button id="menu-inbox"><ion-icon slot="start" id="i-home"></ion-icon><ion-label>Inbox</ion-label></ion-item></ion-menu-toggle>
+          <ion-menu-toggle><ion-item button id="menu-starred"><ion-icon slot="start" id="i-star"></ion-icon><ion-label>Starred</ion-label></ion-item></ion-menu-toggle>
+          <ion-menu-toggle><ion-item button id="menu-archive"><ion-icon slot="start" id="i-archive"></ion-icon><ion-label>Archive</ion-label></ion-item></ion-menu-toggle>
+        </ion-list>
+      </ion-content>
+    </ion-menu>
+    <div class="ion-page" id="main">
+      <ion-header><ion-toolbar><ion-buttons slot="start"><ion-menu-button id="menu-button"></ion-menu-button></ion-buttons><ion-title id="page-title">Inbox</ion-title></ion-toolbar></ion-header>
+      <ion-content class="ion-padding">
+        <p id="status">No action yet</p>
+        <ion-button id="open-sheet" expand="block">Open sheet modal</ion-button>
+        <ion-button id="open-actions" expand="block" color="secondary">Message actions</ion-button>
+        <ion-button id="open-alert" expand="block" color="danger" fill="outline">Plain alert</ion-button>
+        <ion-card><ion-card-header><ion-card-subtitle>Message</ion-card-subtitle><ion-card-title>Quarterly report</ion-card-title></ion-card-header><ion-card-content>The numbers are in. Open the actions to archive or delete this message.</ion-card-content></ion-card>
+      </ion-content>
+    </div>
+    <ion-modal id="sheet" trigger="open-sheet" initial-breakpoint="0.5">
+      <ion-header><ion-toolbar><ion-title>Details</ion-title><ion-buttons slot="end"><ion-button id="sheet-close">Close</ion-button></ion-buttons></ion-toolbar></ion-header>
+      <ion-content class="ion-padding"><h3 id="sheet-title">Sheet content</h3><p>Drag the handle to resize; breakpoints are 0, 25%, 50%, 75% and 100%.</p><ion-button id="sheet-grow">Go to 75%</ion-button></ion-content>
+    </ion-modal>
+    <ion-action-sheet id="actions" trigger="open-actions" header="Message"></ion-action-sheet>
+    <ion-alert id="confirm" header="Delete message?" message="This cannot be undone."></ion-alert>
+    <ion-alert id="plain" trigger="open-alert" header="Heads up" sub-header="Plain alert" message="Something happened."></ion-alert>
+    <ion-toast id="toast" duration="2000"></ion-toast>
+  </ion-app>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
