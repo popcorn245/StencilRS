@@ -39,7 +39,7 @@ import { generateTypes } from './vite-types.js';
 import { createTypecheck, formatFailure } from './vite-typecheck.js';
 import { STENCIL_CSS_PREFIX, createCssPipeline, parseStencilCssId, resolveStencilCss } from './vite-css.js';
 import { createUnionOrderHint } from './vite-hint.js';
-import { createFileFilter, createProject } from './vite-project.js';
+import { configServerRenders, createFileFilter, createProject } from './vite-project.js';
 import { bundledAppData, createFoldScanner, defaultBuildFlags, entryFilesOf, foldBuildReads, foldFlagsForBuild, foldRuntimeFlagsOption, foldedAppDataModule, unscannedRuntimeUsers } from './vite-fold.js';
 import { readCollections } from './ssr-collection.js';
 import { allFeatures, applyRuntimeFeatures, autoRuntimeFeatures, FeatureScan, lightOffError, resolveRuntimeFeatures } from './runtime-features.js';
@@ -378,6 +378,7 @@ export function stencilrs(options = {}) {
   let foldFlags = !specPage;
   // `foldRuntimeFlags`: the whole project's `BUILD` flags as constants (vite-fold.js), set in `buildStart` of a production client build.
   let foldedFlags = null;
+  let foldWarnHydration = false;
   let isBuild = false;
   let viteSsrBuild = false;
   let resolveAliases = [];
@@ -696,6 +697,7 @@ export function stencilrs(options = {}) {
       splitFiles.clear(); // `emitFile` is per build: a watch rebuild emits every component's entry again
       if (hydrateClient && !isDev && !specPage) await emitExtraTags(this);
       foldedFlags = null;
+      foldWarnHydration = false;
       foldPending = null;
       foldActive = false;
       if (foldRuntimeFlags && isBuild && !viteSsrBuild && !isDev && !ssr && !specPage && runtime === 'stencil') {
@@ -714,6 +716,7 @@ export function stencilrs(options = {}) {
             try {
               const folded = await foldFlagsForBuild(ctx, foldScanner, {
                 appData,
+                serverRenders: await configServerRenders(root),
                 root,
                 dirs: foldDirs.map((d) => resolve(root, d)).filter((d) => existsSync(d)),
                 signals,
@@ -726,6 +729,7 @@ export function stencilrs(options = {}) {
                 verbose,
               });
               foldedFlags = folded.flags;
+              foldWarnHydration = !!folded.warnHydration;
               foldAllOn = folded.allOn;
               foldScanned = folded.scan?.files ?? new Set();
             } catch (e) {
@@ -998,7 +1002,7 @@ export function stencilrs(options = {}) {
     async load(id) {
       if (id === FOLDED_APP_DATA_ID && foldActive) {
         await foldPending;
-        return foldedAppDataModule(foldedFlags ?? foldAllOn);
+        return foldedAppDataModule(foldedFlags ?? foldAllOn, foldWarnHydration);
       }
       if (collectionSource.size && collectionSource.has(id)) return collectionSource.get(id);
       if (id === SIGNALS_FILE && !signals) this.error(SIGNALS_OFF);

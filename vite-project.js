@@ -149,12 +149,19 @@ async function loadConfigSubset(root) {
       const result = {};
       if (raw.signalBacking === true) result.signalBacking = true;
       if (typeof raw.srcDir === 'string') result.srcDir = raw.srcDir;
+      // An output target that server-renders: Stencil then builds its client with `hydrateClientSide` on.
+      if (Array.isArray(raw.outputTargets) && raw.outputTargets.some((t) => t && (t.type === 'dist-hydrate-script' || t.type === 'ssr'))) result.serverRenders = true;
       return result;
     } catch {
       return {};
     }
   }
   return {};
+}
+
+/** Whether the project's `stencil.config` has an output target that server-renders (`dist-hydrate-script`, `ssr`). False when there is none or it can't be read. */
+export async function configServerRenders(root) {
+  return !!(await loadConfigSubset(root))?.serverRenders;
 }
 
 // ---- the project ---------------------------------------------------------------------------------------------
