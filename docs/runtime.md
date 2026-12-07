@@ -26,6 +26,29 @@ const __rs_tmpl0 = __rs_template("<p rs><!--rs-->!</p>", [[0, 1, "title"], [1, 0
 render() { return __rs_t(__rs_tmpl0, [this.label, this.label]); }
 ```
 
+## Load order
+
+A component's first load follows Stencil's schedule, not the connect:
+
+- `connectedCallback` runs when the element first connects (the shadow root already exists, as in
+  Stencil, so it can listen on it). `componentWillLoad`, the first `render()`, `componentDidRender`
+  and `componentDidLoad` do not run inside it: they start on a microtask. Every tag the page
+  defines in the same task is therefore defined, and its `@Method`s exist, when any of them loads
+  (`ion-radio-group` calls `setButtonTabindex` on its `ion-radio`s, `ion-menu` calls `isVisible` on
+  `ion-split-pane`).
+- A component inside another that has not rendered yet (the nearest component up the light or shadow
+  tree, Stencil's `s-rc`) waits for that render before it starts, so the parent's `componentWillLoad`
+  and render come first and the child's refs and the parent's children exist when it loads.
+- A component's `componentDidLoad` (and `componentOnReady()`) waits for the components that were
+  waiting on it (`s-p`): a parent finishes after its children. Components that connect after the
+  parent has rendered are not waited for.
+- Updates are unchanged: a state or prop change renders on a microtask.
+- The server renderer (`__RS_SERVER__`) still loads synchronously, and a resumable component that waits
+  for an event loads when woken (see Resuming).
+- A light-DOM component (no shadow root) whose first render has no `<slot>` leaves its children as
+  they were; slot relocation only applies to components that render a slot. (A slot that first
+  appears in a later render does not receive the children.)
+
 ## Covered
 
 `@Prop` (attribute parsing, `reflect`, `mutable`), `@State`, `@Event`, `@Element`, `@Method`,
