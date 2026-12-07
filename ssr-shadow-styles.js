@@ -38,6 +38,13 @@ const SAFE_FILE = /^[A-Za-z0-9_.-]+\.css$/;
 const OPEN = '<template shadowrootmode="';
 const STYLE_OPEN = '<style sty-id="';
 const STYLE_CLOSE = '</style>';
+// `guard` (Firefox paints a shadow root before its `<link rel=stylesheet>` has loaded, the other engines wait): an inline style hides the host until the
+// sheet applies, and the sheet starts with the rule that undoes it. `inherit` (not `visible`) so a hidden ancestor stays hidden, and the sheet's own `:host`
+// rules come after it and win. Outer-document rules on the host beat both (`:host` loses to them), so they keep working. The sheet cannot get the rule in front of an
+// `@import`/`@charset`, so such a sheet is linked unguarded.
+const GUARD_CSS = ':host{visibility:hidden}';
+const UNGUARD_CSS = ':host{visibility:inherit}';
+const NEEDS_FIRST = /^\s*@(?:import|charset)\b/i;
 
 /**
  * @param {{ base?: string, max?: number, dir?: string }} [options] `base`: URL prefix of the sheets (default `/c/`).
@@ -116,11 +123,12 @@ export const createShadowStyleStore = ({ base = SHADOW_STYLE_DEFAULTS.base, max 
 /**
  * @param {string} html a rendered document or fragment (declarative shadow DOM)
  * @param {ReturnType<typeof createShadowStyleStore>} store
- * @param {{ preload?: boolean, minUses?: number, seen?: Map }} [options] `minUses` (default 1 here, 3 in `stencilEngine`): only a sheet that starts at least this many shadow roots of the page becomes a link; the others stay inline (no request, no wait for them). 2 or 3 suits pages of many one-off components.
+ * @param {{ preload?: boolean, minUses?: number, seen?: Map, guard?: boolean }} [options] `minUses` (default 1 here, 3 in `stencilEngine`): only a sheet that starts at least this many shadow roots of the page becomes a link; the others stay inline (no request, no wait for them). 2 or 3 suits pages of many one-off components.
  * `seen`: for a page written in pieces (a stream), pass the same `Map` for each piece: the uses are counted across them (the roots before the one that reaches `minUses` stay inline)
+ * `guard` (default false): each link is preceded by `<style sty-id="x">:host{visibility:hidden}</style>` and its sheet starts with `:host{visibility:inherit}`, so the shadow content stays hidden until the sheet applies (no unstyled flash in Firefox). Stencil's client removes the first `[sty-id]` of the root after it adopts its own sheet, which is the guard: nothing stays hidden after hydration.
  * @returns {{ html: string, files: string[], sheets: { id: string, css: string, file: string }[] }} `files`: the sheets the page links, in first-use order. `sheets`: the same with their css (to re-add them to a store, see `stencilEngine`'s cached pages)
  */
-export const externalizeShadowStyles = (html, store, { preload = false, minUses = 1, seen = new Map() } = {}) => {
+export const externalizeShadowStyles = (html, store, { preload = false, minUses = 1, seen = new Map(), guard = false } = {}) => {
   // 1. Find the roots whose first children are `<style sty-id>`, and group the styles by (id, css).
   let roots = null; // [from, to, item...]: the run of styles starting at `from`, each item { start, end, group }
   let at = html.indexOf(OPEN);
@@ -162,8 +170,10 @@ export const externalizeShadowStyles = (html, store, { preload = false, minUses 
         out += html.slice(start, end);
         continue;
       }
-      group.file = store.add(group.id, group.css); // per piece: marks the sheet recently used again, and re-adds one that was evicted
-      if (!used.has(group.file)) used.set(group.file, { id: group.id, css: group.css, file: group.file });
+      const guarded = guard && !NEEDS_FIRST.test(group.css);
+      group.file = store.add(group.id, guarded ? UNGUARD_CSS + group.css : group.css); // per piece: marks the sheet recently used again, and re-adds one that was evicted
+      if (!used.has(group.file)) used.set(group.file, { id: group.id, css: guarded ? UNGUARD_CSS + group.css : group.css, file: group.file });
+      if (guarded) out += `<style sty-id="${group.id}">${GUARD_CSS}</style>`;
       out += `<link rel="stylesheet" href="${store.base}${group.file}" sty-id="${group.id}">`;
     }
     last = items[items.length - 1].end;
