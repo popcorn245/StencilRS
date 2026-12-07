@@ -95,10 +95,18 @@ const sassVersion = (pkg: string): string => {
     return 'unknown';
   }
 };
+const hasEmbedded = (() => {
+  try {
+    requireFrom.resolve('sass-embedded/package.json');
+    return true;
+  } catch {
+    return false;
+  }
+})();
 const compileGlobal = async (file: string): Promise<string> => {
   const content = hashOf(file);
-  const compiler = await embeddedCompiler();
-  const key = sha('global', sassVersion(compiler ? 'sass-embedded' : 'sass'), JSON.stringify(sassOptions), file, content);
+  // Which package compiles is known from node_modules, without importing it: a build whose sheets all hit loads no Sass.
+  const key = sha('global', sassVersion(hasEmbedded ? 'sass-embedded' : 'sass'), JSON.stringify(sassOptions), file, content);
   const current = (e: GlobalEntry) => e.deps.every(([f, h]) => hashOf(f) === h);
   let hit = globalCssCache.get(key);
   if (!hit) {
@@ -110,6 +118,7 @@ const compileGlobal = async (file: string): Promise<string> => {
     globalCssCache.set(key, hit);
     return hit.code;
   }
+  const compiler = await embeddedCompiler();
   const result = compiler ? await compiler.compileAsync(file, sassOptions) : (await import('sass')).compile(file, sassOptions);
   const deps = result.loadedUrls.filter((u) => u.protocol === 'file:').map((u) => fileURLToPath(u)).filter((f) => f !== file);
   const entry: GlobalEntry = { code: result.css, deps: deps.map((f) => [f, hashOf(f)]) };
