@@ -266,9 +266,10 @@ const SPEC_PAGE_OPTIONS = {
 };
 
 /**
- * @param {import('@stencil/unplugin').StencilPluginOptions & { signals?: boolean, buildFlags?: Record<string, boolean>, fallback?: boolean, watchIgnore?: false | string[], deferWatch?: boolean | { idle?: number, cap?: number }, verbose?: boolean, css?: { targets?: string | string[] | Record<string, number> | false, minify?: boolean | 'whitespace' | 'stencil', transform?: (css: string, file: string) => string | undefined | Promise<string | undefined>, sass?: Record<string, unknown>, cache?: boolean | 'memory' }, dts?: boolean | { fileName?: string }, typecheck?: boolean | { tsconfig?: string, bin?: 'tsgo' | 'tsc' | 'tsrs' | 'tsc-rs' }, resolveImports?: boolean, componentExport?: 'customelement' | 'ssr', hydrateClient?: boolean | { split?: boolean, manifest?: string | false, dir?: string, islands?: boolean }, foldRuntimeFlags?: boolean | { dirs?: string[] }, runtime?: 'stencil' | 'stencilrs', runtimeFeatures?: false | 'all' | 'auto' | 'client' | { server?: boolean, hydrate?: boolean, resume?: boolean, light?: boolean, signals?: boolean, vnode?: boolean, hot?: boolean }, stringRenderer?: boolean }} [options]
+ * @param {import('@stencil/unplugin').StencilPluginOptions & { signals?: boolean, buildFlags?: Record<string, boolean>, fallback?: boolean, watchIgnore?: false | string[], deferWatch?: boolean | { idle?: number, cap?: number }, verbose?: boolean, css?: { targets?: string | string[] | Record<string, number> | false, minify?: boolean | 'whitespace' | 'stencil', transform?: (css: string, file: string) => string | undefined | Promise<string | undefined>, sass?: Record<string, unknown>, cache?: boolean | 'memory' }, dts?: boolean | { fileName?: string, standalone?: boolean }, typecheck?: boolean | { tsconfig?: string, bin?: 'tsgo' | 'tsc' | 'tsrs' | 'tsc-rs' }, resolveImports?: boolean, componentExport?: 'customelement' | 'ssr', hydrateClient?: boolean | { split?: boolean, manifest?: string | false, dir?: string, islands?: boolean }, foldRuntimeFlags?: boolean | { dirs?: string[] }, runtime?: 'stencil' | 'stencilrs', runtimeFeatures?: false | 'all' | 'auto' | 'client' | { server?: boolean, hydrate?: boolean, resume?: boolean, light?: boolean, signals?: boolean, vnode?: boolean, hot?: boolean }, stringRenderer?: boolean }} [options]
  *   dts (default false): emit `components.d.ts` with the build output. `true`, or `{ fileName }`,
- *   a path inside the output directory (default `components.d.ts`).
+ *   a path inside the output directory (default `components.d.ts`). `standalone: true` writes declarations that need nothing
+ *   from `@stencil/core` (for a consumer that is not a Stencil app): elements extend `HTMLElement`, no `declare module "@stencil/core"`.
  *   typecheck (default false): run `tsgo` (else `tsc`) `--noEmit` against the project's tsconfig in a child process, beside the
  *   build; a type error fails the build. In dev and watch it runs in the background and logs. See vite-typecheck.js and the README.
  *   buildFlags: overrides for the runtime's `BUILD` flags, which `stencil build` computes from the project and a
@@ -1166,7 +1167,7 @@ export function stencilrs(options = {}) {
       const outDir = resolve(root, outputOptions.dir ?? dirname(outputOptions.file ?? 'dist/x.js'));
       const outFile = resolve(outDir, dtsFileName);
       const modules = [...dtsSources].map(([file, source]) => ({ file, source }));
-      const { code, components, diagnostics } = generateTypes(modules, { outFile });
+      const { code, components, diagnostics } = generateTypes(modules, { outFile, standalone: typeof dts === 'object' && !!dts.standalone });
       for (const d of diagnostics) this.warn(`[stencilrs] types: ${d.file}: ${d.message}`);
       if (!components.length) return;
       this.emitFile({ type: 'asset', fileName: dtsFileName, source: code });

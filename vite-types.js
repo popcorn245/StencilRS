@@ -5,6 +5,7 @@
 //   const { code } = generateTypes([{ file: 'src/corn-probe.tsx', source }], { outFile: 'dist/components.d.ts' });
 //
 // The Vite plugin runs it for a library build with `stencilrs({ dts: true })`.
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { dirname, isAbsolute, posix, relative, resolve, sep } from 'node:path';
 
 import { analyze } from './index.js';
@@ -244,12 +245,55 @@ const TYPE_KEYWORDS = new Set(
   'string number boolean any unknown never void null undefined object symbol bigint true false typeof keyof readonly unique infer extends is as new this in of function asserts'.split(' '),
 );
 
-/** The identifiers a type text uses as type names: not keywords, property keys, parameter names or members of a path. */
+/** `text` with every comment blanked out (same length), strings left alone. */
+function scrubComments(text) {
+  let out = '';
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === '"' || ch === "'" || ch === '`') {
+      let j = i + 1;
+      for (; j < text.length && text[j] !== ch; j++) if (text[j] === '\\') j++;
+      out += text.slice(i, j + 1);
+      i = j;
+    } else if (ch === '/' && text[i + 1] === '/') {
+      let j = i;
+      while (j < text.length && text[j] !== '\n') j++;
+      out += ' '.repeat(j - i);
+      i = j - 1;
+    } else if (ch === '/' && text[i + 1] === '*') {
+      let j = text.indexOf('*/', i + 2);
+      j = j < 0 ? text.length : j + 2;
+      out += text.slice(i, j).replace(/[^\n]/g, ' ');
+      i = j - 1;
+    } else out += ch;
+  }
+  return out;
+}
+
+/**
+ * The identifiers a type text uses as type names: not keywords, property keys, method names (`check(`),
+ * parameter names, the type parameters a member or function type declares, or members of a path.
+ */
 function typeNames(text) {
-  const bare = text.replace(/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`(?:[^`\\]|\\.)*`/g, '""');
+  const bare = scrubComments(text).replace(/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`(?:[^`\\]|\\.)*`/g, '""');
   const names = new Set();
-  for (const m of bare.matchAll(/(?<![.\w$])([A-Za-z_$][\w$]*)(?![\w$])(?!\s*\??\s*:)/g)) {
-    if (!TYPE_KEYWORDS.has(m[1])) names.add(m[1]);
+  const own = new Set();
+  // `<T, U extends X>(...)`: a generic method or function type declares T and U.
+  for (let i = 0; i < bare.length; i++) {
+    if (bare[i] !== '<') continue;
+    const end = closeOf(bare, i);
+    if (end > 0 && /^\s*\(/.test(bare.slice(end, end + 40))) {
+      const method = /([A-Za-z_$][\w$]*)\??$/.exec(bare.slice(0, i));
+      if (method) own.add(method[1]);
+      for (const part of splitTop(bare.slice(i + 1, end - 1)) ?? []) {
+        const m = /^\s*([A-Za-z_$][\w$]*)/.exec(part);
+        if (m) own.add(m[1]);
+      }
+    }
+  }
+  for (const m of bare.matchAll(/\binfer\s+([A-Za-z_$][\w$]*)|\[\s*([A-Za-z_$][\w$]*)\s+in\s/g)) own.add(m[1] ?? m[2]);
+  for (const m of bare.matchAll(/(?<![.\w$])([A-Za-z_$][\w$]*)(?![\w$])(?!\s*\??\s*:)(?!\??\s*\()/g)) {
+    if (!TYPE_KEYWORDS.has(m[1]) && !own.has(m[1])) names.add(m[1]);
   }
   return names;
 }
@@ -260,9 +304,75 @@ const exportsName = (source, name) =>
   new RegExp(`\\bexport\\s+(?:declare\\s+)?(?:abstract\\s+)?(?:const\\s+)?(?:type|interface|enum|class)\\s+${name}\\b`).test(source) ||
   new RegExp(`\\bexport\\s*(?:type\\s*)?\\{[^}]*\\b${name}\\b[^}]*\\}(?!\\s*from)`).test(source);
 
+/**
+ * The declaration of the interface, type alias or enum `name` in a module: `{ prefix, keyword, rest, doc }`
+ * where `prefix` is `export ` or '', `rest` is everything after the name (type parameters, heritage,
+ * body) and `doc` the JSDoc comment just above it. Null when the module declares none (a class, or an
+ * ambient or imported name).
+ */
+function findDeclaration(item, name) {
+  item.scrubbed ??= scrubComments(item.source);
+  const { source, scrubbed } = item;
+  const re = new RegExp(`(^|[^\\w$.])((?:export\\s+)?(?:declare\\s+)?)((?:const\\s+)?(?:interface|type|enum))\\s+${name.replaceAll('$', '\\$')}(?![\\w$])`, 'g');
+  for (const m of scrubbed.matchAll(re)) {
+    const keywordAt = m.index + m[1].length + m[2].length;
+    const afterName = m.index + m[0].length;
+    let i = afterName;
+    let end = -1;
+    if (m[3].endsWith('type')) {
+      // `type X<T> = ...` up to the `;`, or the line end when the next line does not continue the type
+      while (/\s/.test(scrubbed[i])) i++;
+      if (scrubbed[i] === '<') {
+        i = closeOf(scrubbed, i);
+        if (i < 0) continue;
+        while (/\s/.test(scrubbed[i])) i++;
+      }
+      if (scrubbed[i] !== '=') continue;
+      for (i++; i < scrubbed.length; i++) {
+        const ch = scrubbed[i];
+        if (ch === '"' || ch === "'" || ch === '`') {
+          for (i++; i < scrubbed.length && scrubbed[i] !== ch; i++) if (scrubbed[i] === '\\') i++;
+        } else if ('([{<'.includes(ch)) {
+          const e = closeOf(scrubbed, i);
+          if (e < 0) break;
+          i = e - 1;
+        } else if (ch === ';') {
+          end = i;
+          break;
+        } else if (ch === '\n') {
+          const before = /(\S)\s*$/.exec(scrubbed.slice(afterName, i))?.[1];
+          const after = /^\s*(\S+)/.exec(scrubbed.slice(i, i + 40))?.[1] ?? '';
+          const arrow = before === '>' && scrubbed.slice(afterName, i).trimEnd().endsWith('=>');
+          if (!'|&=?:,'.includes(before) && !arrow && !'|&?:.'.includes(after[0]) && !after.startsWith('extends')) {
+            end = i;
+            break;
+          }
+        }
+      }
+      if (end < 0) end = scrubbed.length;
+      end = scrubbed[end] === ';' ? end + 1 : end;
+    } else {
+      // `interface X<T> extends A<B> { ... }` / `enum X { ... }`: to the brace that closes the body
+      for (; i < scrubbed.length && scrubbed[i] !== '{'; i++) {
+        if (scrubbed[i] === '<') {
+          const e = closeOf(scrubbed, i);
+          if (e < 0) break;
+          i = e - 1;
+        }
+      }
+      if (scrubbed[i] !== '{') continue;
+      end = closeOf(scrubbed, i);
+      if (end < 0) continue;
+    }
+    const doc = /\/\*\*(?:(?!\*\/)[\s\S])*\*\/\s*$/.exec(source.slice(0, m.index + m[1].length))?.[0].trimEnd() ?? '';
+    return { prefix: /export/.test(m[2]) ? 'export ' : '', keyword: m[3], rest: source.slice(afterName, end).trimEnd(), doc };
+  }
+  return null;
+}
+
 /** Replace identifiers `from` -> `to` outside string literals and property positions. */
 function renameIdent(text, from, to) {
-  const re = new RegExp(`(?<![.\\w$])${from.replaceAll('$', '\\$')}(?![\\w$])(?!\\s*\\??\\s*:)`, 'g');
+  const re = new RegExp(`(?<![.\\w$])${from.replaceAll('$', '\\$')}(?![\\w$])(?!\\s*\\??\\s*:)(?!\\??\\s*\\()`, 'g');
   return text
     .split(/("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`(?:[^`\\]|\\.)*`)/)
     .map((part, i) => (i % 2 ? part : part.replace(re, to)))
@@ -286,6 +396,14 @@ function createImports(outDir) {
     return local;
   };
   const claim = (name) => used.add(name);
+  const release = (name) => used.delete(name);
+  /** `name` if it is free, else the first free `name1`, `name2`, ... (now taken). */
+  const fresh = (name) => {
+    let local = name;
+    for (let n = 1; used.has(local); n++) local = `${name}${n}`;
+    used.add(local);
+    return local;
+  };
   const render = () => {
     const bySpec = new Map();
     for (const e of entries) bySpec.set(e.spec, [...(bySpec.get(e.spec) ?? []), e]);
@@ -309,7 +427,7 @@ function createImports(outDir) {
     const rel = relative(outDir, target).split(sep).join('/');
     return rel.startsWith('.') ? rel : `./${rel}`;
   };
-  return { bind, claim, render, specFrom };
+  return { bind, claim, release, fresh, render, specFrom };
 }
 
 /**
@@ -317,19 +435,45 @@ function createImports(outDir) {
  *
  * Each module is `{ file, source, components? }`: `components` are the `analyze()` result for it
  * (the Vite plugin passes what it already computed); left out, `analyze` is run with
- * `resolveImports: true`. Types a prop, event or method mentions are imported from where the
- * component got them (a relative specifier is rewritten relative to `outFile`; packages stay
- * as written), or from the component file itself for a type declared there (it must be
- * exported). A type that cannot be resolved becomes `any` with a comment saying which.
+ * `resolveImports: true`. Types a prop, event or method mentions are written into the file when
+ * the component declares them, or imports them from another module of the library by a relative path
+ * (so the declarations compile with only the built package installed); a type from a package is
+ * imported as written. What cannot be written in (a class, a name the module re-exports) is imported
+ * from where it came from, a relative specifier rewritten relative to `outFile`. A type that cannot be
+ * resolved becomes `any` with a comment saying which. `standalone` leaves out everything that needs
+ * `@stencil/core`. `readFile(file)` reads the other modules (default: the file system; null if missing).
  *
  * @param {{ file: string, source: string, components?: object[] }[]} modules
- * @param {{ outFile?: string }} [options] outFile: where the text will be written (default
+ * @param {{ outFile?: string, standalone?: boolean, readFile?: (file: string) => string | null }} [options] outFile: where the text will be written (default
  *   `components.d.ts` in the working directory), which relative imports are computed from
  * @returns {{ code: string, components: string[], diagnostics: { file: string, message: string }[] }}
  */
 export function generateTypes(modules, options = {}) {
   const outFile = resolve(options.outFile ?? 'components.d.ts');
   const imports = createImports(dirname(outFile));
+  const standalone = !!options.standalone;
+  const read = options.readFile ?? ((f) => (existsSync(f) && statSync(f).isFile() ? readFileSync(f, 'utf8') : null));
+  // The modules a component imports types from by a relative path, read like the component files (null: not found).
+  const moduleItems = new Map();
+  for (const mod of modules) {
+    const file = isAbsolute(mod.file) ? mod.file : resolve(mod.file);
+    moduleItems.set(file, { file, source: mod.source, scanned: scanImports(mod.source) });
+  }
+  const relativeModule = (from, spec) => {
+    if (!spec.startsWith('.')) return null;
+    const base = resolve(dirname(from.file), spec);
+    const stem = base.replace(/\.[cm]?js$/, '');
+    for (const candidate of [base, `${stem}.ts`, `${stem}.tsx`, `${stem}.d.ts`, `${base}/index.ts`, `${base}/index.tsx`, `${base}/index.d.ts`]) {
+      if (moduleItems.has(candidate)) return moduleItems.get(candidate);
+      if (!/\.[cm]?tsx?$/.test(candidate)) continue;
+      const source = read(candidate);
+      if (source == null) continue;
+      const found = { file: candidate, source, scanned: scanImports(source) };
+      moduleItems.set(candidate, found);
+      return found;
+    }
+    return null;
+  };
   const diagnostics = [];
   const items = [];
   for (const mod of modules) {
@@ -349,6 +493,55 @@ export function generateTypes(modules, options = {}) {
   const unique = items.filter((i) => !seen.has(i.component.tagName) && seen.add(i.component.tagName));
   for (const i of unique) imports.claim(`HTML${dashToPascalCase(i.component.tagName)}Element`);
 
+  // Types declared in a component's own file are written into the declarations (a published library has
+  // no sources to import them from). `file\0name` -> entry; `canon` finds the same declaration in another file.
+  const declared = new Map();
+  const canonical = new Map();
+  const declarations = [];
+  const stack = [];
+  /** The name `name` (declared in the item's file) has in the declarations, or null when its text cannot be resolved. */
+  const declareLocal = (item, name, decl, missing) => {
+    const key = `${item.file}\0${name}`;
+    let entry = declared.get(key);
+    if (entry) {
+      if (entry.failed) {
+        missing.push(...entry.missing);
+        return null;
+      }
+      if (!entry.done && stack[stack.length - 1] !== entry) entry.shared = true;
+      return entry.local;
+    }
+    entry = { local: imports.fresh(name), done: false, shared: false, failed: false, missing: [] };
+    declared.set(key, entry);
+    stack.push(entry);
+    const inner = [];
+    // An enum's members are not types; a declaration's own type parameters are not types to import either.
+    const generics = decl.rest.startsWith('<') ? genericNames(decl.rest) : new Set();
+    const body = decl.keyword.endsWith('enum') ? decl.rest : resolveType(item, decl.rest, inner, generics);
+    stack.pop();
+    if (body === null) {
+      entry.failed = true;
+      entry.missing = [`${name} (its declaration uses ${inner[0]})`];
+      imports.release(entry.local);
+      missing.push(...entry.missing);
+      return null;
+    }
+    entry.done = true;
+    // Written once when another component declares the same text under the same name.
+    const canon = `${name}\0${decl.prefix}${decl.keyword}\0${entry.local === name ? body : renameIdent(body, entry.local, name)}`;
+    const same = canonical.get(canon);
+    if (same && !entry.shared) {
+      imports.release(entry.local);
+      entry.local = same.local;
+      return entry.local;
+    }
+    canonical.set(canon, entry);
+    const doc = decl.doc ? decl.doc + '\n' : '';
+    const declare = decl.keyword.endsWith('enum') && !decl.prefix ? 'declare ' : '';
+    declarations.push(`${doc}${decl.prefix}${declare}${decl.keyword} ${entry.local}${body}`);
+    return entry.local;
+  };
+
   /**
    * `text` with every type it names reachable from the declaration file, or null when one is not
    * (the first such name goes to `missing`). The names are read off the text itself and matched to
@@ -362,8 +555,17 @@ export function generateTypes(modules, options = {}) {
       const scan = item.scanned.get(name);
       let bound = null;
       if (scan) {
-        bound = imports.bind(imports.specFrom(item.file, scan.spec), scan.kind, scan.imported, name);
+        // A type from another module of the library is written into the declarations too; one that cannot be (a
+        // class, a re-export, a body that names what cannot be imported) is imported from where it came from.
+        const target = scan.kind === 'named' ? relativeModule(item, scan.spec) : null;
+        const decl = target && findDeclaration(target, scan.imported);
+        bound = decl ? declareLocal(target, scan.imported, decl, []) : null;
+        bound ??= imports.bind(imports.specFrom(item.file, scan.spec), scan.kind, scan.imported, name);
+      } else if (findDeclaration(item, name)) {
+        bound = declareLocal(item, name, findDeclaration(item, name), missing);
+        if (bound === null) return null;
       } else if (declaresType(item.source, name)) {
+        // a class: it can only be imported from the file that declares it
         if (!exportsName(item.source, name)) {
           missing.push(`${name} (declared in ${item.file} but not exported)`);
           return null;
@@ -402,7 +604,11 @@ export function generateTypes(modules, options = {}) {
     const refs = member.complexType?.references;
     for (const name of Array.isArray(refs) ? refs : Object.keys(refs ?? {})) {
       const scan = item.scanned.get(name);
-      if (scan) imports.bind(imports.specFrom(item.file, scan.spec), scan.kind, scan.imported, name);
+      if (scan) {
+        const target = scan.kind === 'named' ? relativeModule(item, scan.spec) : null;
+        const decl = target && findDeclaration(target, scan.imported);
+        if (!decl || declareLocal(target, scan.imported, decl, []) === null) imports.bind(imports.specFrom(item.file, scan.spec), scan.kind, scan.imported, name);
+      } else if (findDeclaration(item, name)) declareLocal(item, name, findDeclaration(item, name), []);
       else if (declaresType(item.source, name) && exportsName(item.source, name)) {
         imports.bind(imports.specFrom(item.file, './' + posix.basename(item.file).replace(/\.[cm]?[jt]sx?$/, '')), 'named', name, name);
       }
@@ -503,7 +709,7 @@ export function generateTypes(modules, options = {}) {
     globals.push(
       eventMap +
         jsdoc(c.docs, '    ') +
-        `    interface ${el} extends ${heritage}, HTMLStencilElement {\n${extra}    }\n` +
+        `    interface ${el} extends ${heritage}, ${standalone ? 'HTMLElement' : 'HTMLStencilElement'} {\n${extra}    }\n` +
         `    var ${el}: {\n        prototype: ${el};\n        new (): ${el};\n    };`,
     );
     tagMap.push(`        ${q(c.tagName)}: ${el};`);
@@ -552,14 +758,15 @@ export function generateTypes(modules, options = {}) {
   const attributes = attributeInterfaces.length ? `\n${attributeInterfaces.join('\n')}\n\n` : '';
   const code = [
     HEADER,
-    'import { HTMLStencilElement, JSXBase } from "@stencil/core/runtime";',
+    ...(standalone ? [] : ['import { HTMLStencilElement, JSXBase } from "@stencil/core/runtime";']),
     ...importLines,
+    ...declarations,
     `export namespace Components {\n${components.join('\n')}\n}`,
     ...customEvents,
     `declare global {\n${globals.join('\n')}\n    interface HTMLElementTagNameMap {\n${tagMap.join('\n')}\n    }\n}`,
     `declare namespace LocalJSX {\n${oneOf}${jsx.join('\n')}\n${attributes}    interface IntrinsicElements {\n${intrinsic.join('\n')}\n    }\n}`,
-    'export { LocalJSX as JSX };',
-    `declare module "@stencil/core" {\n    export namespace JSX {\n        interface IntrinsicElements {\n${augment.join('\n')}\n        }\n    }\n}`,
+    standalone ? 'export { LocalJSX as JSX, LocalJSX };' : 'export { LocalJSX as JSX };',
+    ...(standalone ? [] : [`declare module "@stencil/core" {\n    export namespace JSX {\n        interface IntrinsicElements {\n${augment.join('\n')}\n        }\n    }\n}`]),
   ].join('\n');
   return { code: code + '\n', components: unique.map((i) => i.component.tagName), diagnostics };
 }
