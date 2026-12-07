@@ -17,7 +17,7 @@ const strip = (html) => html.replace(/<!--\^[^>]*-->/g, '').replace(/ r:[nes](="
 test('server: declarative shadow DOM, inlined styles, slots filled', async () => {
   const html = strip(await render(PAGE));
   assert.match(html, /^<style sty-id="ssr-card">\.card\{border:1px solid\}<\/style>/);
-  assert.match(html, /<ssr-card heading="Hi" class="sc-ssr-card-h hydrated" s-rs="1">/);
+  assert.match(html, /<ssr-card heading="Hi" class="sc-ssr-card-h sc-ssr-card-s hydrated" s-rs="1">/);
   assert.match(html, /<header class="sc-ssr-card sc-ssr-card-s"><b slot="title" r:l="1">T<\/b><\/header>/);
   assert.match(html, /<main class="sc-ssr-card sc-ssr-card-s">body <i r:l="1">text<\/i><\/main>/);
   assert.match(html, /<ssr-badge class="sc-ssr-card hydrated" s-rs="2"><template shadowrootmode="open"><style sty-id="ssr-badge">:host\{color:red\}<\/style><span class="n">0<\/span><\/template><\/ssr-badge>/);

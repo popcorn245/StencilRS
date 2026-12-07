@@ -51,7 +51,7 @@ const HAS_LOADED = 1, CONNECTED_ONCE = 8, DIRTY = 32, RENDERED = 1 << 10;
 
 const parseProp = (v, flags) => {
   if (v == null || (v !== null && typeof v === 'object') || typeof v === 'function') return v;
-  if (flags & T_BOOLEAN) return v === 'false' ? false : v === '' || !!v;
+  if (flags & T_BOOLEAN) return v === '' || !!v; // as Stencil 5: the string "false" is truthy
   if (flags & T_NUMBER) return typeof v === 'number' ? v : parseFloat(v);
   if (flags & T_STRING) return String(v);
   return v;
@@ -1121,7 +1121,7 @@ const renderComponent = (host) => {
       root.done.add(sid);
       root.styles.unshift(styleTag());
     }
-    if (meta.scoped) host.__ops.push(['c', `sc-${meta.tag}-h`]);
+    if (meta.scoped) host.__ops.push(['c', `sc-${meta.tag}-h`], ['c', `sc-${meta.tag}-s`]);
   }
   host.__f &= ~DIRTY;
   // render

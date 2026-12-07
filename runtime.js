@@ -604,7 +604,10 @@ class AttrPart {
     this.n = name;
     this.svg = svg;
     this.v = undefined;
-    this.prop = !svg && name !== 'list' && name !== 'type' && name !== 'form' && name in el;
+    // A custom element's members are properties, whatever their name (`type`); `list` and `form` of a
+    // native element are read-only or reflect differently, so they stay attributes.
+    this.ce = !svg && el.localName.includes('-');
+    this.prop = !svg && (this.ce || (name !== 'list' && name !== 'type' && name !== 'form')) && name in el;
   }
   set(v) {
     if (v === this.v) return;
@@ -612,9 +615,31 @@ class AttrPart {
     const { el, n } = this;
     const complex = v != null && (typeof v === 'object' || typeof v === 'function');
     if (SERVER && complex && this.h) this.h.__live = (this.h.__live | 0) + 1;
-    if (this.prop || complex) {
+    // The element may not be upgraded when the part is made (a template's clone is in an inert document,
+    // and a tag can be defined later or held back), so its members aren't on it: those of its class are.
+    let C;
+    const prop = this.prop || (this.prop = this.ce && (n in el || ((C = customElements.get(el.localName)) !== undefined && n in C.prototype)));
+    if (prop || complex) {
       el[n] = v == null && typeof el[n] === 'string' ? '' : v;
-      if (complex || this.prop) return;
+      if (complex || prop) return;
+    } else if (this.ce && !n.includes('-') && !(C ??= customElements.get(el.localName))) {
+      // Not defined yet, so its members aren't there to find, but will be: Stencil's proxies exist before
+      // anything renders. The value goes on as a property too, which the element takes when it is
+      // upgraded: for a `Base` there, the attribute is removed again unless the member reflects. If the tag
+      // turns out to be one that observes attributes only, that is what it has.
+      if (v == null) delete el[n];
+      else el[n] = v;
+      (el.__pa ||= new Set()).add(n.toLowerCase());
+      if (!this.w) {
+        // Defined by something else (a Stencil build of its own): the member it has by then is the value's way in.
+        this.w = true;
+        customElements.whenDefined(el.localName).then(() => {
+          if (!el.constructor.__meta && n in el && el.hasAttribute(n)) {
+            el.removeAttribute(n);
+            el[n] = this.v;
+          }
+        });
+      }
     }
     if (v == null || v === false) {
       if (v !== false || el.getAttribute(n) === '') el.removeAttribute(n);
@@ -772,7 +797,10 @@ class SlotPart {
     this.slotted = [];
     this.taken = false;
     this.fb = null;
-    host?.__slotParts?.set(name, this);
+    if (host?.__slotParts) {
+      host.__slotParts.set(name, this);
+      host.__bare = false;
+    }
   }
   set(fallback) {
     this.fb = fallback;
@@ -847,7 +875,7 @@ const MUTABLE = 16, REFLECT = 32;
 
 const parseProp = (v, flags) => {
   if (v == null || (v !== null && typeof v === 'object') || typeof v === 'function') return v;
-  if (flags & T_BOOLEAN) return v === 'false' ? false : v === '' || !!v;
+  if (flags & T_BOOLEAN) return v === '' || !!v; // as Stencil 5: the string "false" is truthy
   if (flags & T_NUMBER) return typeof v === 'number' ? v : parseFloat(v);
   if (flags & T_STRING) return String(v);
   return v;
@@ -1352,7 +1380,8 @@ class Light extends HTMLElement {
     this.__slotted.add(node);
     const sp = this.__slotParts.get(slotName(node));
     if (sp === undefined || !this.contains(sp.m)) {
-      this.__stash(node);
+      if (this.__bare) this.__keep(node, ref || (this.__root && this.__root.m));
+      else this.__stash(node);
       return;
     }
     const parent = sp.m.parentNode;
@@ -1360,6 +1389,22 @@ class Light extends HTMLElement {
     ins(parent, node, ref && ref.__slot === sp && ref.parentNode === parent ? ref : sp.m);
     node.__slot = sp;
     sp.add(node);
+  }
+  /**
+   * A component whose render has no `<slot>` leaves its children where they are, as Stencil does (it only
+   * relocates, and hides, when there is a slot): `ion-list`'s items are the list's own. Until the first
+   * render is done nobody knows, so they wait (`__stash`); then they come back, visible, in order.
+   */
+  __release() {
+    this.__bare = true;
+    const end = this.__root && this.__root.m;
+    for (const n of this.__slotted) if (n.__slot == null) this.__keep(n, end);
+  }
+  __keep(n, ref) {
+    n.__slot = null;
+    unhide(n);
+    if (ref && ref.parentNode !== this) ref = null;
+    ins(this, n, ref);
   }
   /**
    * A logical child with no slot rendered for it. As in Stencil, an element stays in the host,
@@ -1422,6 +1467,8 @@ export class Base extends (F_LIGHT ? Light : HTMLElement) {
       if (Object.prototype.hasOwnProperty.call(this, name)) {
         (early ||= []).push([name, this[name]]);
         delete this[name];
+        // An attribute a template wrote only because this tag wasn't defined yet (`AttrPart`).
+        if (this.__pa !== undefined && this.__pa.has(name.toLowerCase()) && !(meta.members[name][0] & REFLECT) && !meta.serializers[name]) this.removeAttribute(name.toLowerCase());
       }
     }
     this.__early = early;
@@ -1510,7 +1557,8 @@ export class Base extends (F_LIGHT ? Light : HTMLElement) {
     } else {
       if (F_LIGHT) {
         if (meta.style) injectStyle(this.getRootNode(), this.constructor, styleOf(this, meta));
-        if (meta.scoped) this.classList.add(`sc-${meta.tag}-h`);
+        // `-h` for `:host` rules, `-s` for the slotted ones (`.sc-x-s ion-button`): Stencil puts both on the host.
+        if (meta.scoped) this.classList.add(`sc-${meta.tag}-h`, `sc-${meta.tag}-s`);
         // Slot relocation: the host's own children wait here until a <slot> part takes them.
         this.__slotted = new Set();
         this.__slotParts = new Map();
@@ -1526,13 +1574,21 @@ export class Base extends (F_LIGHT ? Light : HTMLElement) {
       this.__f &= ~DIRTY;
       this.__render(true);
       this.__f |= HAS_LOADED;
+      if (F_LIGHT && this.__slotParts !== undefined && !this.__slotParts.size && this.__slotted.size) this.__release();
     }
     loading--;
     // State set during the first render's lifecycle (componentDidRender, say) renders again.
     if (this.__f & DIRTY) this.__schedule();
     // As Stencil: a component finishes loading after the components it rendered.
+    // As Stencil: its descendants, light DOM included, load first. Those whose tag is not defined yet (defined
+    // later in the same script) connect in a moment, and a component that sees its children (`ion-tab-bar`
+    // telling its tab buttons which is selected) must find them there: Stencil's loading is never synchronous.
+    if (F_LIGHT && !SERVER && this.firstElementChild && this.querySelector(':not(:defined)')) await null;
     const pending = [];
-    if (loading) for (const el of this.__target.querySelectorAll('*')) if (el instanceof Base && !(el.__f & HAS_LOADED) && !el.__lazy) pending.push(el.__onReady);
+    if (loading) {
+      for (const el of this.__target.querySelectorAll('*')) if (el instanceof Base && !(el.__f & HAS_LOADED) && !el.__lazy) pending.push(el.__onReady);
+      if (this.__target !== this) for (const el of this.querySelectorAll('*')) if (el instanceof Base && !(el.__f & HAS_LOADED) && !el.__lazy) pending.push(el.__onReady);
+    }
     if (pending.length) await Promise.all(pending);
     this.classList.add('hydrated');
     try {
