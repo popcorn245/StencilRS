@@ -203,10 +203,39 @@ const readTsconfigJsx = (root) => {
   return co.jsx ? { jsx: String(co.jsx).toLowerCase(), jsxImportSource: co.jsxImportSource } : null;
 };
 
+/**
+ * Client side of `stencil:hmr-style`: swaps a component's stylesheet in place (the Stencil runtime's scope id is `sc-<tag>[-<mode>]`).
+ * Shadow roots adopt one shared sheet per component (`replaceSync` reaches every instance and the runtime's own `styles` entry);
+ * scoped and unconstructable styles are `style[sty-id]` elements in the document head or an enclosing shadow root. Returns false
+ * when it finds nothing it can swap with confidence, and the caller re-imports the component.
+ */
+const STYLE_SWAP = `function(d, reg) {
+  var ids = ['sc-' + d.tagName + (d.mode ? '-' + d.mode : '')];
+  var els = Array.from(document.querySelectorAll(d.tagName));
+  if (!els.length) return false;
+  var done = false, sheets = new Set(), nodes = new Set();
+  els.forEach(function(el) {
+    var sr = el.shadowRoot;
+    if (sr && sr.adoptedStyleSheets && sr.adoptedStyleSheets.length === 1) sheets.add(sr.adoptedStyleSheets[0]);
+    [sr, el.getRootNode()].forEach(function(root) {
+      if (!root || !root.querySelectorAll) return;
+      ids.forEach(function(id) { root.querySelectorAll('style[sty-id="' + id + '"]').forEach(function(n) { nodes.add(n); }); });
+    });
+  });
+  // The runtime's own entry, which a component added later is styled from (a sheet is the one adopted above, a string is replaced).
+  var cur = reg && reg.get && reg.get(ids[0]);
+  if (typeof cur === 'string') reg.set(ids[0], d.css);
+  else if (cur && cur.replaceSync) { cur.replaceSync(d.css); done = true; }
+  sheets.forEach(function(s) { s.replaceSync(d.css); done = true; });
+  nodes.forEach(function(n) { n.textContent = d.css; done = true; });
+  return done;
+}`;
+
 /** @stencil/unplugin's Vite HMR client snippet (transform.ts `buildHmrSnippet`). */
 const hmrSnippet = (tagName, className) => {
   const tag = JSON.stringify(tagName);
   return (
+    `\nimport * as __stencil_core__ from '${RUNTIME_ID}';` +
     `\n${className}.__stencil_module__ = import.meta.url;` +
     `\nif (import.meta.hot && !import.meta.url.includes('s-hmr=')) {` +
     `\n  import.meta.hot.accept(() => {});` +
@@ -215,6 +244,10 @@ const hmrSnippet = (tagName, className) => {
     `\n      var v = Date.now().toString(36);` +
     `\n      document.querySelectorAll(${tag}).forEach(function(el) { el['s-hmr'] && el['s-hmr'](v); });` +
     `\n    }` +
+    `\n  });` +
+    `\n  import.meta.hot.on('stencil:hmr-style', function(d) {` +
+    `\n    if (d.tagName !== ${tag}) return;` +
+    `\n    if (!(${STYLE_SWAP})(d, __stencil_core__.styles)) { var v = Date.now().toString(36); document.querySelectorAll(${tag}).forEach(function(el) { el['s-hmr'] && el['s-hmr'](v); }); }` +
     `\n  });` +
     `\n}`
   );
@@ -550,8 +583,27 @@ export function stencilrs(options = {}) {
     cssFileToIds.get(file).add(id);
   };
 
+  /** The `stencil:hmr-style` payloads (`{ tagName, mode, encapsulation, css }`) of a changed stylesheet; null when one cannot be had. */
+  const restyle = async (file) => {
+    const ids = cssFileToIds.get(file);
+    if (!ids?.size) return null;
+    const out = [];
+    try {
+      for (const id of ids) {
+        const { tag, encapsulation, mode } = parseStencilCssId(id);
+        const loaded = tag && (await loadCss(id, isDev));
+        const m = loaded && /^export default \(\) => ("(?:[^"\\]|\\.)*");?$/s.exec(loaded.code);
+        if (!m) return null;
+        out.push({ tagName: tag, mode, encapsulation, css: JSON.parse(m[1]) });
+      }
+    } catch {
+      return null; // a stylesheet that does not compile: the module load reports it
+    }
+    return out;
+  };
+
   /** The HMR modules for a changed component or stylesheet; undefined when the file is neither. */
-  const hotUpdate = ({ file, server }) => {
+  const hotUpdate = async ({ file, server }) => {
     const tags = new Set(cssFileToTags.get(file));
     const tagName = fileToTag.get(file.replaceAll('\\', '/'));
     if (tagName) tags.add(tagName);
@@ -561,7 +613,11 @@ export function stencilrs(options = {}) {
       const mod = server.moduleGraph.getModuleById?.(id) ?? server.moduleGraph.idToModuleMap?.get(id);
       if (mod) server.moduleGraph.invalidateModule(mod, new Set(), Date.now(), true);
     }
-    for (const tag of tags) server.ws.send({ type: 'custom', event: 'stencil:hmr', data: { tagName: tag } });
+    // Only a stylesheet changed: send the new text, so the page swaps the style in place and keeps every instance's state.
+    // Anything that does not come out as plain text takes today's path (`stencil:hmr`: re-import the component).
+    const styles = tagName ? null : await restyle(file);
+    if (styles) for (const data of styles) server.ws.send({ type: 'custom', event: 'stencil:hmr-style', data });
+    else for (const tag of tags) server.ws.send({ type: 'custom', event: 'stencil:hmr', data: { tagName: tag } });
     return [];
   };
 
@@ -1055,7 +1111,7 @@ export function stencilrs(options = {}) {
 
     async handleHotUpdate(ctx) {
       if (project && !needsUnplugin && (await project.changed(ctx.file))) notifyDocsChanged(ctx.server);
-      const mine = hotUpdate(ctx);
+      const mine = await hotUpdate(ctx);
       // A stylesheet that starts importing a virtual global stylesheet: @stencil/unplugin generates it.
       if (!fallbackPlugin.loaded && STYLE_FILE_RE.test(ctx.file) && mentionsVirtualGlobalImport(ctx.file)) await fallbackPlugin.ensure(this);
       const theirs = await fallbackPlugin.call('handleHotUpdate', this, mine ? { ...ctx, modules: mine } : ctx);

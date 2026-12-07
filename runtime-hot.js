@@ -32,3 +32,30 @@ const { sheets } = __hot({
     }
   },
 });
+
+// A stylesheet-only edit (`stencil:hmr-style`, vite.js): swap the style in place. Instances keep their state and the
+// component module is not requested again. Without the sheet or a `<style>` to swap, nothing changes on the page's side
+// but the class's style, which the next render of a new instance reads.
+const importMetaHot = import.meta.hot;
+if (importMetaHot) {
+  importMetaHot.on('stencil:hmr-style', ({ tagName, css }) => {
+    const Cstr = customElements.get(tagName);
+    if (!Cstr?.__meta) return location.reload();
+    Cstr.__meta.style = css;
+    let done = false;
+    const sheet = sheets.get(Cstr);
+    if (sheet) {
+      sheet.replaceSync(css);
+      done = true;
+    }
+    for (const el of document.querySelectorAll(tagName)) {
+      for (const root of [el.shadowRoot, el.getRootNode()]) {
+        for (const st of root?.querySelectorAll?.(`style[sty-id="${tagName}"]`) ?? []) {
+          st.textContent = css;
+          done = true;
+        }
+      }
+    }
+    if (!done && document.querySelector(tagName)) location.reload();
+  });
+}
