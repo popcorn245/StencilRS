@@ -46,7 +46,7 @@ export interface BuildHydrateOptions {
   /** Vite's log level for the component build. Default `'warn'`. */
   logLevel?: 'info' | 'warn' | 'error' | 'silent';
   /** Also emit every component's shadow root styles (`emitShadowStyles`) for `createShadowStyleStore({ manifest })`. */
-  shadowStyles?: { outDir: string; modes?: (string | null)[]; base?: string; renderOptions?: Record<string, unknown> };
+  shadowStyles?: { outDir: string; modes?: (string | null)[]; base?: string; renderOptions?: Record<string, unknown>; guard?: boolean };
 }
 
 export interface BuildHydrateResult {
@@ -66,7 +66,7 @@ export interface ShadowStyleManifest {
   sheets: { tag: string; mode: string | null; id: string; file: string; bytes: number; css?: string }[];
 }
 /** Renders every component of a hydrate app once per mode and writes its shadow root styles as `<outDir>/<id>.<hash>.css` plus `manifest.json` (docs/shadow-style-links.md). */
-export function emitShadowStyles(options: { hydrate: unknown; components: string[]; outDir: string; modes?: (string | null)[]; renderOptions?: Record<string, unknown>; base?: string }): Promise<ShadowStyleManifest>;
+export function emitShadowStyles(options: { hydrate: unknown; components: string[]; outDir: string; modes?: (string | null)[]; renderOptions?: Record<string, unknown>; base?: string; guard?: boolean }): Promise<ShadowStyleManifest>;
 
 /** Builds the hydrate app of Stencil's `ssr` output target from components compiled by stencilrs. */
 export function buildHydrate(options?: BuildHydrateOptions): Promise<BuildHydrateResult>;
@@ -133,5 +133,5 @@ export function createShadowStyleStore(options?: { base?: string; max?: number; 
 export function externalizeShadowStyles(
   html: string,
   store: ShadowStyleStore,
-  options?: { preload?: boolean; minUses?: number; seen?: Map<string, unknown> }
+  options?: { preload?: boolean; minUses?: number; guard?: boolean; seen?: Map<string, unknown> }
 ): { html: string; files: string[]; sheets: { id: string; css: string; file: string }[] };

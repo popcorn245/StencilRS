@@ -17,7 +17,7 @@ import { createShadowStyleStore, externalizeShadowStyles, SHADOW_STYLE_DEFAULTS 
  * @param {string} [options.base] URL prefix recorded in the manifest. Default `/c/`
  * @returns {Promise<{ version: 1, base: string, sheets: { tag: string, mode: string | null, id: string, file: string, bytes: number, css?: string }[] }>} the manifest, as written (without `css`)
  */
-export const emitShadowStyles = async ({ hydrate, components, outDir, modes = [null], renderOptions = {}, base = SHADOW_STYLE_DEFAULTS.base }) => {
+export const emitShadowStyles = async ({ hydrate, components, outDir, modes = [null], renderOptions = {}, base = SHADOW_STYLE_DEFAULTS.base, guard = false }) => {
   const app = await hydrate;
   const render = typeof app === 'function' ? app : pickRenderToString(hydrateHref(app) ? await import(hydrateHref(app)) : app);
   const store = createShadowStyleStore({ base, max: Number.MAX_SAFE_INTEGER });
@@ -27,7 +27,7 @@ export const emitShadowStyles = async ({ hydrate, components, outDir, modes = [n
     for (const tag of components) {
       const html = `<!doctype html><html${mode ? ` mode="${mode}"` : ''}><head><meta charset="utf-8"></head><body><${tag}></${tag}></body></html>`;
       const result = await render(html, { ...renderOptions });
-      const found = externalizeShadowStyles(result.html, store, { minUses: 1 });
+      const found = externalizeShadowStyles(result.html, store, { minUses: 1, guard });
       for (const s of found.sheets) {
         const key = `${tag}\0${mode}\0${s.file}`;
         if (seenEntry.has(key)) continue;

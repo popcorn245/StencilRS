@@ -87,6 +87,19 @@ export class CmpModed { render() { return <div>x</div>; } }
   assert.doesNotMatch(code, /\.sc-cmp-moded-h\b/);
 });
 
+test('styleModes keeps the listed modes\' CSS and empties the others (opt-in)', async () => {
+  write('moded.ios.css', ':host { display: block; } .only-ios { color: red; }');
+  write('moded.md.css', ':host { display: flex; } .only-md { color: blue; }');
+  const all = await run('moded.tsx');
+  assert.match(all, /only-ios/);
+  assert.match(all, /only-md/);
+  const md = await run('moded.tsx', { styleModes: ['md'] });
+  assert.doesNotMatch(md, /only-ios/);
+  assert.match(md, /only-md/);
+  assert.match(md, /sc-cmp-moded-md-h/);
+  assert.doesNotMatch(await run('moded.tsx', { styleModes: ['ios'] }), /only-md/);
+});
+
 test('component CSS: Stencil\'s autoprefix targets by default, `css` options to change them', async () => {
   write('styled.tsx', `import { Component, h } from '@stencil/core';
 @Component({ tag: 'cmp-styled', styleUrl: 'styled.css', encapsulation: { type: 'shadow' } })

@@ -189,8 +189,9 @@ Risks:
 * **Correctness depends on the scan covering every component the page runs.** A missed component that needs a dropped feature (slot
   relocation, a host listener target, `formAssociated`) fails at run time, silently. Mitigated by the whole-project default and the
   prebuilt-package warning; not by anything for components registered from a path outside `dirs`.
-* **`hydrateClientSide` default.** Left on so folding never changes SSR behaviour; the user has to turn it off to get the biggest win. Turning
-  it off by default would match `stencil build` but breaks anyone hydrating server HTML without setting `hydrateClient`.
+* **`hydrateClientSide` default.** Now `'auto'` (issue #232): on when `hydrateClient`, a stencil.config `dist-hydrate-script` / `ssr` target, or an import of
+  `@popcorn245/stencilrs/ssr` / `/express` shows the project server-renders, otherwise off (as `stencil build`), with a one-line `[s-id]` / `[sty-id]`
+  console.error in the builds where it was turned off. `buildFlags` wins. Starter (signals): 17 030 -> 14 286 B gzip.
 * **Web-spec deviations: none introduced.** The runtime code paths that remain are Stencil's, and the ones removed are the ones no component
   asked for. (`slotRelocation` off means no slot polyfill for light DOM components, which is correct only when no light DOM component uses `<slot>`;
   the flag computation reads `<slot>` from the JSX of each component and of the local modules and functional components it imports, as Stencil does.)

@@ -62,3 +62,15 @@ test('manifest as an object, and a bad one', () => {
   assert.throws(() => createShadowStyleStore({ manifest: { version: 2 } }), TypeError);
   assert.throws(() => createShadowStyleStore({ manifest: { version: 1, sheets: [{ file: '../x.css', css: '' }] } }), /unsafe/);
 });
+
+test('guard: sheets emitted with guard match what a guarded render links, and nothing is written', async () => {
+  const { emitShadowStyles } = await import('../ssr-shadow-styles-emit.js');
+  const gout = join(dir, 'sheets-guard');
+  const m = await emitShadowStyles({ hydrate: built.file, components: built.components, outDir: gout, guard: true });
+  const store = createShadowStyleStore({ manifest: join(gout, 'manifest.json'), dir: join(dir, 'writes-guard') });
+  const html = await render(make({ minUses: 1, guard: true, store }));
+  assert.match(html, /:host\{visibility:hidden\}/);
+  assert.equal(store.stats().written, 0);
+  assert.equal(store.sheets.size, 0, 'every guarded sheet came from the build');
+  for (const s of m.sheets) assert.ok(readFileSync(join(gout, s.file), 'utf8').startsWith(':host{visibility:inherit}'));
+});

@@ -12,10 +12,10 @@
 // does the work. Global stylesheets (`globalStyle`, `stencil-component-globals`) and `docs`
 // are not component styles: they stay with @stencil/unplugin.
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { availableParallelism } from 'node:os';
-import { dirname, extname, join, resolve } from 'node:path';
+import { dirname, extname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { scopeCss } from './index.js';
@@ -134,6 +134,21 @@ const compactWhitespace = (css) =>
     .replace(/\s*\n\s*/g, ' ')
     .trim();
 
+// What this file and the package are: the output of the chain depends on this code and on stencilrs' scopeCss (the native module).
+let ownKey;
+const OWN_KEY = () => {
+  if (ownKey) return ownKey;
+  let pkg = '';
+  try {
+    pkg = JSON.parse(readFileSync(fileURLToPath(new URL('./package.json', import.meta.url)), 'utf8')).version;
+  } catch {}
+  let self = '';
+  try {
+    self = createHash('sha1').update(readFileSync(fileURLToPath(import.meta.url))).digest('hex');
+  } catch {}
+  return (ownKey = `${pkg}:${self}`);
+};
+
 const postcssConfigCache = new Map();
 
 const sha = (...parts) => {
@@ -208,11 +223,20 @@ export function createCssPipeline(options = {}) {
   // `cache`: results are reused while a stylesheet and every file Sass loaded for it (`loadedUrls`) are unchanged, so a
   // watch rebuild recompiles only what an edit touched. In memory always; also on disk (node_modules/.cache/stencilrs)
   // for the Sass step, unless `false` / 'memory', or the Sass options hold functions or importers (not hashable).
+  // The cache keys name files relative to the Vite root (posix separators), so a checkout at another path, a CI cache restored
+  // elsewhere, still hits. The plugin sets the root (`load.setRoot`); until then it is the working directory.
+  let root = process.cwd();
+  const toRel = (f) => {
+    const r = relative(root, f);
+    return (isAbsolute(r) ? f : r).replaceAll('\\', '/');
+  };
+  const fromRel = (r) => resolve(root, r);
   const { targets: targetsOption = STENCIL_CSS_TARGETS, minify: minifyOption, sass: sassOptions = {}, cache: cacheOption = true, transform: transformOption } = options;
   const sassOptionsKey = (() => {
     if (sassOptions.functions || sassOptions.importers || sassOptions.logger) return null;
     try {
-      return JSON.stringify(sassOptions);
+      // An absolute path inside the options (`loadPaths`) is keyed relative to the root: a moved checkout keeps its entries.
+      return JSON.stringify(sassOptions, (_k, v) => (typeof v === 'string' && isAbsolute(v) ? toRel(v) : v));
     } catch {
       return null;
     }
@@ -227,7 +251,7 @@ export function createCssPipeline(options = {}) {
     if (hash === undefined) hashesOfBuild.set(f, (hash = hashNow(f)));
     return hash;
   };
-  const depsCurrent = (depHashes) => depHashes.every(([f, h]) => fileHash(f) === h);
+  const depsCurrent = (depHashes) => depHashes.every(([f, h]) => fileHash(fromRel(f)) === h); // paths root-relative
   const sassMemo = new Map(); // key -> { css, deps, depHashes }
   const outputMemo = new Map(); // key -> { code, deps }
   let targets; // lightningcss' targets, resolved once
@@ -333,7 +357,7 @@ export function createCssPipeline(options = {}) {
     if (!memCache || sassOptionsKey === null) return await compileSassUncached(source, filePath, indented);
     sassVersion ??= String(mods.sass.info).split('\t')[1] ?? String(mods.sass.info); // 'dart-sass\t1.99.0\t...' and 'sass-embedded\t1.99.0\t...' alike: the cache does not depend on which package compiled
     // The key: the file, its content, the syntax, Sass' version and options. The entry also holds the hash of each file Sass loaded.
-    const key = sha('sass', sassVersion, sassOptionsKey, indented, filePath, source);
+    const key = sha('sass', sassVersion, sassOptionsKey, indented, toRel(filePath), source);
     let hit = sassMemo.get(key);
     const diskFile = diskCache && join(diskCache, `${key}.json`);
     if (!hit && diskFile) {
@@ -343,10 +367,10 @@ export function createCssPipeline(options = {}) {
     }
     if (hit && depsCurrent(hit.depHashes)) {
       sassMemo.set(key, hit);
-      return { css: hit.css, deps: hit.deps, key: sha(key, ...hit.depHashes.flat()) };
+      return { css: hit.css, deps: hit.deps.map(fromRel), key: sha(key, ...hit.depHashes.flat()) };
     }
     const { css, deps } = await compileSassUncached(source, filePath, indented);
-    const entry = { css, deps, depHashes: deps.map((d) => [d, fileHash(d)]) };
+    const entry = { css, deps: deps.map(toRel), depHashes: deps.map((d) => [toRel(d), fileHash(d)]) };
     sassMemo.set(key, entry);
     if (diskFile) {
       try {
@@ -379,10 +403,10 @@ export function createCssPipeline(options = {}) {
   };
 
   /**
-   * @stencil/unplugin's `loadStencilCss`.
+   * @stencil/unplugin's `loadStencilCss`, without the final-output cache.
    * @returns `{ code, deps }`, or null to leave the stylesheet to @stencil/unplugin
    */
-  const load = async function load(id, isDev) {
+  const loadUncached = async (id, isDev) => {
     const { file, tag, encapsulation, mode } = parseStencilCssId(id);
     if (!existsSync(file)) return { code: 'export default () => ""', deps: [] };
     const ext = extname(file).slice(1);
@@ -458,11 +482,100 @@ export function createCssPipeline(options = {}) {
     if (outKey) outputMemo.set(outKey, out);
     return out;
   };
+  // The final output of a stylesheet (Sass / Less, PostCSS, lightningcss, scopeCss), kept in memory and on disk, keyed by
+  // everything the output is a function of that can be known without loading a compiler: the sheet's text, its id (tag,
+  // encapsulation, mode), the mode (dev / build), the options, and the version of each package in the chain (read from its
+  // package.json). Files it was built from (`deps`: what Sass loaded) are checked by content hash. A build in which every
+  // stylesheet hits imports neither Sass nor lightningcss nor browserslist.
+  // Not cached: a `transform` function or Sass functions / importers / logger (not hashable), PostCSS (its config is code),
+  // a package whose version is unknown.
+  const finalDir = diskCache && join(diskCache, '..', 'css');
+  const finalMemo = new Map(); // key -> { out: { code, deps (absolute) }, depHashes (root-relative) }
+  let versionsKey;
+  const chainVersions = () => {
+    if (versionsKey !== undefined) return versionsKey;
+    const names = [
+      [sassPackage, has.sass],
+      ['less', has.less],
+      ['lightningcss', has.lightningcss],
+      ['browserslist', has.lightningcss && targetsOption && !(typeof targetsOption === 'object' && !Array.isArray(targetsOption))],
+    ];
+    const parts = [];
+    for (const [name, wanted] of names) {
+      if (!wanted) continue;
+      const v = packageVersion(name);
+      if (!v) return (versionsKey = null);
+      parts.push(`${name}@${v}`);
+      if (name === 'browserslist') {
+        const c = packageVersion('caniuse-lite', 'browserslist');
+        if (!c) return (versionsKey = null);
+        parts.push(`caniuse-lite@${c}`);
+      }
+    }
+    if (minifyOption === 'stencil') {
+      const v = packageVersion('@stencil/core');
+      if (!v) return (versionsKey = null);
+      parts.push(`@stencil/core@${v}`);
+    }
+    return (versionsKey = parts.join(','));
+  };
+  const finalKey = (id, isDev, file, source) => {
+    if (!memCache || transformOption || has.postcss) return null;
+    const ext = extname(file).slice(1);
+    if ((ext === 'scss' || ext === 'sass') && sassOptionsKey === null) return null;
+    const versions = chainVersions();
+    if (versions === null) return null;
+    const { tag, encapsulation, mode } = parseStencilCssId(id);
+    const minify = minifyOption ?? (isDev ? false : 'whitespace');
+    return sha('css', OWN_KEY(), versions, ext, toRel(file), source, tag, encapsulation, mode, isDev, minify, JSON.stringify(targetsOption), ext === 'scss' || ext === 'sass' ? sassOptionsKey : '');
+  };
+  const load = async function load(id, isDev) {
+    const { file } = parseStencilCssId(id);
+    const source = existsSync(file) ? readSource(file) : null;
+    const key = source === null ? null : finalKey(id, isDev, file, source);
+    if (key) {
+      let hit = finalMemo.get(key);
+      if (!hit && finalDir) {
+        try {
+          const disk = JSON.parse(readFileSync(join(finalDir, `${key}.json`), 'utf8'));
+          hit = { out: { code: disk.code, deps: disk.deps.map(fromRel) }, depHashes: disk.depHashes };
+        } catch {}
+      }
+      if (hit && depsCurrent(hit.depHashes)) {
+        finalMemo.set(key, hit);
+        return hit.out;
+      }
+    }
+    const out = await loadUncached(id, isDev);
+    if (key && out) {
+      const depHashes = out.deps.map((d) => [toRel(d), fileHash(d)]);
+      finalMemo.set(key, { out, depHashes });
+      if (finalDir) {
+        try {
+          mkdirSync(finalDir, { recursive: true });
+          const tmp = join(finalDir, `${key}.${process.pid}.tmp`);
+          writeFileSync(tmp, JSON.stringify({ code: out.code, deps: out.deps.map(toRel), depHashes }));
+          renameSync(tmp, join(finalDir, `${key}.json`));
+        } catch {}
+      }
+    }
+    return out;
+  };
+  /** The Vite root: cache keys name files relative to it. */
+  load.setRoot = (dir) => {
+    root = resolve(dir);
+    versionsKey = undefined;
+  };
   /**
    * Starts importing the Sass package without waiting for it (the plugin calls this once the project is known to have Sass
    * stylesheets). Only the module is loaded: no compiler process starts, nothing keeps the process alive.
    */
   load.preloadSass = () => {
+    // Not when the disk cache already holds stylesheets: a build that hits every one never loads Sass, and one that misses
+    // starts the import at its first miss (`need`).
+    try {
+      if (finalDir && readdirSync(finalDir).length) return;
+    } catch {}
     if (has.sass) loadSassModule().catch(() => {}); // a failure surfaces in `need`, as without the preload
   };
   /** A build starts: what a file hashed to is remembered until the next one. */

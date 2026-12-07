@@ -332,7 +332,7 @@ const buildRunner = async (factory, o) => {
  * @param {object[]} [options.runnerPlugins] Rolldown plugins of the second pass, which bundles the runner: replace a module
  *   of the runner bundle (mock-doc's serializer, for example) with `resolveId` / `load` / `transform`.
  * @param {string} [options.logLevel] Vite's, default `'warn'`.
- * @param {{ outDir: string, modes?: (string | null)[], base?: string, renderOptions?: object }} [options.shadowStyles] also emit the shadow root styles of every component (per `modes`, the `mode` attribute of `<html>`) as `<outDir>/<sty-id>.<hash>.css` and `<outDir>/manifest.json`, for `createShadowStyleStore({ manifest })` (`emitShadowStyles`, docs/shadow-style-links.md).
+ * @param {{ outDir: string, modes?: (string | null)[], base?: string, renderOptions?: object, guard?: boolean }} [options.shadowStyles] also emit the shadow root styles of every component (per `modes`, the `mode` attribute of `<html>`) as `<outDir>/<sty-id>.<hash>.css` and `<outDir>/manifest.json`, for `createShadowStyleStore({ manifest })` (`emitShadowStyles`, docs/shadow-style-links.md).
  * @returns {Promise<{ code: string, file: string | null, components: string[], shadowStyles: object | null }>} the app, where it was written, the tags it renders, and the sheets manifest (with `shadowStyles`).
  */
 export const buildHydrate = async (options = {}) => {
@@ -384,7 +384,7 @@ export const buildHydrate = async (options = {}) => {
   let shadowStyles = null;
   if (options.shadowStyles) {
     // Build-time sheets for `shadowStyleLinks` (docs/shadow-style-links.md): render every component once per mode with the app just built.
-    const { outDir, modes, base, renderOptions } = options.shadowStyles;
+    const { outDir, modes, base, renderOptions, guard } = options.shadowStyles;
     if (!outDir) throw new TypeError('buildHydrate: `shadowStyles.outDir` is required');
     let app = file;
     let tmp = null;
@@ -393,7 +393,7 @@ export const buildHydrate = async (options = {}) => {
       writeFileSync((app = join(tmp, 'index.js')), code);
     }
     try {
-      shadowStyles = await emitShadowStyles({ hydrate: app, components, outDir: resolve(root, outDir), modes, base, renderOptions });
+      shadowStyles = await emitShadowStyles({ hydrate: app, components, outDir: resolve(root, outDir), modes, base, renderOptions, guard });
     } finally {
       if (tmp) rmSync(tmp, { recursive: true, force: true });
     }
