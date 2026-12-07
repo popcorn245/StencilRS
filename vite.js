@@ -269,7 +269,7 @@ const SPEC_PAGE_OPTIONS = {
  *   single-file transpileSync (and so @stencil/unplugin) produces.
  */
 export function stencilrs(options = {}) {
-  const { signals = false, fallback = true, watchIgnore = DEFAULT_WATCH_IGNORE, deferWatch = true, verbose = false, dts = false, resolveImports = true, componentExport = 'customelement', buildFlags = {}, foldRuntimeFlags: foldOption, hydrateClient: hydrateClientOption = false, css: cssOptions = {}, typecheck = false, runtime = 'stencil', runtimeFeatures: runtimeFeaturesOption, stringRenderer = false, ...stencilOptions } = options;
+  const { signals = false, fallback = true, watchIgnore = DEFAULT_WATCH_IGNORE, deferWatch = true, verbose = false, dts = false, resolveImports = true, componentExport = 'customelement', buildFlags = {}, foldRuntimeFlags: foldOption, hydrateClient: hydrateClientOption = false, css: cssOptions = {}, styleModes: styleModesOption, typecheck = false, runtime = 'stencil', runtimeFeatures: runtimeFeaturesOption, stringRenderer = false, ...stencilOptions } = options;
   if (componentExport !== 'customelement' && componentExport !== 'ssr') {
     throw new Error(`[stencilrs] componentExport must be 'customelement' or 'ssr', got ${JSON.stringify(componentExport)}`);
   }
@@ -1014,6 +1014,13 @@ export function stencilrs(options = {}) {
       }
       if (styleScan && !fallbackPlugin.loaded) {
         if (STYLE_FILE_RE.test(sheet) && !styleScan.has(styleKey(sheet)) && noteStyle(sheet, 'create')) await fallbackPlugin.ensure(this);
+      }
+      if (serveCss && styleModesOption && id.startsWith(STENCIL_CSS_PREFIX)) {
+        // `styleModes: ['md']`: a mode's stylesheet that is not listed is an empty one (never read or compiled), with a dev warning.
+        const { mode, tag } = parseStencilCssId(id);
+        if (mode && !styleModesOption.includes(mode)) {
+          return { code: isDev ? `export default () => { console.warn(${JSON.stringify(`[stencilrs] <${tag}> asked for style mode "${mode}", which \`styleModes\` dropped from this build (kept: ${styleModesOption.join(', ')})`)}); return ''; };` : 'export default () => "";', map: null };
+        }
       }
       if (serveCss && id.startsWith(STENCIL_CSS_PREFIX)) {
         const { file, tag } = parseStencilCssId(id);
