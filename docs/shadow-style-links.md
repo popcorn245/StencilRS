@@ -171,6 +171,26 @@ app.use(engine.shadowStyles.base, engine.shadowStyles.middleware());
 A `res.render` of a page that links sheets then sends `Link: </c/x.<hash>.css>; rel=preload; as=style, ...` (at most 16 sheets). The engine cannot see
 `res`, so it leaves the list in `res.locals` and the middleware adds the header when the page is sent; a response that bypasses `res.send` gets none.
 
+## Early hints
+
+```js
+const engine = stencilEngine({ hydrate, shadowStyleLinks: true, islands: { client: { manifest } }, earlyHints: true });
+app.use(engine.earlyHints());                   // before the routes
+```
+
+Opt-in. The middleware remembers, per view name, the links the last `res.render` of it produced: the shared sheets (`rel=preload; as=style`) and, with
+`islands.client`, the modules boot loads at once and their chunks (`rel=modulepreload`). The next `res.render` of that view first calls
+`res.writeEarlyHints({ link })`: a `103 Early Hints` goes out while the page renders, and the browser starts fetching. The first render of a view
+sends none, and a view whose last render linked nothing forgets its list. Nothing is sent when `res.writeEarlyHints` is missing (Node before 18.11) or headers are
+already sent. At most 16 links per view, 1000 views. Not for `engine.stream()`. It is independent of `preload: 'header'`, which puts the same sheets on the final response.
+
+A view that links different things per request (islands chosen by a local) should say so: `engine.earlyHints({ key: (req, view) => `${view}:${req.query.tab}` })`
+(`null` skips the view). A hint that turns out wrong costs a wasted preload, never a broken page.
+
+The gain is the render time: the browser gets the links when the request is handled instead of when the page is. `test/early-hints.test.js` renders with an
+artificial 50 ms and sees the 103 at about 1-3 ms and the 200 at about 55 ms, on loopback. Over a real network the head start is the render time on top of the
+round trip the browser would otherwise wait for before discovering the sheets. Browsers act on a 103 where they support it, and a client or proxy that ignores 1xx responses drops the hint harmlessly.
+
 ## Hydration
 
 Stencil's client finds the server's style by `sty-id` (`shadowRoot.querySelector('[sty-id="x"]')`), adopts its own constructable sheet and

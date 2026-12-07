@@ -88,6 +88,8 @@ export interface StencilEngineOptions {
    * Applies to whole-page renders (also through `renderCache`, which stores the rewritten page), to the assembled page of a view with islands, and to the chunks of `engine.stream`; scoped pages are left as they are.
    */
   shadowStyleLinks?: boolean | StencilShadowStyleLinksOptions;
+  /** Opt-in: remember, per view, the sheets (`shadowStyleLinks`) and island modules (`islands.client`) its last render linked, and send them as `103 Early Hints` before later renders of it. Mount `engine.earlyHints()`. Default false. */
+  earlyHints?: boolean;
 }
 
 export interface StencilShadowStyleLinksOptions {
@@ -241,6 +243,8 @@ export interface StencilExpressEngine {
   shadowStyles: import('./ssr.js').ShadowStyleStore | null;
   /** Express middleware for `shadowStyleLinks: { preload: 'header' | 'both' }`: pages rendered by `res.render` are sent with a `Link: <...>; rel=preload; as=style` header listing their sheets (at most 16). A no-op for other settings. */
   shadowStyleHeaders(): (req: any, res: any, next: (err?: any) => void) => void;
+  /** Express middleware for `earlyHints: true`: `res.render` of a view seen before first calls `res.writeEarlyHints({ link })` with the sheets (`rel=preload; as=style`) and component modules (`rel=modulepreload`) its last render linked (at most 16), if `writeEarlyHints` exists and headers are not sent. `key(req, view)` picks what views are remembered by (default the view name; return null to skip). A no-op without the option. */
+  earlyHints(options?: { key?: (req: any, view: string) => string | null; max?: number }): (req: any, res: any, next: (err?: any) => void) => void;
   /** The per-island render cache (`islands.cache`), or null when the engine has no islands or `islands.cache` is false: `clear()` and `stats()`. */
   islandCache: RenderCache | null;
   /** Stops the workers; renders in flight or queued fail with `ESTENCIL_CLOSED`. */

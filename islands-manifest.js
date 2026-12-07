@@ -56,12 +56,17 @@ const closure = (components, files) => {
   return out;
 };
 
+/** The module files boot loads at once (init, the shell, `load` islands) and the chunks they import, as hrefs: what `bootTag` preloads, and what early hints send. */
+export const preloadHrefs = (config, { components }) => {
+  const eager = [...(config.init ?? []), ...config.shell, ...config.islands.filter((i) => i.client === 'load').flatMap((i) => i.files)];
+  return [...closure(components, eager)].map((f) => config.base + f);
+};
+
 /** The markup that starts the client for a page: preloads of what boot loads at once (init, the shell, `load` islands), the manifest as JSON, the boot script. */
 export const bootTag = (config, { script, preload, components }) => {
   let out = '';
   if (preload) {
-    const eager = [...(config.init ?? []), ...config.shell, ...config.islands.filter((i) => i.client === 'load').flatMap((i) => i.files)];
-    for (const f of closure(components, eager)) out += `<link rel="modulepreload" href="${ATTR(config.base + f)}">`;
+    for (const href of preloadHrefs(config, { components })) out += `<link rel="modulepreload" href="${ATTR(href)}">`;
   }
   out += `<script type="application/json" id="stencil-islands">${json(config)}</script>`;
   if (script) out += `<script type="module" src="${ATTR(script)}"></script>`;
