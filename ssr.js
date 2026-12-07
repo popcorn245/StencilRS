@@ -18,13 +18,15 @@
 // design as this one, so the plugin now leaves such a runner as it is and only patches the older
 // generator serializer. If the runner has neither (Stencil renamed or restructured the function), it
 // throws rather than shipping a serializer nobody checked.
-import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 
 import { analyze } from './index.js';
 import { readCollections } from './ssr-collection.js';
 import { runtimePatchesPlugin } from './ssr-patches.js';
+import { emitShadowStyles } from './ssr-shadow-styles-emit.js';
 import stencilrs from './vite.js';
 
 const SOURCE = readFileSync(new URL('./ssr-serializer.js', import.meta.url), 'utf8');
@@ -330,7 +332,8 @@ const buildRunner = async (factory, o) => {
  * @param {object[]} [options.runnerPlugins] Rolldown plugins of the second pass, which bundles the runner: replace a module
  *   of the runner bundle (mock-doc's serializer, for example) with `resolveId` / `load` / `transform`.
  * @param {string} [options.logLevel] Vite's, default `'warn'`.
- * @returns {Promise<{ code: string, file: string | null, components: string[] }>} the app, where it was written, and the tags it renders.
+ * @param {{ outDir: string, modes?: (string | null)[], base?: string, renderOptions?: object, guard?: boolean }} [options.shadowStyles] also emit the shadow root styles of every component (per `modes`, the `mode` attribute of `<html>`) as `<outDir>/<sty-id>.<hash>.css` and `<outDir>/manifest.json`, for `createShadowStyleStore({ manifest })` (`emitShadowStyles`, docs/shadow-style-links.md).
+ * @returns {Promise<{ code: string, file: string | null, components: string[], shadowStyles: object | null }>} the app, where it was written, the tags it renders, and the sheets manifest (with `shadowStyles`).
  */
 export const buildHydrate = async (options = {}) => {
   const root = resolve(options.root ?? process.cwd());
@@ -377,9 +380,28 @@ export const buildHydrate = async (options = {}) => {
     file = join(resolve(root, options.outDir), 'index.js');
     writeFileSync(file, code);
   }
-  return { code, file, components: cmps.map((c) => c.tagName) };
+  const components = cmps.map((c) => c.tagName);
+  let shadowStyles = null;
+  if (options.shadowStyles) {
+    // Build-time sheets for `shadowStyleLinks` (docs/shadow-style-links.md): render every component once per mode with the app just built.
+    const { outDir, modes, base, renderOptions, guard } = options.shadowStyles;
+    if (!outDir) throw new TypeError('buildHydrate: `shadowStyles.outDir` is required');
+    let app = file;
+    let tmp = null;
+    if (!app) {
+      tmp = mkdtempSync(join(tmpdir(), 'stencilrs-hydrate-'));
+      writeFileSync((app = join(tmp, 'index.js')), code);
+    }
+    try {
+      shadowStyles = await emitShadowStyles({ hydrate: app, components, outDir: resolve(root, outDir), modes, base, renderOptions, guard });
+    } finally {
+      if (tmp) rmSync(tmp, { recursive: true, force: true });
+    }
+  }
+  return { code, file, components, shadowStyles };
 };
 
 
 export { createRenderCache } from './render-cache.js';
+export { emitShadowStyles } from './ssr-shadow-styles-emit.js';
 export { createShadowStyleStore, externalizeShadowStyles, SHADOW_STYLE_DEFAULTS } from './ssr-shadow-styles.js';
