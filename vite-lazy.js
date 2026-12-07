@@ -15,7 +15,7 @@ export function lazyOptions(option) {
   if (!option) return false;
   const o = option === true ? {} : option;
   if (typeof o !== 'object') throw new Error(`[stencilrs] lazy must be a boolean or an object, got ${JSON.stringify(option)}`);
-  const { manifest = 'components.json', dir = 'components', preload = true, group = true, tags = {}, ...rest } = o;
+  const { manifest = 'components.json', dir = 'components', preload = true, group = false, tags = {}, ...rest } = o;
   const unknown = Object.keys(rest);
   if (unknown.length) throw new Error(`[stencilrs] lazy: unknown option ${unknown.map((k) => JSON.stringify(k)).join(', ')} (manifest, dir, preload, group, tags)`);
   if (typeof group !== 'boolean' && !(typeof group === 'number' && group >= 0)) throw new Error(`[stencilrs] lazy.group must be a boolean or a size in bytes, got ${JSON.stringify(group)}`);

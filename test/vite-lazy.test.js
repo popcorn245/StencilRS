@@ -18,9 +18,10 @@ const fixture = join(dirname(fileURLToPath(import.meta.url)), 'fixtures/lazy');
 test('lazyOptions: defaults, the object form, and what it refuses', () => {
   assert.equal(lazyOptions(undefined), false);
   assert.equal(lazyOptions(false), false);
-  assert.deepEqual(lazyOptions(true), { manifest: 'components.json', dir: 'components', preload: true, group: DEFAULT_GROUP_SIZE, tags: {} });
-  assert.deepEqual(lazyOptions({ manifest: false, dir: '/tags/', preload: false }), { manifest: false, dir: 'tags', preload: false, group: DEFAULT_GROUP_SIZE, tags: {} });
+  assert.deepEqual(lazyOptions(true), { manifest: 'components.json', dir: 'components', preload: true, group: false, tags: {} });
+  assert.deepEqual(lazyOptions({ manifest: false, dir: '/tags/', preload: false }), { manifest: false, dir: 'tags', preload: false, group: false, tags: {} });
   assert.equal(lazyOptions({ group: false }).group, false);
+  assert.equal(lazyOptions({ group: true }).group, DEFAULT_GROUP_SIZE);
   assert.equal(lazyOptions({ group: 5000 }).group, 5000);
   assert.throws(() => lazyOptions({ group: 'big' }), /lazy\.group must be/);
   assert.throws(() => lazyOptions({ splt: true }), /unknown option "splt"/);
@@ -32,7 +33,7 @@ test('lazyOptions: defaults, the object form, and what it refuses', () => {
 
 test('lazyCodeSplitting: groups the small shared chunks by co-use, unless off, not Rolldown, or the project chunks the output itself', () => {
   const rolldown = { rolldownVersion: '1.0.0' };
-  const on = lazyOptions(true);
+  const on = lazyOptions({ group: true });
   const groups = lazyCodeSplitting(on, {}, rolldown).groups;
   assert.deepEqual(groups, [{ name: 'shared', minShareCount: 2, entriesAware: true, entriesAwareMergeThreshold: DEFAULT_GROUP_SIZE }]);
   assert.equal(lazyCodeSplitting(lazyOptions({ group: 1234 }), undefined, rolldown).groups[0].entriesAwareMergeThreshold, 1234);
