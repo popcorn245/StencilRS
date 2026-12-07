@@ -14,7 +14,7 @@ import { chromium, skipReason } from './browser-engine.mjs';
 const RUNTIME = pathToFileURL(new URL('../runtime.js', import.meta.url).pathname).href;
 const SOURCES = {
   'helpers': `import { h } from '@stencil/core';
-export const label = (text) => <span class="lbl">{text}</span>;
+export const label = (text) => <span class="misc-lbl">{text}</span>;
 export const dyn = (span) => { const Tag = span ? 'em' : 'div'; return <Tag class="dyn">z</Tag>; };
 export const Boundary = (props, children) => <div class="boundary" tabindex="-1">{children}</div>;`,
   'sc-host': `import { Component, h } from '@stencil/core';
@@ -58,7 +58,7 @@ test('server: elements from another module take the host scope', async () => {
     const c = classes(html, sel);
     assert.ok(c?.includes('sc-sc-host'), `${sel}: ${c} in ${html}`);
   }
-  assert.deepEqual(classes(html, 'span').filter((k) => !k.startsWith('sc-')), ['lbl']);
+  assert.deepEqual(classes(html, 'span').filter((k) => !k.startsWith('sc-')), ["misc-lbl"]);
 });
 
 test('server: a shadow component gets no scope class on helper elements', async () => {
@@ -86,10 +86,10 @@ test('client: elements from another module take the host scope', { skip: !chromi
       return ['p', 'span', 'div', 'i', 'em'].map((s) => el.querySelector(s).className);
     });
     for (const c of got) assert.match(c, /\bsc-sc-host\b/, got.join('|'));
-    assert.equal(got[1], 'lbl sc-sc-host');
+    assert.equal(got[1], 'misc-lbl sc-sc-host');
     assert.match(got[4], /\bdyn\b/);
     const sh = await page.evaluate(() => document.querySelector('sh-host').shadowRoot.innerHTML);
-    assert.doesNotMatch(sh, /sc-/, sh);
+    assert.doesNotMatch(sh, /\bsc-/, sh);
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();

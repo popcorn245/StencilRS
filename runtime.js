@@ -156,7 +156,7 @@ const rescope = (tmpl, host) => {
   if (!sc) return tmpl;
   const old = `sc-${host.constructor.__meta.tag}`;
   // A template of the component's own file carries `sc-<tag>`; one from another module carries none and takes the scope of the host rendering it.
-  const own = (tmpl.$o ??= tmpl.html.includes('sc-'));
+  const own = (tmpl.$o ??= / class="(?:[^"]* )?sc-/.test(tmpl.html));
   // (A scoped component with no styles has no scope class on its own elements either.)
   if (own ? sc === old : !host.constructor.__meta.style) return tmpl;
   return ((tmpl.$m ||= {})[sc] ||= {
@@ -589,7 +589,9 @@ function setH(v) {
     if (!adopt) place(el, this.m);
   }
   this.hprops.set(v.props);
-  const sc = (this.host && scopeOf(this.host)) || v.sc;
+  // A dynamic tag from another module has no compiled scope: it takes the host's, as a template does (`rescope`).
+  const hm = this.host?.constructor.__meta;
+  const sc = (v.sc || hm?.style ? this.host && scopeOf(this.host) : '') || v.sc;
   if (sc && this.hsc !== sc) {
     this.hsc = sc;
     if (!this.hel.classList.contains(sc)) this.hel.classList.add(sc);

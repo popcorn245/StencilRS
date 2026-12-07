@@ -742,7 +742,7 @@ const rescope = (tmpl, H) => {
   if (!sc) return tmpl;
   const old = `sc-${m.tag}`;
   // A template from another module than the component's carries no `sc-` class: it takes the host's scope.
-  const own = (tmpl.$o ??= tmpl.html.includes('sc-'));
+  const own = (tmpl.$o ??= / class="(?:[^"]* )?sc-/.test(tmpl.html));
   if (own ? sc === old : !m.style) return tmpl;
   return ((tmpl.$m ||= {})[sc] ||= {
     ...tmpl,
