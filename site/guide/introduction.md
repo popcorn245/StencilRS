@@ -39,6 +39,10 @@ this site is itself a test of the compiler.
 | Per-file compile, 222 files, source maps on | **108 ms** vs 2.4 s (22×) |
 | Production `vite build`, all ui-kit components | **1.0 s** vs 3.0 s (2.9×) |
 
+Timings above: the reference machine, 2026-11-21. A rerun of `next` on 2026-12-07 (a cloud container, so read the ratios) has the
+per-file compile at 22× and the warm production build at 8.4×, after the warm-build CSS cache. Details in
+[docs/bench-2026-12-07.md](https://github.com/popcorn245/StencilRS/blob/next/docs/bench-2026-12-07.md).
+
 ## Start here
 
 - [Getting started](/guide/getting-started): install it, add the Vite plugin, run the starter.
