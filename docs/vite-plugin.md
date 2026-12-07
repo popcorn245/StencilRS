@@ -49,8 +49,8 @@ page by page (`docs/runtime.md`). The default output is unchanged.
 `renderToString` / `hydrateDocument` of the hydrate app (`buildHydrate`, `@popcorn245/stencilrs/ssr`) write html the browser can show before any
 script runs: `s-id` / `c-id` markers on the elements, `<!--r.N-->` and `<!--o.N-->` comments, `s-sn` on slotted nodes, `sty-id` styles. The client
 runtime adopts those nodes instead of rendering again only when it was built with `BUILD.hydrateClientSide`. `stencil build` turns that on when the
-project has a hydrate (`ssr`) output target, and a Vite build leaves the runtime's default (on); a client-only library turns it off with
-`buildFlags: { hydrateClientSide: false }`, which is what the Ionic harness's `vite.config.ts` does for its single module.
+project has a hydrate (`ssr`) output target; a folded Vite build decides it the same way (`'auto'`, see the fold section below), an unfolded one leaves the
+runtime's default (on). A client-only library can turn it off with `buildFlags: { hydrateClientSide: false }`, which is what the Ionic harness's `vite.config.ts` does for its single module.
 
 ```ts
 stencilrs({ hydrateClient: true });
@@ -156,9 +156,12 @@ Flags you pass win: `buildFlags` (`{ hydrateClientSide: false }`, `{ slotRelocat
 `slotRelocation: true` brings the light-DOM patches) and `hydrateClient` (`hydrateClientSide` on) apply on top of the computed ones. `signals: true`, or
 any scanned file importing `@stencil/core/signals`, turns `vdomSignals` on.
 
-`hydrateClientSide` is **not** turned off by the fold: it stays what it is without folding (on), because Stencil turns it off only when the project has
-an SSR output target, which the plugin cannot know. It is the biggest single flag (2.5 KB gzip of the starter's 10): a client that does not hydrate
-server html should set `buildFlags: { hydrateClientSide: false }`.
+`hydrateClientSide` is `'auto'` in a folded build: **on** when the project shows it server-renders (the `hydrateClient` option; a `stencil.config` output
+target of type `dist-hydrate-script` or `ssr`; a scanned source importing `@popcorn245/stencilrs/ssr` or `/express`), **off** otherwise, as `stencil build`
+does. It is the biggest single flag (the starter's production bundle is 2.7 KB gzip smaller with it off). `buildFlags: { hydrateClientSide: true | false }`
+wins. When 'auto' turned it off, the bundle carries a one-line check (about 190 B gzip): if the page has `[s-id]` or `[sty-id]` markers, it
+`console.error`s once, naming `hydrateClient: true` / `buildFlags: { hydrateClientSide: true }`. An explicit `buildFlags` value carries no check. Unfolded
+builds and the dev server keep it on.
 
 `vite build --watch` rescans on every rebuild (the cache makes that ~10 ms of file stamps for Ionic's 95 components, and what the bundler resolved for an alias or a workspace package is remembered until a file appears in or disappears from the scanned folders; a rebuild after one edit is 6% slower than unfolded) and watches every scanned file, so adding a `<slot>` or a
 `formAssociated` component changes the flags of the next bundle (a new file that nothing imports yet does not start a rebuild; the one that imports it does). The config flags `stencil.config` can change (`compat.lightDomPatches`, `taskQueue`,
