@@ -569,6 +569,7 @@ function setH(v) {
     // Its props may hold handlers and refs, which the client must run.
     if (SERVER && this.host) this.host.__live = (this.host.__live | 0) + 1;
     this.hel = el;
+    this.hsc = null;
     this.htag = v.tag;
     this.hprops = new SpreadPart(el, svg);
     this.hkids = new NodePart(marker, this.host);
@@ -576,7 +577,10 @@ function setH(v) {
   }
   this.hprops.set(v.props);
   const sc = v.sc && ((this.host && scopeOf(this.host)) || v.sc);
-  if (sc && !this.hel.classList.contains(sc)) this.hel.classList.add(sc);
+  if (sc && this.hsc !== sc) {
+    this.hsc = sc;
+    if (!this.hel.classList.contains(sc)) this.hel.classList.add(sc);
+  }
   this.hkids.set(v.children);
 }
 
@@ -742,14 +746,18 @@ class EventPart {
   }
 }
 
+const addClasses = (s, v) => {
+  if (v.indexOf(' ') < 0 && v.indexOf('\n') < 0 && v.indexOf('\t') < 0) {
+    if (v) s.add(v); // one name, the usual key of a class map
+    return;
+  }
+  for (const c of v.split(/\s+/)) if (c) s.add(c);
+};
 const classSet = (v) => {
   const s = new Set();
   if (!v) return s;
-  if (typeof v === 'string') {
-    for (const c of v.split(/\s+/)) if (c) s.add(c);
-  } else {
-    for (const k in v) if (v[k]) for (const c of k.split(/\s+/)) if (c) s.add(c);
-  }
+  if (typeof v === 'string') addClasses(s, v);
+  else for (const k in v) if (v[k]) addClasses(s, k);
   return s;
 };
 
@@ -915,7 +923,11 @@ const styleOf = (el, meta) => {
 };
 const sheetFor = (Cstr, style, id) => {
   const all = sheets.get(Cstr) || sheets.set(Cstr, {}).get(Cstr);
-  if (!all[id]) (all[id] = new CSSStyleSheet()).replaceSync(cssText(style));
+  if (!all[id]) {
+    const sheet = (all[id] = new CSSStyleSheet());
+    sheet.replaceSync(cssText(style));
+    sheet.$a = [sheet]; // what every instance's `adoptedStyleSheets` is set to (the setter copies it)
+  }
   return all[id];
 };
 
@@ -923,7 +935,7 @@ const sheetFor = (Cstr, style, id) => {
 const canAdopt = !SERVER && typeof CSSStyleSheet === 'function' && 'replaceSync' in CSSStyleSheet.prototype && typeof ShadowRoot === 'function' && 'adoptedStyleSheets' in ShadowRoot.prototype;
 const shadowStyle = (root, Cstr, [style, id]) => {
   if (!style) return;
-  if (canAdopt) root.adoptedStyleSheets = [sheetFor(Cstr, style, id)];
+  if (canAdopt) root.adoptedStyleSheets = sheetFor(Cstr, style, id).$a;
   else {
     const el = Object.assign(document.createElement('style'), { textContent: cssText(style) });
     el.setAttribute('sty-id', id);
@@ -1471,16 +1483,17 @@ class Light extends HTMLElement {
 export class Base extends (F_LIGHT ? Light : HTMLElement) {
   constructor() {
     super();
+    // Properties set on the element before it was upgraded would shadow the accessors; a fresh element (the usual case) has none.
+    const own = Object.getOwnPropertyNames(this).length !== 0;
     this.__f = 0;
     this.__v = new Map();
     this.__root = null;
     this.__host = null;
     this.__seq = 0;
     this.__ps = undefined;
-    // Properties set on the element before it was upgraded would shadow the accessors.
     const meta = this.constructor.__meta;
     let early = null;
-    for (const name of meta.names) {
+    if (own) for (const name of meta.names) {
       if (Object.prototype.hasOwnProperty.call(this, name)) {
         (early ||= []).push([name, this[name]]);
         delete this[name];
