@@ -3,7 +3,8 @@
 //
 //   { t: { "ion-button": "components/ion-button.js" },      the module that defines each tag (paths relative to the entry)
 //     u: { "ion-select": ["ion-icon", ...] },              the tags a tag's templates use, transitively: they load with it, in one wave
-//     c: ["chunk-a1b2.js", ...], i: { "ion-select": [0] } } the shared chunks a tag's module imports, to preload (not the entry's own)
+//     c: ["chunk-a1b2.js", ...], i: { "ion-select": [0] },  the shared chunks a tag's module imports, to preload (not the entry's own)
+//     w: { "ion-select": ["ion-popover"] } }                the tags a tag creates at runtime (`lazy.warm`): loaded when the browser is idle after it is defined
 //
 // A tag loads the first time it shows up: in the document at boot, in a node added later (one MutationObserver on the document), in a template or
 // element the runtime renders (`$rsLazy`, called by runtime.js with the template's html or the tag), in `customElements.whenDefined(tag)` (Ionic's
@@ -18,7 +19,7 @@
 
 export const boot = (manifest) => {
   if (globalThis.$rsLazy) return globalThis.$rsLazy;
-  const { t: tags, u: uses = {}, c: chunks = [], i: needs = {} } = manifest;
+  const { t: tags, u: uses = {}, c: chunks = [], i: needs = {}, w: warm = {} } = manifest;
   const names = Object.keys(tags);
   const selector = names.join(',');
   const registry = customElements;
@@ -83,8 +84,11 @@ export const boot = (manifest) => {
       )
     ).finally(() => {
       if (!--inflight) pass();
+      // `lazy.warm`: what a tag creates at runtime (an overlay a controller builds on a click) is loaded once the browser is idle, so that the click finds it defined.
+      for (const t of need) if (warm[t] && registry.get(t)) idle(() => warm[t].forEach(add));
     });
   };
+  const idle = (fn) => (globalThis.requestIdleCallback ? requestIdleCallback(fn, { timeout: 2000 }) : setTimeout(fn, 100));
 
   // What is seen in one task is one wave.
   const add = (tag) => {

@@ -37,6 +37,7 @@ const exclude = new Set((process.env.IONIC_EXCLUDE ?? '').split(',').map((s) => 
 const runtime = process.env.IONIC_RUNTIME === 'stencilrs' ? ({ runtime: 'stencilrs' } as const) : {};
 // IONIC_LAZY=1 (with IONIC_RUNTIME=stencilrs): `lazy: true`, each tag a module of its own that the loader imports when the tag appears (docs/vite-plugin.md).
 // ionic.js is then the loader entry, so pages and the harness load it as before. ion-icon (ionicons ships it compiled) is a tag of its own through `lazy.tags`.
+// `lazy.warm`: ion-select builds its popover in the click handler; loaded only then, the handler stops at the import and the click's label focus lands mid-presentation (issue #285).
 const lazy = process.env.IONIC_LAZY === '1';
 const components = walk(join(src, 'components'))
   .filter((f) => f.endsWith('.tsx') && /^\s*@Component\(/m.test(readFileSync(f, 'utf8')))
@@ -188,7 +189,7 @@ export default defineConfig({
   // The dev server's watcher opens an fs.watch per file under migrated/ (slow on Windows). `stencil build` (npm run
   // build:stencil, in this folder) writes dist/ (types, collection) and .stencil/ there; the plugin's default also
   // skips www/, loader/ and hydrate/. `components/` is Stencil's standalone output folder (never source: that is src/).
-  plugins: [stencilrs({ ...runtime, ...(lazy ? { lazy: { group: true, tags: { 'ion-icon': join(libDir, 'ion-icon.ts') } } } : {}), dts: process.env.IONIC_DTS === '1', watchIgnore: ['.stencil', '.stencil-standalone', 'www', 'dist', 'loader', 'hydrate', 'components'], css: { sass: { silenceDeprecations: [...silenceDeprecations] } }, verbose: true, ...(process.env.IONIC_MODES ? { styleModes: process.env.IONIC_MODES.split(',') } : {}), ...(process.env.IONIC_FOLD === '0' ? { foldRuntimeFlags: false } : subset ? { foldRuntimeFlags: { dirs: [...subset].map((c) => join(src, 'components', c)) } } : {}), ...(hydrateClient ? { hydrateClient: { collections: ['ionicons'], islands: true, split: process.env.IONIC_HYDRATE_SPLIT !== '0' }, css: hydrateCss } : { buildFlags: { hydrateClientSide: false } }) }), globalCss()],
+  plugins: [stencilrs({ ...runtime, ...(lazy ? { lazy: { group: true, tags: { 'ion-icon': join(libDir, 'ion-icon.ts') }, warm: { 'ion-select': ['ion-popover', 'ion-select-popover'] } } } : {}), dts: process.env.IONIC_DTS === '1', watchIgnore: ['.stencil', '.stencil-standalone', 'www', 'dist', 'loader', 'hydrate', 'components'], css: { sass: { silenceDeprecations: [...silenceDeprecations] } }, verbose: true, ...(process.env.IONIC_MODES ? { styleModes: process.env.IONIC_MODES.split(',') } : {}), ...(process.env.IONIC_FOLD === '0' ? { foldRuntimeFlags: false } : subset ? { foldRuntimeFlags: { dirs: [...subset].map((c) => join(src, 'components', c)) } } : {}), ...(hydrateClient ? { hydrateClient: { collections: ['ionicons'], islands: true, split: process.env.IONIC_HYDRATE_SPLIT !== '0' }, css: hydrateCss } : { buildFlags: { hydrateClientSide: false } }) }), globalCss()],
   build: {
     outDir: process.env.IONIC_OUT_DIR ?? join(here, 'dist-stencilrs'),
     emptyOutDir: true,
