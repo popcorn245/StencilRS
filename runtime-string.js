@@ -51,7 +51,7 @@ const HAS_LOADED = 1, CONNECTED_ONCE = 8, DIRTY = 32, RENDERED = 1 << 10;
 
 const parseProp = (v, flags) => {
   if (v == null || (v !== null && typeof v === 'object') || typeof v === 'function') return v;
-  if (flags & T_BOOLEAN) return v === 'false' ? false : v === '' || !!v;
+  if (flags & T_BOOLEAN) return v === '' || !!v; // as Stencil 5: the string "false" is truthy
   if (flags & T_NUMBER) return typeof v === 'number' ? v : parseFloat(v);
   if (flags & T_STRING) return String(v);
   return v;
@@ -186,9 +186,8 @@ const REF = new Proxy(
 const tags = new Map(); // tag -> class
 const cssText = (style) => (Array.isArray(style) ? style.map(cssText).join('') : typeof style === 'function' ? style() : style) || '';
 // Written as is, so the renderer's placeholder characters (U+0001..U+0008) cannot be in it.
-const cssOf = (style, tag, id, scoped) => {
-  let css = cssText(style);
-  if (scoped && id !== tag) css = css.split(`sc-${id}`).join(`sc-${tag}`);
+const cssOf = (style) => {
+  const css = cssText(style);
   if (/[\u0000-\u0008]/.test(css)) fallback('a control character in a style');
   return css;
 };
@@ -723,7 +722,21 @@ const newInstance = (tag, attrs) => {
 
 const opsOf = (f, m) => (f.ops[m] ||= []);
 
+// A scoped component with style modes: its templates' `sc-<tag>` (and `-s`) classes become the mode's scope, as the runtime's `rescope`.
+const rescope = (tmpl, H) => {
+  const m = H?.constructor.__meta;
+  const sc = m?.scoped && H.__sc;
+  if (!sc || sc === `sc-${m.tag}`) return tmpl;
+  const old = `sc-${m.tag}`;
+  return ((tmpl.$m ||= {})[sc] ||= {
+    ...tmpl,
+    s: null,
+    html: tmpl.html.replace(/ class="([^"]*)"/g, (_, c) => ` class="${c.split(' ').map((k) => (k === old ? sc : k === `${old}-s` ? `${sc}-s` : k)).join(' ')}"`),
+  });
+};
+
 const build = (tmpl, vals, H, offset) => {
+  tmpl = rescope(tmpl, H);
   const s = tmpl.s !== null && tmpl.s.fb === undefined ? tmpl.s : compiled(tmpl, false);
   const parts = tmpl.parts;
   const base = H ? H.__seq : 0;
@@ -1112,7 +1125,8 @@ const renderComponent = (host) => {
     if (m && style[m]) (style = style[m]), (sid += `-${m}`);
     else style = style.$;
   }
-  const styleTag = () => `<style sty-id="${sid}">${cssOf(style, meta.tag, sid, meta.scoped)}</style>`;
+  if (meta.scoped) host.__sc = `sc-${sid}`;
+  const styleTag = () => `<style sty-id="${sid}">${cssOf(style)}</style>`;
   if (shadow) {
     rc = { styles, done: new Set() };
     if (style) styles.push(styleTag());
@@ -1121,7 +1135,7 @@ const renderComponent = (host) => {
       root.done.add(sid);
       root.styles.unshift(styleTag());
     }
-    if (meta.scoped) host.__ops.push(['c', `sc-${meta.tag}-h`]);
+    if (meta.scoped) host.__ops.push(['c', `sc-${sid}-h`]);
   }
   host.__f &= ~DIRTY;
   // render

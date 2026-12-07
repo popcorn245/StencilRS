@@ -44,7 +44,7 @@ const page = (b, tag, mode) => `<!doctype html><html lang="en"><head><meta chars
 <link rel="stylesheet" href="/${b}/css/core.css"><link rel="stylesheet" href="/${b}/css/normalize.css"><link rel="stylesheet" href="/${b}/css/structure.css"><link rel="stylesheet" href="/${b}/css/typography.css">
 <script type="module" src="/${b}/ionic.js"></script>
 <style>*,*::before,*::after{caret-color:transparent!important}body{margin:0;padding:8px;position:static;overflow:hidden}.p{padding:8px}</style></head>
-<body>${fixtures[tag]}<script>for (const el of document.querySelectorAll('[data-props]')) Object.assign(el, JSON.parse(el.getAttribute('data-props')));</script></body></html>`;
+<body>${fixtures[tag]}<script type="module">/* after the tags are defined: the default runtime drops a property set on a not yet upgraded element, ours keeps it */for (const el of document.querySelectorAll('[data-props]')) { await customElements.whenDefined(el.localName); Object.assign(el, JSON.parse(el.getAttribute('data-props'))); }</script></body></html>`;
 const server = createServer((req, res) => {
   const u = new URL(req.url, 'http://x');
   const m = u.pathname.match(/^\/(ref|rt)\/(.*)$/);

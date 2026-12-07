@@ -161,6 +161,10 @@ pub fn generate(
         for d in &class.decorators {
             ed.remove(d.span.start, d.span.end);
         }
+        // Stencil's `hasSlotRelocation`: only a class whose own JSX has a `<slot>` relocates its
+        // host's children (the runtime looks up the class chain). Others leave them alone.
+        let slot = has_slot_jsx(class);
+        ed.insert(class.body.span.start + 1, format!(" static get __slot() {{ return {slot}; }} "));
         if class.heritage.is_none() {
             let at = class.id.as_ref().map_or(class.span.start + 5, |id| id.span.end);
             ed.insert(at, " extends __rs_Base");
@@ -423,6 +427,23 @@ fn event_options(d: &Decorator, member: &str, source: &str) -> (String, u8) {
         }
     }
     (name, (cancelable as u8) | ((composed as u8) << 1) | ((bubbles as u8) << 2))
+}
+
+/// Whether JSX inside `class` has a `<slot>` element (what Stencil collects as `htmlTagNames`).
+fn has_slot_jsx(class: &Class) -> bool {
+    #[derive(Default)]
+    struct Find(bool);
+    impl<'a> Visit<'a> for Find {
+        fn visit_jsx_element(&mut self, it: &JSXElement<'a>) {
+            if matches!(&it.opening_element.name, JSXElementName::Identifier(i) if i.name == "slot") {
+                self.0 = true;
+            }
+            oxc::ast_visit::walk::walk_jsx_element(self, it);
+        }
+    }
+    let mut f = Find::default();
+    f.visit_class(class);
+    f.0
 }
 
 /// Every class in the module with the end of the statement it is declared in.

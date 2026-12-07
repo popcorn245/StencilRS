@@ -4,7 +4,7 @@ import { __hot, define } from './runtime.js';
 
 /** Live instances per tag. */
 const live = new Map();
-const { sheets, cssOf } = __hot({
+const { sheets, cssText } = __hot({
   track(el) {
     const tag = el.constructor.__meta?.tag;
     if (!tag) return;
@@ -50,13 +50,13 @@ if (importMetaHot) {
     let done = false;
     const sheet = sheets.get(Cstr)?.[id];
     if (sheet) {
-      sheet.replaceSync(cssOf(Cstr, css, id));
+      sheet.replaceSync(cssText(css));
       done = true;
     }
     for (const el of document.querySelectorAll(tagName)) {
       for (const root of [el.shadowRoot, el.getRootNode()]) {
         for (const st of root?.querySelectorAll?.(`style[sty-id="${id}"]`) ?? []) {
-          st.textContent = cssOf(Cstr, css, id);
+          st.textContent = cssText(css);
           done = true;
         }
       }
