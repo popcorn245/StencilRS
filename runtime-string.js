@@ -41,7 +41,7 @@ const fallback = (why) => {
 // ---------------------------------------------------------------------------------------------
 // The surface compiled components use
 
-export const template = (html, parts, svg = false, host = null) => ({ html, parts, svg, host, s: null });
+export const template = (html, parts = [], svg = false, host = null) => ({ html, parts, svg, host, s: null });
 export const t = (tmpl, v, k) => ({ $t: tmpl, v, k });
 
 const PROP = 1;
@@ -198,6 +198,16 @@ const lateChange = (host) => {
 };
 
 export const define = (Cstr, meta, register = true) => {
+  // `define` accepts the compiler's compact meta: `flags` (1 scoped, 2 shadow, 4 delegatesFocus, 8 relocates slots)
+  // and a bare number as a member whose attribute is its dashed name; every other field may be missing.
+  const f = meta.flags | 0;
+  if (meta.flags !== undefined) {
+    meta.scoped = !!(f & 1);
+    meta.shadow = !!(f & 2);
+    meta.delegatesFocus = !!(f & 4);
+  }
+  const members = (meta.members ||= {});
+  for (const k in members) if (typeof members[k] === 'number') members[k] = [members[k], members[k] & PROP ? k.replace(/[A-Z0-9]/g, '-$&').toLowerCase() : undefined];
   meta.listeners ||= [];
   meta.names = Object.keys(meta.members);
   meta.watchers ||= {};

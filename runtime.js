@@ -48,7 +48,7 @@ const SVG_NS = 'http://www.w3.org/2000/svg';
  * `host` lists the parts bound to the host element (`<Host>` attributes), which come first in
  * the values.
  */
-export const template = (html, parts, svg = false, host = null) => ({ html, parts, svg, host, el: null, marks: 0 });
+export const template = (html, parts = [], svg = false, host = null) => ({ html, parts, svg, host, el: null, marks: 0 });
 
 /** A template and the values of its parts: what compiled JSX evaluates to. */
 export const t = (tmpl, v, k) => ({ $t: tmpl, v, k });
@@ -1853,6 +1853,16 @@ export const forceUpdate = (el) => {
  * `{ name: [method...] }`, `listeners` `[[event, method, target?]]`.
  */
 export const define = (Cstr, meta, register = true) => {
+  // `define` accepts the compiler's compact meta: `flags` (1 scoped, 2 shadow, 4 delegatesFocus, 8 no `<slot>` in its JSX)
+  // and a bare number as a member whose attribute is its dashed name; every other field may be missing.
+  const f = meta.flags | 0;
+  if (meta.flags !== undefined) {
+    meta.scoped = !!(f & 1);
+    meta.shadow = !!(f & 2);
+    meta.delegatesFocus = !!(f & 4);
+  }
+  const members = (meta.members ||= {});
+  for (const k in members) if (typeof members[k] === 'number') members[k] = [members[k], members[k] & PROP ? k.replace(/[A-Z0-9]/g, '-$&').toLowerCase() : undefined];
   const existing = register ? customElements.get(meta.tag) : undefined;
   // A tag can't be defined twice: in dev the new class moves onto the registered one.
   if (existing && existing !== Cstr && existing.__meta) return F_HOT && hot ? hot.swap(existing, Cstr, meta) : undefined;
@@ -1919,6 +1929,7 @@ export const define = (Cstr, meta, register = true) => {
       delete proto[cb];
     }
   }
+  if (F_LIGHT && f & 8) Object.defineProperty(Cstr, '__slot', { value: false });
   Object.defineProperty(Cstr, '__meta', { value: meta });
   Object.defineProperty(Cstr, 'observedAttributes', { value: Object.keys(meta.attrs) });
   if (register && !existing && !(F_RESUME && deferDefine(Cstr, meta.tag, meta))) customElements.define(meta.tag, Cstr);
