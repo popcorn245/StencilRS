@@ -147,14 +147,24 @@ const scopeOf = (host) => {
   const m = host.constructor?.__meta;
   return (host.__sc ??= m?.scoped ? `sc-${m.style ? styleOf(host, m)[1] : m.tag}` : '');
 };
+const TAG_RE = /<([a-zA-Z][^\s>/]*)((?:[^>"']|"[^"]*"|'[^']*')*)>/g;
+/** Stamps `sc` on every element of a template compiled outside the scoped component (a helper or functional component in another module). */
+const stamp = (html, sc) =>
+  html.replace(TAG_RE, (_, tag, rest) => (/ class="/.test(rest) ? `<${tag}${rest.replace(/ class="([^"]*)"/, (_, c) => ` class="${c} ${sc}"`)}>` : `<${tag} class="${sc}"${rest}>`));
 const rescope = (tmpl, host) => {
   const sc = host && scopeOf(host);
-  const old = sc && `sc-${host.constructor.__meta.tag}`;
-  if (!sc || sc === old) return tmpl;
+  if (!sc) return tmpl;
+  const old = `sc-${host.constructor.__meta.tag}`;
+  // A template of the component's own file carries `sc-<tag>`; one from another module carries none and takes the scope of the host rendering it.
+  const own = (tmpl.$o ??= / class="(?:[^"]* )?sc-/.test(tmpl.html));
+  // (A scoped component with no styles has no scope class on its own elements either.)
+  if (own ? sc === old : !host.constructor.__meta.style) return tmpl;
   return ((tmpl.$m ||= {})[sc] ||= {
     ...tmpl,
     el: null,
-    html: tmpl.html.replace(/ class="([^"]*)"/g, (_, c) => ` class="${c.split(' ').map((k) => (k === old ? sc : k === `${old}-s` ? `${sc}-s` : k)).join(' ')}"`),
+    html: own
+      ? tmpl.html.replace(/ class="([^"]*)"/g, (_, c) => ` class="${c.split(' ').map((k) => (k === old ? sc : k === `${old}-s` ? `${sc}-s` : k)).join(' ')}"`)
+      : stamp(tmpl.html, sc),
   });
 };
 
@@ -579,7 +589,9 @@ function setH(v) {
     if (!adopt) place(el, this.m);
   }
   this.hprops.set(v.props);
-  const sc = v.sc && ((this.host && scopeOf(this.host)) || v.sc);
+  // A dynamic tag from another module has no compiled scope: it takes the host's, as a template does (`rescope`).
+  const hm = this.host?.constructor.__meta;
+  const sc = (v.sc || hm?.style ? this.host && scopeOf(this.host) : '') || v.sc;
   if (sc && this.hsc !== sc) {
     this.hsc = sc;
     if (!this.hel.classList.contains(sc)) this.hel.classList.add(sc);

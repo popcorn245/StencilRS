@@ -733,15 +733,23 @@ const newInstance = (tag, attrs) => {
 const opsOf = (f, m) => (f.ops[m] ||= []);
 
 // A scoped component with style modes: its templates' `sc-<tag>` (and `-s`) classes become the mode's scope, as the runtime's `rescope`.
+const TAG_RE = /<([a-zA-Z][^\s>/]*)((?:[^>"']|"[^"]*"|'[^']*')*)>/g;
+const stamp = (html, sc) =>
+  html.replace(TAG_RE, (_, tag, rest) => (/ class="/.test(rest) ? `<${tag}${rest.replace(/ class="([^"]*)"/, (_, c) => ` class="${c} ${sc}"`)}>` : `<${tag} class="${sc}"${rest}>`));
 const rescope = (tmpl, H) => {
   const m = H?.constructor.__meta;
   const sc = m?.scoped && H.__sc;
-  if (!sc || sc === `sc-${m.tag}`) return tmpl;
+  if (!sc) return tmpl;
   const old = `sc-${m.tag}`;
+  // A template from another module than the component's carries no `sc-` class: it takes the host's scope.
+  const own = (tmpl.$o ??= / class="(?:[^"]* )?sc-/.test(tmpl.html));
+  if (own ? sc === old : !m.style) return tmpl;
   return ((tmpl.$m ||= {})[sc] ||= {
     ...tmpl,
     s: null,
-    html: tmpl.html.replace(/ class="([^"]*)"/g, (_, c) => ` class="${c.split(' ').map((k) => (k === old ? sc : k === `${old}-s` ? `${sc}-s` : k)).join(' ')}"`),
+    html: own
+      ? tmpl.html.replace(/ class="([^"]*)"/g, (_, c) => ` class="${c.split(' ').map((k) => (k === old ? sc : k === `${old}-s` ? `${sc}-s` : k)).join(' ')}"`)
+      : stamp(tmpl.html, sc),
   });
 };
 
