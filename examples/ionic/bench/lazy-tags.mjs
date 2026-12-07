@@ -70,9 +70,9 @@ const load = async (spec, name) => {
   const errors = [];
   p.on('pageerror', (e) => errors.push(String(e)));
   p.on('response', async (r) => {
-    if (r.url().endsWith('.js')) js.push(r.body().then((buf) => gzipSync(buf).length).catch(() => 0));
+    if (r.url().endsWith('.js')) js.push(r.body().then((buf) => [gzipSync(buf).length, buf.length]).catch(() => [0, 0]));
   });
-  await p.addInitScript(() => localStorage.setItem('ionic-persist-config', JSON.stringify({ mode: 'md' })));
+  await p.addInitScript(() => localStorage.setItem('ionic-persist-config', JSON.stringify({ mode })));
   await p.goto(`${origin}/page?b=${b}&preload=${flag === 'preload' ? 1 : 0}&page=${encodeURIComponent(name)}`, { waitUntil: 'commit' });
   const ready = await p.waitForFunction(
     () => {
@@ -86,7 +86,7 @@ const load = async (spec, name) => {
   const metrics = Object.fromEntries((await cdp.send('Performance.getMetrics')).metrics.map((m) => [m.name, m.value]));
   const sizes = await Promise.all(js);
   await ctx.close();
-  return { ms, script: metrics.ScriptDuration * 1000, requests: sizes.length, gzip: sizes.reduce((a, b) => a + b, 0), errors };
+  return { ms, script: metrics.ScriptDuration * 1000, requests: sizes.length, gzip: sizes.reduce((a, b) => a + b[0], 0), raw: sizes.reduce((a, b) => a + b[1], 0), errors };
 };
 
 const rows = [];
@@ -96,12 +96,12 @@ for (const name of Object.keys(pages)) {
     const r = [];
     for (let i = 0; i < runs; i++) r.push(await load(b, name));
     const med = median(r.map((x) => x.ms));
-    const row = { page: name, build: b, requests: r[0].requests, kb: +(r[0].gzip / 1024).toFixed(1), ready: Math.round(med), script: Math.round(median(r.map((x) => x.script))), errors: r.flatMap((x) => x.errors).length };
+    const row = { page: name, build: b, requests: r[0].requests, kb: +(r[0].gzip / 1024).toFixed(1), rawKb: +(r[0].raw / 1024).toFixed(1), ready: Math.round(med), script: Math.round(median(r.map((x) => x.script))), errors: r.flatMap((x) => x.errors).length };
     rows.push(row);
     console.log(JSON.stringify(row));
   }
 }
-console.log(`\n| page | build | JS requests | JS gzip KB | ready ms (${throttle}x) | script ms | errors |\n|---|---|---:|---:|---:|---:|---:|`);
-for (const r of rows) console.log(`| ${r.page} | ${r.build} | ${r.requests} | ${r.kb} | ${r.ready} | ${r.script} | ${r.errors} |`);
+console.log(`\n| page | build | JS requests | JS gzip KB | JS raw KB | ready ms (${throttle}x) | script ms | errors |\n|---|---|---:|---:|---:|---:|---:|---:|`);
+for (const r of rows) console.log(`| ${r.page} | ${r.build} | ${r.requests} | ${r.kb} | ${r.rawKb} | ${r.ready} | ${r.script} | ${r.errors} |`);
 await browser.close();
 server.close();

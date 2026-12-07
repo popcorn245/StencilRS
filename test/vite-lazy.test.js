@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
@@ -41,7 +41,7 @@ const site = async (extra = {}) =>
 
 test('lazy: a module per tag, a manifest with each tag\'s uses, and an entry that holds the loader and imports no tag', async () => {
   const out = await lib();
-  const tags = ['x-app', 'x-badge', 'x-card', 'x-dialog', 'x-kid', 'x-never', 'x-parent'];
+  const tags = ['x-app', 'x-badge', 'x-card', 'x-dialog', 'x-kid', 'x-never', 'x-parent', 'x-styled'];
   for (const t of tags) assert.ok(out.has(`components/${t}.js`), `${t} has a module`);
   const manifest = JSON.parse(out.get('components.json'));
   assert.deepEqual(Object.keys(manifest.tags), tags);
@@ -195,4 +195,43 @@ test('Chromium: $rsLazy.load loads on purpose, and a failed module is reported a
     await page.evaluate(() => globalThis.$rsLazy('x-kid'));
     await page.evaluate(() => customElements.whenDefined('x-kid'));
   });
+});
+
+test('lazy: each style mode\'s sheet is a chunk of its own, listed in the manifest, and the tag module carries none', async () => {
+  const out = await site();
+  const tag = out.get('components/x-styled.js');
+  assert.doesNotMatch(tag, /IOS-SHEET|MD-SHEET/, 'no sheet text in the tag module');
+  assert.match(tag, /import\(/);
+  const sheets = Object.fromEntries([...out].filter(([f, c]) => /-SHEET/.test(c) && f.endsWith('.js')).map(([f, c]) => [/IOS-SHEET/.test(c) ? 'ios' : 'md', f]));
+  assert.deepEqual(Object.keys(sheets).sort(), ['ios', 'md']);
+  const entry = [...out].find(([f, c]) => f.endsWith('.js') && /"x-styled":\{"ios"/.test(c))?.[1] ?? '';
+  assert.match(entry, new RegExp(`"x-styled":\\{"ios":"[^"]*${basename(sheets.ios).replace(/[.]/g, '\\.')}","md":"[^"]*${basename(sheets.md).replace(/[.]/g, '\\.')}"`));
+  assert.doesNotMatch([...out].filter(([f]) => f !== sheets.ios && f !== sheets.md).map(([, c]) => c).join(''), /IOS-SHEET|MD-SHEET/);
+  const off = await site({ lazy: { preload: false } });
+  assert.doesNotMatch([...off].filter(([f]) => f.endsWith('.js')).map(([, c]) => c).join(''), /"x-styled":\{"ios"/, 'no sheet hints without preload');
+});
+
+test('Chromium: an element loads its mode\'s sheet with the tag and renders styled; the other mode only when an element asks', { ...chromiumOnly, timeout: 120000 }, async () => {
+  for (const preload of [true, false]) {
+    const files = await site({ lazy: { preload } });
+    await withPage(files, '<x-styled></x-styled>', async (page, { requested, errors }) => {
+      const color = (sel) => page.evaluate((s) => getComputedStyle(document.querySelector(s)).color, sel);
+      await page.waitForFunction(() => document.querySelector('x-styled')?.classList.contains('hydrated'));
+      // first render is styled: the class is there only after the sheet
+      assert.equal(await color('x-styled'), 'rgb(4, 5, 6)');
+      await idle(page);
+      const sheets = (f) => requested.filter((r) => files.get(r)?.includes(f));
+      assert.equal(sheets('MD-SHEET').length, 1);
+      assert.equal(sheets('IOS-SHEET').length, 0, 'the other mode is not downloaded');
+      // mixed modes on one page
+      await page.evaluate(() => document.body.insertAdjacentHTML('beforeend', '<x-styled id="b" mode="ios"></x-styled><x-styled id="c"></x-styled>'));
+      await page.waitForFunction(() => document.querySelector('#b')?.classList.contains('hydrated') && document.querySelector('#c')?.classList.contains('hydrated'));
+      assert.equal(await color('#b'), 'rgb(1, 2, 3)');
+      assert.equal(await color('#c'), 'rgb(4, 5, 6)');
+      assert.equal(await color('x-styled'), 'rgb(4, 5, 6)');
+      assert.equal(sheets('IOS-SHEET').length, 1);
+      assert.equal(sheets('MD-SHEET').length, 1, 'each sheet once');
+      assert.deepEqual(errors, []);
+    });
+  }
 });

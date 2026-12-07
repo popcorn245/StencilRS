@@ -34,7 +34,7 @@ import { existsSync, readFileSync, statSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { lazyOptions, scanTags, writeLazy, preloadLinks, MANIFEST_PLACEHOLDER } from './vite-lazy.js';
+import { lazyOptions, lazyModeSheets, scanTags, writeLazy, preloadLinks, MANIFEST_PLACEHOLDER } from './vite-lazy.js';
 import { buildId, foldBuildFlags, transpile, transpileAsync } from './index.js';
 import { generateTypes } from './vite-types.js';
 import { createTypecheck, formatFailure } from './vite-typecheck.js';
@@ -966,7 +966,8 @@ export function stencilrs(options = {}) {
         }
         // Hot reload: the module accepts itself; `define` moves the new class onto the registered one.
         // Dev only: the runtime's hot-reload half, which also turns on its hydration warnings.
-        return { code: isDev ? `import ${JSON.stringify(RUNTIME_HOT_FILE)};\n${fine.code}\nif (import.meta.hot) import.meta.hot.accept();\n` : fine.code, map: null };
+        const compiled = lazyActive() ? lazyModeSheets(fine.code) : fine.code; // `lazy`: each style mode's sheet is a chunk of its own
+        return { code: isDev ? `import ${JSON.stringify(RUNTIME_HOT_FILE)};\n${compiled}\nif (import.meta.hot) import.meta.hot.accept();\n` : compiled, map: null };
       }
       const result = await (foldActive ? foldScanner.compile(file, code, 'build') : transpileAsync(code, transpileOptionsOf(code, file)));
 

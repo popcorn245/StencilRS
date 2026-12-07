@@ -3,7 +3,8 @@
 //
 //   { t: { "ion-button": "components/ion-button.js" },      the module that defines each tag (paths relative to the entry)
 //     u: { "ion-select": ["ion-icon", ...] },              the tags a tag's templates use, transitively: they load with it, in one wave
-//     c: ["chunk-a1b2.js", ...], i: { "ion-select": [0] } } the shared chunks a tag's module imports, to preload (not the entry's own)
+//     c: ["chunk-a1b2.js", ...], i: { "ion-select": [0] },   the shared chunks a tag's module imports, to preload (not the entry's own)
+//     s: { "ion-button": { ios: "button-a1.js", md: "button-b2.js" } } } the chunk of each style mode's sheet: the page's mode is preloaded with the tag
 //
 // A tag loads the first time it shows up: in the document at boot, in a node added later (one MutationObserver on the document), in a template or
 // element the runtime renders (`$rsLazy`, called by runtime.js with the template's html or the tag), in `customElements.whenDefined(tag)` (Ionic's
@@ -15,7 +16,7 @@
 
 export const boot = (manifest) => {
   if (globalThis.$rsLazy) return globalThis.$rsLazy;
-  const { t: tags, u: uses = {}, c: chunks = [], i: needs = {} } = manifest;
+  const { t: tags, u: uses = {}, c: chunks = [], i: needs = {}, s: sheets = {} } = manifest;
   const names = Object.keys(tags);
   const selector = names.join(',');
   const registry = customElements;
@@ -39,12 +40,18 @@ export const boot = (manifest) => {
   registry.define = (...args) => (inflight ? held.push(args) : define(...args));
 
   const preload = (file) => {
-    if (preloaded.has(file) || !document.head) return;
+    if (!file || preloaded.has(file) || !document.head) return;
     preloaded.add(file);
     const link = document.createElement('link');
     link.rel = 'modulepreload';
     link.href = new URL(file, import.meta.url).href;
     document.head.append(link);
+  };
+
+  const mode = () => {
+    try {
+      return globalThis.$rsMode?.(document.documentElement);
+    } catch {}
   };
 
   const run = (list) => {
@@ -55,6 +62,8 @@ export const boot = (manifest) => {
     for (const t of need) {
       requested.add(t);
       for (const i of needs[t] ?? []) preload(chunks[i]);
+      // The style sheet of the page's mode comes with the tag (the runtime's `$rsMode`: what `setMode` set); an element of another mode asks for its own later.
+      if (sheets[t]) preload(sheets[t][mode()]);
     }
     Promise.all(
       [...need].map((t) =>

@@ -135,6 +135,11 @@ What the build does:
   `customElements.whenDefined` and `componentOnReady` mean what they did: they resolve when the tag is defined and the element is ready.
 - **An html entry.** `index.html` gets `<link rel="modulepreload">` for the tags its markup uses, with their `uses` and shared chunks, so a page's first tags start
   downloading with the html (`base` is respected).
+- **One sheet per mode.** A component with `styleUrls: { ios, md }` keeps each mode's stylesheet out of its tag module: every mode is a chunk of its own, imported when needed
+  (a mode-less `styleUrl` stays in the module). The tag's `define` starts the sheet of the mode the page resolves to (`setMode`'s resolver, asked for `document.documentElement`), the loader preloads
+  it with the tag (`preload`, the manifest's `s`), and an element's first render waits for the sheet of its own mode: no tag renders unstyled, and `<ion-button mode="ios">` on an `md` page loads
+  the ios sheet of `ion-button` when that element loads, not before. A page downloads only the modes its elements use. The raw JS of Ionic pages is 15 to 18 % smaller; gzip is about equal
+  (ios and md compress against each other inside one module), at the cost of one more request per tag and mode.
 - **The loader** is `lazy-client.js`: `globalThis.$rsLazy.load('ion-button', ...)` loads tags on purpose and resolves when they are defined; `$rsLazy.requested` is
   the set asked for. A module that fails to load is logged (`console.error`) and tried again when the tag is next seen.
 
@@ -306,7 +311,7 @@ stencilrs({ styleModes: ['md'] }); // ios stylesheets become empty modules: neve
 
 Opt-in; the default (unset) ships every mode, unchanged. Only stylesheets declared per mode are affected (a plain `styleUrl` has no
 mode). An element that asks for a dropped mode (`<ion-button mode="ios">`) renders unstyled for that mode, and the dev server logs a
-console warning naming the component and the kept modes. This is the build-time ("phase one") design; loading the other mode on demand is not implemented.
+console warning naming the component and the kept modes. With `lazy` (above) the other mode is loaded on demand instead ("One sheet per mode"), so nothing is dropped and `styleModes` is not needed for the saving.
 
 ### Sass: `sass-embedded` (optional, installed by the project)
 

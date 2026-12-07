@@ -98,7 +98,8 @@ export function writeLazy(ctx, bundle, { files, scanned, options, componentManif
         return index.get(c);
       });
     }
-    const manifest = { t: Object.fromEntries(Object.entries(full.tags).map(([t, f]) => [t, rel(f)])), ...(Object.keys(uses).length ? { u: uses } : {}), ...(options.preload && chunks.length ? { c: chunks, i: needs } : {}) };
+    const styles = modeSheets(bundle, full.tags, rel);
+    const manifest = { t: Object.fromEntries(Object.entries(full.tags).map(([t, f]) => [t, rel(f)])), ...(Object.keys(uses).length ? { u: uses } : {}), ...(options.preload && Object.keys(styles).length ? { s: styles } : {}), ...(options.preload && chunks.length ? { c: chunks, i: needs } : {}) };
     chunk.code = chunk.code.replace(PLACEHOLDER_RE, () => JSON.stringify(manifest));
   }
   return full;
@@ -114,4 +115,32 @@ export function preloadLinks(html, full, base = '/') {
     for (const c of full.imports[full.tags[tag]] ?? []) files.add(c);
   }
   return [...files].map((f) => ({ tag: 'link', attrs: { rel: 'modulepreload', crossorigin: true, href: base + f }, injectTo: 'head' }));
+}
+
+// `import a0 from "./x.ios.scss?tag=ion-x&mode=ios&encapsulation=shadow"`: a style mode's stylesheet, as the compiler writes the import.
+const MODE_SHEET_RE = /^import (\w+) from ("[^"\n]*[?&]mode=[^"\n]*");$/gm;
+
+/**
+ * A tag module's style mode sheets as chunks of their own: each mode's `import a0 from "...mode=ios"` becomes `const a0 = { l: () => import("...") }`, and the
+ * runtime (`sheetsOf` in runtime.js) loads the sheet of the element's mode with the tag, before the first render. The default (mode-less) style stays static.
+ * Rollup makes a sheet imported from one place a chunk of its own, so a page only downloads the modes its elements use.
+ */
+export function lazyModeSheets(code) {
+  return code.replace(MODE_SHEET_RE, (_, name, path) => `const ${name} = { l: () => import(${path}) };`);
+}
+
+/**
+ * Each tag's style mode sheets (`lazyModeSheets`): `{ "ion-badge": { ios: "../badge-a1.js", md: "../badge-b2.js" } }`, the chunks a tag module imports dynamically,
+ * told apart by the `mode=` of the stylesheet module inside. The loader preloads the one for the page's mode when it requests the tag.
+ */
+export function modeSheets(bundle, tags, rel) {
+  const out = {};
+  for (const [tag, file] of Object.entries(tags)) {
+    for (const d of bundle[file]?.dynamicImports ?? []) {
+      const id = Object.keys(bundle[d]?.modules ?? {}).find((m) => m.startsWith('\0stencil-css:'));
+      const mode = id && /[?&]mode=([^&]+)/.exec(id)?.[1];
+      if (mode) (out[tag] ??= {})[decodeURIComponent(mode)] = rel(d);
+    }
+  }
+  return out;
 }

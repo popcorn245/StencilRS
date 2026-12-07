@@ -912,7 +912,16 @@ const parseProp = (v, flags) => {
 };
 
 const sheets = new WeakMap(); // class -> { [sty-id]: sheet }: one sheet per component and mode
-const cssText = (style) => (Array.isArray(style) ? style.map(cssText).join('') : typeof style === 'function' ? style() : style) || '';
+const cssText = (style) => (Array.isArray(style) ? style.map(cssText).join('') : typeof style === 'function' ? style() : style?.l ? style.c?.() : style) || '';
+// `lazy` builds (docs/vite-plugin.md): a style mode's sheet is a chunk of its own, `{ l: () => import(...) }` where a static build has the sheet's function.
+// It loads once (`p`), with the tag (`define`) for the mode the page resolves to, and for an element's own mode when that element loads (`__load`);
+// the first render waits for it, so nothing renders unstyled. `c` is the sheet's function once it is there.
+const sheetLoad = (s) => (s.p ||= s.l().then((m) => (s.c = m.default), (e) => (console.error('[stencilrs] a style sheet did not load', e), (s.c = () => ''))));
+const sheetsOf = (style, out = []) => {
+  if (Array.isArray(style)) for (const s of style) sheetsOf(s, out);
+  else if (style?.l && !style.c) out.push(sheetLoad(style));
+  return out;
+};
 /**
  * The style an element uses and its id (`sty-id`, the sheet's key): `tag`, or `tag-mode`. A component with style modes has
  * `style: { $, ios, md }`; the element's mode comes from `setMode`'s resolver, and `$` (the mode-less style) stands in for a mode without one.
@@ -1590,6 +1599,8 @@ export class Base extends (F_LIGHT ? Light : HTMLElement) {
     } catch (e) {
       console.error(e);
     }
+    const sheets = sheetsOf(styleOf(this, this.constructor.__meta)[0]);
+    if (sheets.length) await Promise.all(sheets);
     const meta = this.constructor.__meta;
     const ssr = F_HYDRATE && !SERVER ? sidOf(this) : null;
     if (ssr !== null) {
@@ -1835,7 +1846,7 @@ export const fc = (fn, props, children, scope) => {
 export const Env = {};
 let modeResolver = null;
 /** Stencil's `setMode` / `getMode`. */
-export const setMode = (resolver) => (modeResolver = resolver);
+export const setMode = (resolver) => (globalThis.$rsMode = modeResolver = resolver); // `$rsMode`: what a `lazy` build's loader asks for the mode to preload style sheets of
 export const getMode = (ref) => ref?.__mode ?? (ref ? (ref.__mode = modeResolver?.(ref)) : undefined);
 let assetPath = '';
 export const setAssetPath = (path) => (assetPath = path);
@@ -1881,6 +1892,13 @@ export const define = (Cstr, meta, register = true) => {
   const existing = register ? customElements.get(meta.tag) : undefined;
   // A tag can't be defined twice: in dev the new class moves onto the registered one.
   if (existing && existing !== Cstr && existing.__meta) return F_HOT && hot ? hot.swap(existing, Cstr, meta) : undefined;
+  // A `lazy` build: the sheet of the mode the page resolves to loads with the tag, not when the first element renders.
+  if (meta.style && !SERVER && typeof meta.style === 'object' && !Array.isArray(meta.style)) {
+    try {
+      const m = modeResolver?.(document.documentElement);
+      if (m && meta.style[m]) sheetsOf(meta.style[m]);
+    } catch {}
+  }
   meta.listeners ||= [];
   meta.names = Object.keys(meta.members);
   meta.watchers ||= {};
