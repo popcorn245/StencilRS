@@ -45,7 +45,7 @@ Cost on the server: the rewrite is a handful of `indexOf` scans over the rendere
 
 ## Options
 
-`shadowStyleLinks: true` or `{ minUses, base, max, dir, store, preload }`:
+`shadowStyleLinks: true` or `{ minUses, base, max, dir, manifest, store, preload, guard }`:
 
 | option | default | |
 |---|---|---|
@@ -53,7 +53,9 @@ Cost on the server: the rewrite is a handful of `indexOf` scans over the rendere
 | `base` | `'/c/'` | URL prefix of the sheets; starts and ends with `/` |
 | `max` | `5000` | sheets kept in memory (least recently *used* first out, see below) |
 | `dir` | none | also write each sheet to this directory and serve from it what memory no longer has |
+| `manifest` | none | path of a build's `manifest.json` (or the parsed object): its sheets are preloaded, see below |
 | `store` | a new one | a store you made with `createShadowStyleStore()`, to own its lifetime or share it between engines. Then `base`, `max` and `dir` are options of that call |
+| `guard` | `false` | `true` hides each linked root until its sheet applies (no Firefox flash), see [The Firefox flash and `guard`](#the-firefox-flash-and-guard) |
 | `preload` | `false` | `true` or `'tags'`: one `<link rel=preload as=style>` per sheet in the `<head>`. `'header'`: a `Link` header instead. `'both'` |
 
 `engine.shadowStyles` is the store (`null` without the option): `middleware()`, `base`, `get(file)`, `stats()`.
@@ -101,6 +103,62 @@ What it cannot do on its own, and the options for it:
   by rendering your pages at startup (`warmup` does not go through the rewrite; a request does).
 
 The sheets are served `public, max-age=31536000, immutable`. Old deployments' sheets are not removed from `dir`; clear the directory when you deploy if size matters.
+
+## Sheets emitted at build time
+
+By default the store learns a sheet on the first render that uses it, and with `dir` writes it synchronously then. To have every sheet before the first request
+(for a CDN, for Early Hints, for a cold instance that must not 404), emit them when you build the hydrate app:
+
+```js
+import { buildHydrate } from '@popcorn245/stencilrs/ssr';
+
+await buildHydrate({ root, outDir: 'dist/hydrate', shadowStyles: { outDir: 'dist/sheets', modes: ['md', 'ios'] } });
+// dist/sheets/sc-my-item.<hash>.css ... and dist/sheets/manifest.json
+```
+
+```js
+const engine = stencilEngine({ hydrate, shadowStyleLinks: { manifest: 'dist/sheets/manifest.json' } }); // or createShadowStyleStore({ manifest })
+app.use(engine.shadowStyles.base, engine.shadowStyles.middleware());
+```
+
+Build: every component tag is rendered once per mode (`modes`: values of `<html mode>`, default none) with the built app, and the shadow root styles are collected by
+the same rewrite a request uses (`externalizeShadowStyles`), so the files are named `<sty-id>.<hash>.css` and hold exactly the bytes a render would link. A test
+compares them with what render-time learning produces. `emitShadowStyles({ hydrate, components, outDir, modes, renderOptions, base })` does the same for an app you
+already built. With `guard: true` on the store's pages, pass `guard: true` here too (`shadowStyles: { outDir, guard: true }`): a guarded sheet starts with the undo rule, so it has another hash. `manifest.json` is `{ version: 1, base, sheets: [{ tag, mode, id, file, bytes }] }`: upload `outDir` to the CDN as it is.
+
+A store with a `manifest` reads those files once at creation, serves them from memory (never evicted), and a render whose sheet is among them does no write
+and no learning: `stats().written` stays 0 and `stats().built` counts them. Sheets the build did not see (a component rendered only with some props or state,
+a mode you left out) are still learned at render time as before. The hash covers the css, so a rebuild with changed styles gives new names; as above, keep old
+deployments' files for as long as pages that link them live. Only the styles that a bare `<tag>` renders are collected (including those of the components it renders inside it).
+
+## The Firefox flash and `guard`
+
+`shadowStyleLinks: { guard: true }` (default `false`, output unchanged without it) closes the Firefox flash with standards-only CSS. Each linked root gets
+`<style sty-id="x">:host{visibility:hidden}</style>` in front of its `<link>`, and the served sheet starts with `:host{visibility:inherit}`:
+
+```html
+<template shadowrootmode="open"><style sty-id="sc-ion-item">:host{visibility:hidden}</style><link rel="stylesheet" href="/c/sc-ion-item.<hash>.css" sty-id="sc-ion-item">...
+```
+
+- The content is laid out (no layout shift when it shows), only not painted, until the sheet applies. `inherit` (not `visible`) keeps a hidden ancestor hidden, the
+  sheet's own `:host` rules come after the undo and win, `display: contents` hosts work (visibility is inherited, not a box property), and a rule
+  in the outer document on the host (`my-el { visibility: ... }`) beats both `:host` rules, as it beats any `:host` rule: it keeps meaning what it says
+  (an outer `visibility: visible` also defeats the guard, which only brings the flash back for that element).
+- **Hydration**: Stencil's client does `shadowRoot.querySelector('[sty-id="x"]')` and removes that one element after adopting its own sheet. The guard
+  is the first `[sty-id="x"]` of the root, so it is the element removed; the link stays (as it does without the guard). So nothing keeps hiding after
+  hydration, even when the sheet has not arrived or failed (tested: the sheet answers 404, the page is still visible and styled by the adopted sheet).
+- A sheet that starts with `@import` or `@charset` (the undo must come first) is linked without the guard.
+- **Cost**, list-50 (151 roots, `minUses: 3`, measured with the Ionic hydrate build): 110,679 -> 120,279 bytes raw (+9,600, about 60 B per root), gzip 8,624 -> 8,662 (+38 B);
+  the 3 sheets grow by 25 bytes together (18,237 -> 18,312). The inline page is 1,014,929 raw / 20,034 gzip.
+- Not done: keeping the first use of each sheet inline. It costs the sheet once more in the page (list-50: up to the size of the largest sheets) and is not needed once the guard holds.
+- **Risk**: if the sheet never loads *and* the client never hydrates that element (JS off, an element that is never defined), the host stays hidden. Without the guard it
+  would be shown unstyled. For a page that must work without JS or with a flaky sheet host, leave the guard off, or the whole option.
+- Proof: `test/browser-probe.test.js` has a `guarded` variant (sheet delayed 800 ms; 0 unstyled frames *painted*: a frame counts only if the box is visible) and
+  `test/shadow-style-links-hydrate.test.js` hydrates guarded pages (sheet served, and sheet 404). Chromium was run locally (the sandbox could not download Firefox or WebKit);
+  Firefox and WebKit run in CI (`browsers` job).
+
+**Safe as a default?** Not yet: the guard needs the Firefox/WebKit CI result above, and the no-JS/failed-sheet case trades a flash for an invisible element. The option is
+still opt-in (`shadowStyleLinks` itself is off by default), and `guard` is off inside it until the CI evidence is in and that trade-off is accepted.
 
 ## Preload header
 
@@ -155,8 +213,7 @@ streamed in order and out of order), with every server node adopted, no errors, 
   | Firefox | **flash** | no flash | 51 of 69 frames rendered with the shadow content unstyled, the first at 13 ms; the content is laid out and drawn before the sheet arrives |
 
   So a link in a shadow root in `<body>` does not block rendering in Firefox, as the HTML Standard predicts. The Firefox evidence is rendered frames with unstyled computed style (a screenshot
-  there also waited for the sheet, so it could not show pixels); it is the same signal the other engines gave 0 frames on. Until that is solved (for example a render-blocking `<link>` in
-  `<head>` for the first paint, or a hidden-until-styled rule), do not make it a default; opting in is fine where Firefox users can see a brief flash, or for content below the fold.
+  there also waited for the sheet, so it could not show pixels); it is the same signal the other engines gave 0 frames on. `guard: true` (hidden-until-styled, [below](#the-firefox-flash-and-guard)) removes it. Without the guard, do not make linking a default; opting in is fine where Firefox users can see a brief flash, or for content below the fold.
 - The sheets are one request each (h2/h3 make that cheap; HTTP/1.1 makes 30 of them expensive).
 - The Stencil client keeps the sheet twice in memory after hydration (the link's and the adopted one), as it does with the inline style.
 - `dir` writes synchronously, once per distinct sheet, on the render that first sees it.

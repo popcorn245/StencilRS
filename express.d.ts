@@ -95,6 +95,8 @@ export interface StencilEngineOptions {
 export interface StencilShadowStyleLinksOptions {
   /** A sheet becomes a link only if it starts at least this many shadow roots of the page (default 3). `1` links every sheet. */
   minUses?: number;
+  /** Default false. Hides each linked root's host until its sheet applies (an inline `:host{visibility:hidden}` before the link, undone by the sheet's first rule), which removes Firefox's flash of unstyled shadow content. Costs about 60 bytes per linked root. See docs/shadow-style-links.md. */
+  guard?: boolean;
   /** URL prefix of the sheets (default `/c/`); starts and ends with `/`. */
   base?: string;
   /** Sheets kept in memory (default 5000), least recently used first out. `engine.shadowStyles.stats().evictions` above zero in steady state means it is too small. */

@@ -26,7 +26,7 @@ cold `vite build` of the ui-kit loads `typescript`, `@stencil/core`'s compiler o
 | `buildStart` | loads `stencil.config.*` (`signalBacking`, `compat`, `hydratedFlag`); with `docs` / `types`, scans the project; writes the virtual global stylesheets, if a stylesheet imports one; `components.d.ts` with `types` | stencilrs for the project scan and `components.d.ts` (it reads `srcDir` and `signalBacking` from `stencil.config.*` with jiti); unplugin, loaded when a stylesheet imports a virtual global stylesheet (a text scan, as unplugin does) |
 | `configResolved` | `isDev`, whether to fold flags, the root | both |
 | `configureServer` | watches added / deleted files for docs, virtual stylesheets, `types` | stencilrs for docs and `types`; unplugin for the virtual stylesheets, when loaded |
-| `handleHotUpdate` | `stencil:hmr` for a changed component or stylesheet; virtual stylesheets; docs; `types` | stencilrs for its components, stylesheets, docs (`stencil:docs-update`) and `types`; then unplugin's, when loaded |
+| `handleHotUpdate` | `stencil:hmr` for a changed component, `stencil:hmr-style` (the new CSS text, swapped in place: no component re-request, state kept; `stencil:hmr` when it cannot be had) for a changed stylesheet; virtual stylesheets; docs; `types` | stencilrs for its components, stylesheets, docs (`stencil:docs-update`) and `types`; then unplugin's, when loaded |
 | `transform` (rebuilds) | a watch rebuild runs `transform` for every module again; a component's result is kept by module id and reused while its exact source and every file the compile read (imports followed by `resolveImports`, tsconfigs, reported by `transpile` as `deps`) are unchanged | n/a |
 | `watchChange` | nothing under Vite | n/a |
 | `optimizeDeps`, `define`, `ssr`, core / runtime aliases, app-data | not set by unplugin | n/a (the app-data module is the runtime's) |
@@ -49,8 +49,8 @@ page by page (`docs/runtime.md`). The default output is unchanged.
 `renderToString` / `hydrateDocument` of the hydrate app (`buildHydrate`, `@popcorn245/stencilrs/ssr`) write html the browser can show before any
 script runs: `s-id` / `c-id` markers on the elements, `<!--r.N-->` and `<!--o.N-->` comments, `s-sn` on slotted nodes, `sty-id` styles. The client
 runtime adopts those nodes instead of rendering again only when it was built with `BUILD.hydrateClientSide`. `stencil build` turns that on when the
-project has a hydrate (`ssr`) output target, and a Vite build leaves the runtime's default (on); a client-only library turns it off with
-`buildFlags: { hydrateClientSide: false }`, which is what the Ionic harness's `vite.config.ts` does for its single module.
+project has a hydrate (`ssr`) output target; a Vite build leaves the runtime's default (on), or decides it that way with `buildFlags: { hydrateClientSide: 'auto' }`
+(folded builds, see the fold section below). A client-only library can turn it off with `buildFlags: { hydrateClientSide: false }`, which is what the Ionic harness's `vite.config.ts` does for its single module.
 
 ```ts
 stencilrs({ hydrateClient: true });
@@ -156,9 +156,11 @@ Flags you pass win: `buildFlags` (`{ hydrateClientSide: false }`, `{ slotRelocat
 `slotRelocation: true` brings the light-DOM patches) and `hydrateClient` (`hydrateClientSide` on) apply on top of the computed ones. `signals: true`, or
 any scanned file importing `@stencil/core/signals`, turns `vdomSignals` on.
 
-`hydrateClientSide` is **not** turned off by the fold: it stays what it is without folding (on), because Stencil turns it off only when the project has
-an SSR output target, which the plugin cannot know. It is the biggest single flag (2.5 KB gzip of the starter's 10): a client that does not hydrate
-server html should set `buildFlags: { hydrateClientSide: false }`.
+`buildFlags: { hydrateClientSide: 'auto' }` (opt-in; the default stays on, because a client built apart from its server shows none of the signs below) makes a folded build decide it: **on** when the project shows it server-renders (the `hydrateClient` option; a `stencil.config` output
+target of type `dist-hydrate-script` or `ssr`; a scanned source importing `@popcorn245/stencilrs/ssr` or `/express`), **off** otherwise, as `stencil build`
+does. It is the biggest single flag (the starter's production bundle is 2.7 KB gzip smaller with it off). `true` / `false` set it outright. When 'auto' turned it off, the bundle carries a one-line check (about 190 B gzip): if the page has `[s-id]` or `[sty-id]` markers, it
+`console.error`s once, naming `hydrateClient: true` / `buildFlags: { hydrateClientSide: true }`. An explicit `buildFlags` value carries no check. Unfolded
+builds and the dev server keep it on.
 
 `vite build --watch` rescans on every rebuild (the cache makes that ~10 ms of file stamps for Ionic's 95 components, and what the bundler resolved for an alias or a workspace package is remembered until a file appears in or disappears from the scanned folders; a rebuild after one edit is 6% slower than unfolded) and watches every scanned file, so adding a `<slot>` or a
 `formAssociated` component changes the flags of the next bundle (a new file that nothing imports yet does not start a rebuild; the one that imports it does). The config flags `stencil.config` can change (`compat.lightDomPatches`, `taskQueue`,
@@ -240,11 +242,24 @@ stencilrs({ deferWatch: { idle: 500, cap: 10_000 } }); // the two times, in ms
 | `targets` | Stencil's `autoprefixCss` targets (`last 2 Chrome versions`, ..., `iOS >= 16`, `> 0.5%`, `not dead`), resolved with `browserslist` when it is installed | the browsers lightningcss prefixes and lowers for: a browserslist query (string or array), lightningcss' targets object, or `false` for none |
 | `minify` | `'whitespace'` in a build, `false` in dev | `true` is lightningcss' own minify (shortens values: `bold` to `700`, `none` to `0 0`, `translate3d(x, 0, 0)` to `translate(x)`); `'whitespace'` keeps the values and drops the whitespace, as `stencil build` ships them |
 | `sass` | `{}` | options for Sass' `compileString` / `compileStringAsync` (`silenceDeprecations`, `loadPaths`, `quietDeps`, `logger`, ...); `url` and `syntax` are the plugin's. With `sass-embedded`, `functions` and `importers` may be async |
-| `cache` | `true` | a stylesheet's output is reused while it and every file Sass loaded for it (`loadedUrls`) have the same content hash, so `vite build --watch` recompiles only what an edit touched (Ionic: 3.0 s to 0.4 s per rebuild). `true` also keeps the Sass step in `node_modules/.cache/stencilrs/sass`, keyed by file content, Sass version and options, and checked against its dependencies' hashes on every read (a file's hash is remembered by mtime and size, and looked at once per build); `'memory'` skips the disk; `false` turns it off. Sass options with `functions`, `importers` or `logger` bypass the cache. A new file that would shadow an already-resolved import is not noticed until the stylesheet itself changes |
+| `cache` | `true` | a stylesheet's output is reused while it and every file Sass loaded for it (`loadedUrls`) have the same content hash, so `vite build --watch` recompiles only what an edit touched (Ionic: 3.0 s to 0.4 s per rebuild). `true` also keeps the finished output of every stylesheet (Sass/Less, Lightning CSS, `scopeCss`) in `node_modules/.cache/stencilrs/css`, and the Sass step in `.../sass`. Keys are the sheet's text, tag, encapsulation, mode, dev/build, `targets`/`minify`, and the version (from `package.json`) of Sass, Less, Lightning CSS, browserslist and caniuse-lite, with file paths relative to the Vite root, so a CI cache restored to another checkout path still hits. Entries are checked against their dependencies' content hashes on every read (a file's hash is remembered by mtime and size, and looked at once per build). A build in which every stylesheet hits imports neither `sass-embedded` nor `lightningcss` (the Sass preload at build start / dev start is skipped when the cache holds entries; a miss imports at that point). Not cached: a `transform` function, PostCSS (its config is code), unknown package versions; `'memory'` skips the disk; `false` turns it off. Sass options with `functions`, `importers` or `logger` bypass the cache. A new file that would shadow an already-resolved import is not noticed until the stylesheet itself changes |
 
 The defaults give the CSS `stencil build` writes with `autoprefixCss: true` (the Ionic check compares 94 to 95 of
 96 stylesheets as identical text). @stencil/unplugin runs lightningcss with no targets and `minify: true`;
 `css: { targets: false, minify: true }` reproduces that byte for byte (the ui-kit's `compare:css` does).
+### One mode's stylesheets (`styleModes`)
+
+A component with `styleUrls: { ios, md }` imports both modes' CSS, and the runtime picks `style[mode]` at first render. A page that
+only ever renders one mode (Ionic: `md` on Android and desktop) can drop the other at build time:
+
+```ts
+stencilrs({ styleModes: ['md'] }); // ios stylesheets become empty modules: never read, compiled or shipped
+```
+
+Opt-in; the default (unset) ships every mode, unchanged. Only stylesheets declared per mode are affected (a plain `styleUrl` has no
+mode). An element that asks for a dropped mode (`<ion-button mode="ios">`) renders unstyled for that mode, and the dev server logs a
+console warning naming the component and the kept modes. This is the build-time ("phase one") design; loading the other mode on demand is not implemented.
+
 ### Sass: `sass-embedded` (optional, installed by the project)
 
 When `sass-embedded` resolves from the project, component Sass is compiled with it: one compiler process, with up to

@@ -42,24 +42,25 @@ const loadHydrate = async (hydrate) => {
 // annotated for relocation, which an island that is a direct child of such a component has to carry (express-islands.js, `splitIslands`).
 const mayBeScoped = (options) => options.serializeShadowRoot === 'scoped' || options.serializeShadowRoot === false || (options.serializeShadowRoot !== null && typeof options.serializeShadowRoot === 'object');
 
-const SHADOW_STYLE_KEYS = ['base', 'max', 'dir', 'store', 'minUses', 'preload'];
+const SHADOW_STYLE_KEYS = ['base', 'max', 'dir', 'manifest', 'store', 'minUses', 'preload', 'guard'];
 const SHEETS_LOCAL = Symbol.for('stencilrs.shadowStyleSheets');
 const HINTS_LOCAL = Symbol.for('stencilrs.earlyHintModules');
 const PRELOAD_LINKS = 16; // most sheets a `Link` header lists: a header of a few hundred bytes is what proxies accept
 
-/** `shadowStyleLinks: false | true | { base, max, dir, store, minUses, preload }` with the defaults filled in, or null. `preload`: false, 'tags' (true), 'header' or 'both'. */
+/** `shadowStyleLinks: false | true | { base, max, dir, store, minUses, preload, guard }` with the defaults filled in, or null. `preload`: false, 'tags' (true), 'header' or 'both'. */
 const normalizeShadowStyles = (option) => {
   if (!option) return null;
   const o = option === true ? {} : option;
   if (typeof o !== 'object') throw new TypeError(`stencilEngine: \`shadowStyleLinks\` must be true, false or { ${SHADOW_STYLE_KEYS.join(', ')} }`);
   for (const key of Object.keys(o)) if (!SHADOW_STYLE_KEYS.includes(key)) throw new TypeError(`stencilEngine: unknown \`shadowStyleLinks\` option \`${key}\` (expected ${SHADOW_STYLE_KEYS.join(', ')})`);
-  const { minUses = SHADOW_STYLE_DEFAULTS.minUses, preload = false, store: given, ...storeOptions } = o;
+  const { minUses = SHADOW_STYLE_DEFAULTS.minUses, preload = false, guard = false, store: given, ...storeOptions } = o;
   if (!(Number.isInteger(minUses) && minUses >= 1)) throw new TypeError('stencilEngine: `shadowStyleLinks.minUses` must be a whole number of at least 1');
+  if (typeof guard !== 'boolean') throw new TypeError('stencilEngine: `shadowStyleLinks.guard` must be true or false');
   if (!(preload === false || preload === true || ['tags', 'header', 'both'].includes(preload))) throw new TypeError("stencilEngine: `shadowStyleLinks.preload` must be true, false, 'tags', 'header' or 'both'");
   if (given !== undefined && (typeof given?.add !== 'function' || typeof given?.middleware !== 'function' || typeof given.base !== 'string')) throw new TypeError('stencilEngine: `shadowStyleLinks.store` must come from createShadowStyleStore()');
   if (given !== undefined && Object.keys(storeOptions).length) throw new TypeError(`stencilEngine: \`shadowStyleLinks.${Object.keys(storeOptions)[0]}\` configures the store: pass it to createShadowStyleStore() when you pass a \`store\``);
   const store = given ?? createShadowStyleStore(storeOptions);
-  return { store, minUses, tags: preload === true || preload === 'tags' || preload === 'both', header: preload === 'header' || preload === 'both' };
+  return { store, minUses, guard, tags: preload === true || preload === 'tags' || preload === 'both', header: preload === 'header' || preload === 'both' };
 };
 
 /**
@@ -376,7 +377,7 @@ export const stencilEngine = ({ hydrate, engine, renderOptions = {}, onDiagnosti
   // shadowStyleLinks: a declarative shadow DOM page, rewritten after its render (and so inside the render cache: a hit costs nothing more).
   // Scoped pages have no shadow roots to rewrite. The result carries the sheets the page links, so a cached page can put back one the store has evicted.
   const linkable = (options) => options.serializeShadowRoot !== 'scoped' && options.serializeShadowRoot !== false;
-  const link = (html, options, state) => externalizeShadowStyles(html, shadowStyles, { preload: links.tags, minUses: links.minUses, seen: state });
+  const link = (html, options, state) => externalizeShadowStyles(html, shadowStyles, { preload: links.tags, minUses: links.minUses, guard: links.guard, seen: state });
   const runPage = links
     ? async (html, options) => {
         const result = await run(html, options);
@@ -558,7 +559,7 @@ export const stencilEngine = ({ hydrate, engine, renderOptions = {}, onDiagnosti
   // roots stay inline, the ones after the threshold link. A whole page of one chunk (a view without islands) was rewritten by `renderPage`, with `preload` tags.
   async function* linkChunks(chunks) {
     const seen = new Map();
-    for await (const chunk of chunks) yield typeof chunk === 'string' && chunk.includes('<template shadowrootmode="') ? externalizeShadowStyles(chunk, shadowStyles, { minUses: links.minUses, seen }).html : chunk;
+    for await (const chunk of chunks) yield typeof chunk === 'string' && chunk.includes('<template shadowrootmode="') ? externalizeShadowStyles(chunk, shadowStyles, { minUses: links.minUses, guard: links.guard, seen }).html : chunk;
   }
 
   const express = (path, options, callback) => {

@@ -25,7 +25,7 @@ const median = (xs) => [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)];
 const round = (n) => Math.round(n * 10) / 10;
 
 after(() => {
-  const line = `FOUC ${engine}: links=${result.fouc.links?.verdict ?? 'n/a'} inline=${result.fouc.inline?.verdict ?? 'n/a'}`;
+  const line = `FOUC ${engine}: links=${result.fouc.links?.verdict ?? 'n/a'} guarded=${result.fouc.guarded?.verdict ?? 'n/a'} inline=${result.fouc.inline?.verdict ?? 'n/a'}`;
   console.log(line);
   console.log(`PROBE ${JSON.stringify(result)}`);
   mkdirSync('test-results', { recursive: true });
@@ -42,7 +42,7 @@ after(() => {
         '',
         '| | unstyled frames (rAF) | frames sampled | screen at ~300 ms | screenshot wait (ms) |',
         '|---|---|---|---|---|',
-        ...['links', 'inline'].filter((k) => f[k]).map((k) => `| ${k} | ${f[k].unstyledFrames} | ${f[k].frames} | ${f[k].screenshotAt300ms} | ${f[k].screenshotMs} |`),
+        ...['links', 'guarded', 'inline'].filter((k) => f[k]).map((k) => `| ${k} | ${f[k].unstyledFrames} | ${f[k].frames} | ${f[k].screenshotAt300ms} | ${f[k].screenshotMs} |`),
         '',
         `Timings (median of ${RUNS}, ms): ${JSON.stringify(t)}`,
         '',
@@ -57,7 +57,8 @@ const clientJs = readFileSync(`${built.client}/components.js`, 'utf8');
 const options = { renderOptions: { buildId: 'b' } };
 const plain = stencilEngine({ hydrate: built.hydrate, ...options });
 const linked = stencilEngine({ hydrate: built.hydrate, shadowStyleLinks: { minUses: 1 }, ...options });
-after(() => Promise.all([plain.close(), linked.close()]));
+const guarded = stencilEngine({ hydrate: built.hydrate, shadowStyleLinks: { minUses: 1, guard: true }, ...options });
+after(() => Promise.all([plain.close(), linked.close(), guarded.close()]));
 const dir = mkdtempSync(join(tmpdir(), 'browser-probe-'));
 const file = join(dir, 'page.html');
 writeFileSync(file, `<!doctype html><html><head><meta charset="utf-8"><title>probe</title></head><body>${SHELL(ISLAND_A, ISLAND_B)}</body></html>`);
@@ -69,7 +70,7 @@ const recorder = () => {
   const t0 = performance.now();
   const tick = () => {
     const boxes = [...document.querySelectorAll('isl-counter')].map((c) => c.shadowRoot?.querySelector('.box')).filter(Boolean);
-    if (boxes.length) window.__frames.push({ t: Math.round(performance.now() - t0), borders: boxes.map((b) => getComputedStyle(b).borderTopWidth), shown: boxes.map((b) => b.getBoundingClientRect().height > 0) });
+    if (boxes.length) window.__frames.push({ t: Math.round(performance.now() - t0), borders: boxes.map((b) => getComputedStyle(b).borderTopWidth), shown: boxes.map((b) => b.getBoundingClientRect().height > 0 && getComputedStyle(b).visibility === 'visible') });
     if (performance.now() - t0 < SHEET_DELAY + 1500) requestAnimationFrame(tick);
   };
   requestAnimationFrame(tick);
@@ -122,13 +123,18 @@ async function probe(browser, html, store, delayMs) {
 }
 
 test('FOUC probe: shadow content before a delayed shared stylesheet arrives, links vs inline <style>', { skip, timeout: 120_000 }, async () => {
-  const [inlineHtml, linkHtml] = [await render(plain), await render(linked)];
+  const [inlineHtml, linkHtml, guardHtml] = [await render(plain), await render(linked), await render(guarded)];
   assert.match(linkHtml, /<link rel="stylesheet" href="\/c\/sc-isl-counter/);
+  assert.match(guardHtml, /<style sty-id="sc-isl-counter">:host\{visibility:hidden\}<\/style><link rel="stylesheet"/);
   assert.match(inlineHtml, /<style sty-id="sc-isl-counter/);
   const browser = await browserType.launch();
   try {
     result.fouc.links = await probe(browser, linkHtml, linked.shadowStyles, SHEET_DELAY);
+    result.fouc.guarded = await probe(browser, guardHtml, guarded.shadowStyles, SHEET_DELAY);
     result.fouc.inline = await probe(browser, inlineHtml, null, 0);
+    // the guard is what makes the linked page safe in every engine: it must not flash (the unguarded link is only recorded)
+    assert.equal(result.fouc.guarded.unstyledFrames, 0, `guarded link: ${JSON.stringify(result.fouc.guarded)}`);
+    assert.notEqual(result.fouc.guarded.screenshotAt300ms, 'unstyled-or-partial');
   } finally {
     await browser.close();
   }

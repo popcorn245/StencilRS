@@ -45,6 +45,8 @@ export interface BuildHydrateOptions {
   runnerPlugins?: unknown[];
   /** Vite's log level for the component build. Default `'warn'`. */
   logLevel?: 'info' | 'warn' | 'error' | 'silent';
+  /** Also emit every component's shadow root styles (`emitShadowStyles`) for `createShadowStyleStore({ manifest })`. */
+  shadowStyles?: { outDir: string; modes?: (string | null)[]; base?: string; renderOptions?: Record<string, unknown>; guard?: boolean };
 }
 
 export interface BuildHydrateResult {
@@ -54,7 +56,17 @@ export interface BuildHydrateResult {
   file: string | null;
   /** The tag of every component it renders. */
   components: string[];
+  /** The manifest of the emitted sheets, or `null` without `shadowStyles`. */
+  shadowStyles: ShadowStyleManifest | null;
 }
+
+export interface ShadowStyleManifest {
+  version: 1;
+  base: string;
+  sheets: { tag: string; mode: string | null; id: string; file: string; bytes: number; css?: string }[];
+}
+/** Renders every component of a hydrate app once per mode and writes its shadow root styles as `<outDir>/<id>.<hash>.css` plus `manifest.json` (docs/shadow-style-links.md). */
+export function emitShadowStyles(options: { hydrate: unknown; components: string[]; outDir: string; modes?: (string | null)[]; renderOptions?: Record<string, unknown>; base?: string; guard?: boolean }): Promise<ShadowStyleManifest>;
 
 /** Builds the hydrate app of Stencil's `ssr` output target from components compiled by stencilrs. */
 export function buildHydrate(options?: BuildHydrateOptions): Promise<BuildHydrateResult>;
@@ -103,7 +115,7 @@ export interface ShadowStyleStore {
   get(file: string): string | undefined;
   /** Connect/Express middleware serving the sheets (`immutable`), mounted at `base`. */
   middleware(): (req: { url?: string }, res: any, next?: () => void) => void;
-  stats(): { sheets: number; max: number; evictions: number; written: number; restored: number; writeErrors: number };
+  stats(): { sheets: number; max: number; built: number; evictions: number; written: number; restored: number; writeErrors: number };
 }
 /** What `stencilEngine({ shadowStyleLinks: true })` uses. */
 export const SHADOW_STYLE_DEFAULTS: { base: string; max: number; minUses: number };
@@ -112,7 +124,7 @@ export const SHADOW_STYLE_DEFAULTS: { base: string; max: number; minUses: number
  * `base` (default `/c/`) starts and ends with `/`. `max` (default 5000) sheets are kept in memory, the least recently used going first; every render that uses a sheet marks it used.
  * `dir`: also write each new sheet to this directory and serve from it what memory no longer has, so a sheet survives eviction, a restart and (on a shared volume) another instance.
  */
-export function createShadowStyleStore(options?: { base?: string; max?: number; dir?: string }): ShadowStyleStore;
+export function createShadowStyleStore(options?: { base?: string; max?: number; dir?: string; manifest?: string | ShadowStyleManifest }): ShadowStyleStore;
 /**
  * Replaces the `<style sty-id>` that start each declarative shadow root by `<link rel=stylesheet sty-id>` to a file of the store. `preload` adds `<link rel=preload as=style>` to the head.
  * `minUses` (default 1): a sheet that starts fewer roots than this stays inline. `seen`: a `Map` kept across the pieces of one page (a stream), so the uses are counted over all of them.
@@ -121,5 +133,5 @@ export function createShadowStyleStore(options?: { base?: string; max?: number; 
 export function externalizeShadowStyles(
   html: string,
   store: ShadowStyleStore,
-  options?: { preload?: boolean; minUses?: number; seen?: Map<string, unknown> }
+  options?: { preload?: boolean; minUses?: number; guard?: boolean; seen?: Map<string, unknown> }
 ): { html: string; files: string[]; sheets: { id: string; css: string; file: string }[] };
