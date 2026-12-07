@@ -8,6 +8,9 @@
 // A tag loads the first time it shows up: in the document at boot, in a node added later (one MutationObserver on the document), in a template or
 // element the runtime renders (`$rsLazy`, called by runtime.js with the template's html or the tag), in `customElements.whenDefined(tag)` (Ionic's
 // controllers wait for it before `document.createElement('ion-alert')`), or through `componentOnReady()` on an element whose tag is not defined yet.
+// `document.createElement('<known tag>')` alone, before the element is connected, is a hint: the tag's module, its `uses` and their shared chunks are
+// fetched (`modulepreload`, which evaluates nothing) so that the load that follows the connection finds them in the cache. Nothing is defined early,
+// and `whenDefined` stays pending until the tag really loads (`ion-select` creates an `ion-alert` to warm it up and may never open it).
 //
 // Every tag of a wave is imported with `customElements.define` held back, then defined in one synchronous pass once no import is in flight:
 // a parent that sets props on its children in `componentWillLoad` must find them defined (islands-client.js has the same rule). A tag is
@@ -45,6 +48,21 @@ export const boot = (manifest) => {
     link.rel = 'modulepreload';
     link.href = new URL(file, import.meta.url).href;
     document.head.append(link);
+  };
+
+  // `createElement('<known tag>')` before connection: fetch, do not define.
+  const hint = (tag) => {
+    if (requested.has(tag) || registry.get(tag)) return;
+    for (const t of [tag, ...(uses[tag] ?? [])]) {
+      if (!tags[t] || requested.has(t) || registry.get(t)) continue;
+      preload(tags[t]);
+      for (const i of needs[t] ?? []) preload(chunks[i]);
+    }
+  };
+  const createElement = Document.prototype.createElement;
+  Document.prototype.createElement = function (name, ...rest) {
+    if (typeof name === 'string' && tags[name.toLowerCase()]) hint(name.toLowerCase());
+    return createElement.call(this, name, ...rest);
   };
 
   const run = (list) => {

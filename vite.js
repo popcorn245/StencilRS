@@ -34,7 +34,7 @@ import { existsSync, readFileSync, statSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { lazyOptions, scanTags, writeLazy, preloadLinks, MANIFEST_PLACEHOLDER } from './vite-lazy.js';
+import { lazyOptions, lazyCodeSplitting, scanTags, writeLazy, preloadLinks, MANIFEST_PLACEHOLDER } from './vite-lazy.js';
 import { buildId, foldBuildFlags, transpile, transpileAsync } from './index.js';
 import { generateTypes } from './vite-types.js';
 import { createTypecheck, formatFailure } from './vite-typecheck.js';
@@ -1231,6 +1231,11 @@ export function stencilrs(options = {}) {
   const lazyPlugin = {
     name: 'stencilrs:lazy',
     enforce: 'pre', // before the main plugin, which resolves the imports the html entry's script makes
+    // Group the small chunks the tags share (`lazy.group`), unless the project chunks the output itself.
+    outputOptions(o) {
+      const codeSplitting = lazyActive() ? lazyCodeSplitting(lazy, o, this.meta) : null;
+      return codeSplitting ? { ...o, codeSplitting } : null;
+    },
     // The scripts an html entry imports: the entries of the page.
     async resolveId(source, importer, opts) {
       if (!importer || !lazyActive() || !importer.split('?')[0].endsWith('.html')) return null;

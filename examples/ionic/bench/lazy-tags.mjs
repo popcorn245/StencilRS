@@ -1,6 +1,9 @@
 // What a page pays for Ionic's JS: bytes requested and time to boot, for pages that use 1, 10 and 34 tags, in each build folder given.
 //
-//   node bench/lazy-tags.mjs [--builds dist-stencilrs-rt,dist-stencilrs-rt-lazy,dist-stencilrs-rt-lazy:preload] [--runs 7] [--throttle 4] [--mode md]
+//   node bench/lazy-tags.mjs [--builds dist-stencilrs-rt,dist-stencilrs-rt-lazy,dist-stencilrs-rt-lazy:preload] [--runs 7] [--throttle 4] [--mode md] [--net 150,1600]
+//
+// `--net <rtt ms>,<kbps>`: a slow network (CDP Network.emulateNetworkConditions, e.g. 150,1600 = 150 ms RTT, 1.6 Mbps down). The server then
+// sends gzip responses, so the throttle meters compressed bytes as a real server would send them.
 //
 // Per build and page: JS requests and gzip bytes of them (each response compressed on the spot: the server sends plain files), the time until every
 // defined ion-* element on the page has the `hydrated` class (from navigation start), and the script time (CDP ScriptDuration) of the median run.
@@ -19,6 +22,7 @@ const builds = opt('builds', 'dist-stencilrs-rt,dist-stencilrs-rt-lazy').split('
 const runs = Number(opt('runs', 7));
 const throttle = Number(opt('throttle', 4));
 const mode = opt('mode', 'md');
+const net = opt('net', '') ? opt('net', '').split(',').map(Number) : null;
 const dirs = Object.fromEntries(builds.map((b) => [b.split(':')[0], resolve(root, b.split(':')[0])]));
 
 const item = (i) => `<ion-item><ion-label>Item ${i}</ion-label><ion-toggle slot="end"></ion-toggle></ion-item>`;
@@ -47,10 +51,11 @@ const pageHtml = (b, body, preload) => `<!doctype html><html lang="en"><head><me
 <script type="module" src="/${b}/ionic.js"></script></head><body>${body}</body></html>`;
 const server = createServer((req, res) => {
   const u = new URL(req.url, 'http://x');
-  if (u.pathname === '/page') return void res.writeHead(200, { 'content-type': 'text/html' }).end(pageHtml(u.searchParams.get('b'), pages[u.searchParams.get('page')], u.searchParams.get('preload') === '1'));
+  const send = (code, headers, body) => (net && body.length > 256 ? res.writeHead(code, { ...headers, 'content-encoding': 'gzip' }).end(gzipSync(body)) : res.writeHead(code, headers).end(body));
+  if (u.pathname === '/page') return void send(200, { 'content-type': 'text/html' }, Buffer.from(pageHtml(u.searchParams.get('b'), pages[u.searchParams.get('page')], u.searchParams.get('preload') === '1')));
   const m = u.pathname.match(/^\/([^/]+)\/(.*)$/);
   const file = m && dirs[m[1]] ? normalize(join(dirs[m[1]], m[2])) : '';
-  if (m && file.startsWith(dirs[m[1]]) && existsSync(file) && statSync(file).isFile()) return void res.writeHead(200, { 'content-type': TYPES[extname(file)] ?? 'application/octet-stream' }).end(readFileSync(file));
+  if (m && file.startsWith(dirs[m[1]]) && existsSync(file) && statSync(file).isFile()) return void send(200, { 'content-type': TYPES[extname(file)] ?? 'application/octet-stream' }, readFileSync(file));
   if (u.pathname.endsWith('.svg')) return void res.writeHead(200, { 'content-type': 'image/svg+xml' }).end(SVG);
   res.writeHead(404).end('not found');
 });
@@ -65,6 +70,7 @@ const load = async (spec, name) => {
   const p = await ctx.newPage();
   const cdp = await ctx.newCDPSession(p);
   await cdp.send('Emulation.setCPUThrottlingRate', { rate: throttle });
+  if (net) await cdp.send('Network.emulateNetworkConditions', { offline: false, latency: net[0], downloadThroughput: (net[1] * 1000) / 8, uploadThroughput: (net[1] * 1000) / 8 });
   await cdp.send('Performance.enable');
   const js = [];
   const errors = [];
@@ -101,7 +107,7 @@ for (const name of Object.keys(pages)) {
     console.log(JSON.stringify(row));
   }
 }
-console.log(`\n| page | build | JS requests | JS gzip KB | ready ms (${throttle}x) | script ms | errors |\n|---|---|---:|---:|---:|---:|---:|`);
+console.log(`\n| page | build | JS requests | JS gzip KB | ready ms (${throttle}x${net ? `, ${net[0]} ms RTT ${net[1]} kbps` : ''}) | script ms | errors |\n|---|---|---:|---:|---:|---:|---:|`);
 for (const r of rows) console.log(`| ${r.page} | ${r.build} | ${r.requests} | ${r.kb} | ${r.ready} | ${r.script} | ${r.errors} |`);
 await browser.close();
 server.close();

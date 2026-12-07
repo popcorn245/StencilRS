@@ -11,20 +11,34 @@ import { fileURLToPath } from 'node:url';
 import { build } from 'vite';
 
 import stencilrs from '../vite.js';
-import { lazyOptions, scanTags } from '../vite-lazy.js';
+import { DEFAULT_GROUP_SIZE, lazyCodeSplitting, lazyOptions, scanTags } from '../vite-lazy.js';
 
 const fixture = join(dirname(fileURLToPath(import.meta.url)), 'fixtures/lazy');
 
 test('lazyOptions: defaults, the object form, and what it refuses', () => {
   assert.equal(lazyOptions(undefined), false);
   assert.equal(lazyOptions(false), false);
-  assert.deepEqual(lazyOptions(true), { manifest: 'components.json', dir: 'components', preload: true, tags: {} });
-  assert.deepEqual(lazyOptions({ manifest: false, dir: '/tags/', preload: false }), { manifest: false, dir: 'tags', preload: false, tags: {} });
+  assert.deepEqual(lazyOptions(true), { manifest: 'components.json', dir: 'components', preload: true, group: DEFAULT_GROUP_SIZE, tags: {} });
+  assert.deepEqual(lazyOptions({ manifest: false, dir: '/tags/', preload: false }), { manifest: false, dir: 'tags', preload: false, group: DEFAULT_GROUP_SIZE, tags: {} });
+  assert.equal(lazyOptions({ group: false }).group, false);
+  assert.equal(lazyOptions({ group: 5000 }).group, 5000);
+  assert.throws(() => lazyOptions({ group: 'big' }), /lazy\.group must be/);
   assert.throws(() => lazyOptions({ splt: true }), /unknown option "splt"/);
   assert.throws(() => lazyOptions('yes'), /boolean or an object/);
   assert.throws(() => stencilrs({ lazy: true }), /lazy needs runtime: 'stencilrs'/);
   assert.throws(() => stencilrs({ runtime: 'stencilrs', lazy: true, componentExport: 'ssr' }), /lazy needs runtime: 'stencilrs' and the browser build/);
   assert.throws(() => stencilrs({ runtime: 'stencilrs', lazy: true, hydrateClient: true }), /use one/);
+});
+
+test('lazyCodeSplitting: groups the small shared chunks by co-use, unless off, not Rolldown, or the project chunks the output itself', () => {
+  const rolldown = { rolldownVersion: '1.0.0' };
+  const on = lazyOptions(true);
+  const groups = lazyCodeSplitting(on, {}, rolldown).groups;
+  assert.deepEqual(groups, [{ name: 'shared', minShareCount: 2, entriesAware: true, entriesAwareMergeThreshold: DEFAULT_GROUP_SIZE }]);
+  assert.equal(lazyCodeSplitting(lazyOptions({ group: 1234 }), undefined, rolldown).groups[0].entriesAwareMergeThreshold, 1234);
+  assert.equal(lazyCodeSplitting(lazyOptions({ group: false }), {}, rolldown), null);
+  assert.equal(lazyCodeSplitting(on, {}, {}), null, 'Rollup: no codeSplitting');
+  for (const own of [{ codeSplitting: false }, { codeSplitting: { groups: [] } }, { advancedChunks: {} }, { manualChunks: () => 'x' }, { preserveModules: true }]) assert.equal(lazyCodeSplitting(on, own, rolldown), null);
 });
 
 test('scanTags: the custom elements a compiled file writes in its templates and h() calls', () => {
@@ -180,6 +194,30 @@ test('Chromium: tags that appear later load: added markup, whenDefined, componen
     assert.deepEqual(errors, []);
     assert.equal(new Set(requested).size, requested.length, 'no module is requested twice');
     assert.equal(await shadow(page, 'x-never'), 'never');
+  });
+});
+
+test('Chromium: createElement of a known tag before it connects fetches its module and its children, defines nothing, and loads only when it is connected', { ...chromiumOnly, timeout: 120000 }, async () => {
+  const files = await site({ lazy: { preload: false } });
+  await withPage(files, '', async (page, { requested, errors }) => {
+    await idle(page);
+    assert.deepEqual(requested.filter((f) => f.startsWith('components/')), []);
+    await page.evaluate(() => {
+      globalThis.__warm = document.createElement('x-card'); // ion-select's createElement('ion-alert')
+    });
+    await page.waitForFunction(() => performance.getEntriesByType('resource').filter((e) => /components\/x-(card|badge)\.js/.test(e.name)).length === 2);
+    await idle(page);
+    assert.deepEqual(requested.filter((f) => f.startsWith('components/')).sort(), ['components/x-badge.js', 'components/x-card.js']);
+    assert.deepEqual(await page.evaluate(() => ['x-card', 'x-badge'].map((t) => !!customElements.get(t))), [false, false], 'fetched, not defined');
+    assert.equal(await page.evaluate(() => globalThis.__warm.constructor === HTMLElement), true);
+    // connecting it loads the tag, from what was fetched
+    await page.evaluate(() => document.body.append(globalThis.__warm));
+    assert.equal(await page.evaluate(() => customElements.whenDefined('x-card').then(() => true)), true);
+    await page.waitForFunction(() => globalThis.__warm.shadowRoot?.querySelector('x-badge')?.shadowRoot?.textContent);
+    assert.deepEqual(errors, []);
+    assert.equal(new Set(requested).size, requested.length, 'no module is requested twice');
+    // an unknown tag and a plain one are left alone
+    assert.deepEqual(await page.evaluate(() => [document.createElement('div').localName, document.createElement('x-unknown').localName, document.createElement('X-CARD', { is: undefined }).localName]), 'div,x-unknown,x-card'.split(','));
   });
 });
 

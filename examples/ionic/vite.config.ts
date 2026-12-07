@@ -194,8 +194,7 @@ export default defineConfig({
     emptyOutDir: true,
     minify: process.env.IONIC_NO_MINIFY ? false : true,
     lib: hydrateClient && process.env.IONIC_HYDRATE_SPLIT !== '0' ? { entry: { ionic: entry, init: join(libDir, 'init.ts') }, formats: ['es'], fileName: (_f, name) => `${name}.js` } : { entry, formats: ['es'], fileName: 'ionic' },
-    // Lazy builds: rolldown's `codeSplitting` merges the chunks that 40 or more tags share (the runtime, helpers, theme: every page needs them) into one: 67 requests
-    // become 61 for a 34-tag page. IONIC_SPLIT=0: off; IONIC_SPLIT=b: a second group for what 9 or more share (fewer requests, +9 KB gzip on a one-tag page).
-    rollupOptions: { output: { assetFileNames: '[name][extname]', ...(lazy && process.env.IONIC_SPLIT !== '0' ? { codeSplitting: { groups: process.env.IONIC_SPLIT !== 'b' ? [{ name: 'core', minShareCount: 40 }] : [{ name: 'core', minShareCount: 40, priority: 2 }, { name: 'common', minShareCount: 9, priority: 1 }] } } : {}) } },
+    // Lazy builds: the plugin groups the small chunks the tags share (`lazy.group`), and nothing is tuned here.
+    rollupOptions: { output: { assetFileNames: '[name][extname]' } },
   },
 });
