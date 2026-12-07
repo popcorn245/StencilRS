@@ -1354,8 +1354,6 @@ const wakeAncestors = (el, type) => {
 };
 
 const HAS_LOADED = 1, QUEUED = 2, RENDERING = 4, CONNECTED_ONCE = 8, REFLECTING = 16, DIRTY = 32, READY = 64;
-/** Components loading now (not lazy, not loaded): when none, a parent has none to wait for. */
-let loading = 0;
 
 /**
  * Stencil's `hasSlotRelocation`: whether a light-DOM component relocates its host's children (some
@@ -1414,6 +1412,21 @@ class Light extends HTMLElement {
       if (n.parentNode !== this) ins(this, n, this.firstChild);
     } else {
       detach(n);
+    }
+  }
+  /**
+   * The first render had no `<slot>`: as in Stencil (relocation only exists where a component has a
+   * slot) the children stay in the host as they were, text included, and later ones are plain.
+   */
+  __unslot() {
+    const nodes = this.__slotted;
+    this.__slotted = this.__slotParts = undefined;
+    let prev = null;
+    for (const n of nodes) {
+      n.__lp = n.__slot = undefined;
+      unhide(n);
+      if (n.parentNode === this) prev = n;
+      else super.insertBefore(n, prev ? prev.nextSibling : this.firstChild), (prev = n);
     }
   }
   // Outside shadow DOM, children added after the first render go to their slot too.
@@ -1493,6 +1506,8 @@ export class Base extends (F_LIGHT ? Light : HTMLElement) {
         for (const [k, v] of this.__early) this[k] = v;
         this.__early = null;
       }
+      // As Stencil: the shadow root exists before the component's own connectedCallback runs.
+      if (meta.shadow && !this.shadowRoot) this.attachShadow({ mode: 'open', delegatesFocus: !!meta.delegatesFocus });
       // The server already reflected what it rendered.
       if (id === null) meta.reflectAll(this);
       for (const [ev, method, target] of meta.listeners) {
@@ -1505,7 +1520,7 @@ export class Base extends (F_LIGHT ? Light : HTMLElement) {
         waiting.set(id, this);
         delegate();
       } else {
-        this.__load();
+        this.__start();
       }
     } else {
       // Bindings paused while it was away follow their signals again.
@@ -1523,8 +1538,25 @@ export class Base extends (F_LIGHT ? Light : HTMLElement) {
     }
     this.__disconnected?.();
   }
+  /**
+   * Stencil's order: a first load never runs inside the connect, but on a microtask (so every tag the
+   * page defines in the same task is defined, its methods exist and its refs are set), and a component
+   * inside another that hasn't rendered yet waits for that render. The component above it in turn
+   * waits for this one's componentDidLoad (`__ch`). The server render keeps loading synchronously.
+   */
+  __start() {
+    if (SERVER) return this.__load();
+    let a = this;
+    while ((a = a.parentNode || a.host) && !(a instanceof Base));
+    const go = () => this.__load();
+    if (a && !a.__lazy && !(a.__f & HAS_LOADED) && a.__f & CONNECTED_ONCE) {
+      (a.__wr ||= []).push(() => queueMicrotask(go));
+      (a.__ch ||= []).push(this.__onReady);
+    } else {
+      queueMicrotask(go);
+    }
+  }
   async __load() {
-    loading++;
     try {
       const will = this.componentWillLoad?.();
       if (will && typeof will.then === 'function') await will;
@@ -1569,13 +1601,14 @@ export class Base extends (F_LIGHT ? Light : HTMLElement) {
       this.__render(true);
       this.__f |= HAS_LOADED;
     }
-    loading--;
+    if (F_LIGHT && this.__slotParts !== undefined && !this.__slotParts.size) this.__unslot();
+    if (this.__wr) for (const f of this.__wr.splice(0)) f();
     // State set during the first render's lifecycle (componentDidRender, say) renders again.
     if (this.__f & DIRTY) this.__schedule();
     // As Stencil: a component finishes loading after the components it rendered.
-    const pending = [];
-    if (loading) for (const el of this.__target.querySelectorAll('*')) if (el instanceof Base && !(el.__f & HAS_LOADED) && !el.__lazy) pending.push(el.__onReady);
-    if (pending.length) await Promise.all(pending);
+    const kids = this.__ch;
+    this.__ch = null;
+    if (kids) await Promise.all(kids);
     this.classList.add('hydrated');
     try {
       this.componentDidLoad?.();
