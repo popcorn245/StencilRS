@@ -18,8 +18,11 @@ const fixture = join(dirname(fileURLToPath(import.meta.url)), 'fixtures/lazy');
 test('lazyOptions: defaults, the object form, and what it refuses', () => {
   assert.equal(lazyOptions(undefined), false);
   assert.equal(lazyOptions(false), false);
-  assert.deepEqual(lazyOptions(true), { manifest: 'components.json', dir: 'components', preload: true, group: false, tags: {} });
-  assert.deepEqual(lazyOptions({ manifest: false, dir: '/tags/', preload: false }), { manifest: false, dir: 'tags', preload: false, group: false, tags: {} });
+  assert.deepEqual(lazyOptions(true), { manifest: 'components.json', dir: 'components', preload: true, group: false, tags: {}, warm: {} });
+  assert.deepEqual(lazyOptions({ manifest: false, dir: '/tags/', preload: false }), { manifest: false, dir: 'tags', preload: false, group: false, tags: {}, warm: {} });
+  assert.deepEqual(lazyOptions({ warm: { 'x-a': ['x-b'] } }).warm, { 'x-a': ['x-b'] });
+  assert.throws(() => lazyOptions({ warm: { 'x-a': 'x-b' } }), /lazy\.warm must be/);
+  assert.throws(() => lazyOptions({ warm: ['x-a'] }), /lazy\.warm must be/);
   assert.equal(lazyOptions({ group: false }).group, false);
   assert.equal(lazyOptions({ group: true }).group, DEFAULT_GROUP_SIZE);
   assert.equal(lazyOptions({ group: 5000 }).group, 5000);
@@ -71,6 +74,12 @@ test('lazy: a module per tag, a manifest with each tag\'s uses, and an entry tha
   // the tag modules are not in the entry, and each defines its tag
   assert.doesNotMatch(entry, /customElements\.define|class XApp/);
   assert.match(out.get('components/x-badge.js') + [...out].filter(([f]) => !f.startsWith('components/') && f !== 'out.js').map(([, c]) => c).join(''), /x-badge/);
+});
+
+test('lazy: warm lists in the loader\'s manifest only the tags the build has', async () => {
+  const out = await lib({ lazy: { warm: { 'x-app': ['x-never', 'x-missing', 'x-app'], 'x-missing': ['x-card'] } } });
+  assert.match(out.get('out.js'), /"w":\{"x-app":\["x-never"\]\}/);
+  assert.doesNotMatch((await lib()).get('out.js'), /"w":/);
 });
 
 test('lazy: { manifest: false, dir } and the default (no lazy) build', async () => {
@@ -219,6 +228,24 @@ test('Chromium: createElement of a known tag before it connects fetches its modu
     assert.equal(new Set(requested).size, requested.length, 'no module is requested twice');
     // an unknown tag and a plain one are left alone
     assert.deepEqual(await page.evaluate(() => [document.createElement('div').localName, document.createElement('x-unknown').localName, document.createElement('X-CARD', { is: undefined }).localName]), 'div,x-unknown,x-card'.split(','));
+  });
+});
+
+test('Chromium: lazy.warm loads what a tag creates at runtime once the browser is idle after the tag is defined', { ...chromiumOnly, timeout: 120000 }, async () => {
+  // Ionic's `ion-select` builds an `ion-popover` inside its click handler: if the popover loads only then, the handler's microtask chain stops at the import and the
+  // click's own default action (a label's focus on the select) lands in the middle of the presentation (issue #285).
+  const files = await site({ lazy: { preload: false, warm: { 'x-app': ['x-never'] } } });
+  await withPage(files, '<x-app></x-app>', async (page, { requested, errors }) => {
+    await page.waitForFunction(() => customElements.get('x-never'));
+    assert.equal(await page.evaluate(() => !!customElements.get('x-dialog')), false, 'a tag that is not warmed stays unloaded');
+    assert.ok(requested.includes('components/x-never.js'));
+    assert.deepEqual(errors, []);
+    assert.equal(new Set(requested).size, requested.length, 'no module is requested twice');
+  });
+  // a page without the parent does not load what it warms
+  await withPage(files, '', async (page, { requested }) => {
+    await idle(page);
+    assert.equal(requested.includes('components/x-never.js'), false);
   });
 });
 

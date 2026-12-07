@@ -103,7 +103,7 @@ build writes one module per tag and a loader of about 1 KB gzipped, and a page d
 
 ```ts
 stencilrs({ runtime: 'stencilrs', lazy: true });
-stencilrs({ runtime: 'stencilrs', lazy: { manifest: 'components.json', dir: 'components', preload: true, group: 16000, tags: { 'ion-icon': './src/ion-icon.ts' } } });
+stencilrs({ runtime: 'stencilrs', lazy: { manifest: 'components.json', dir: 'components', preload: true, group: 16000, tags: { 'ion-icon': './src/ion-icon.ts' }, warm: { 'ion-select': ['ion-popover'] } } });
 ```
 
 It is its own option, not `hydrateClient.split`: that one emits the same per-tag modules for pages a Stencil hydrate app rendered, and leaves loading them to
@@ -117,6 +117,7 @@ you (`islands-client.js`, or your own script). `lazy` also loads them, and it is
 | `preload` | `true` | the loader and an html entry preload the shared chunks of the tags they load; `false`: no `modulepreload` links |
 | `group` | `false` | group the small chunks that tags share (Rolldown, Vite 8): a size in bytes of source under which a chunk is merged into its closest neighbour (`true` is 16000); `false`: the chunks as split (fewest bytes). Not applied when the project sets `output.codeSplitting`, `advancedChunks`, `manualChunks` or `preserveModules` itself |
 | `tags` | `{}` | `{ tag: file }`: a custom element the project does not compile (`ion-icon`, which `ionicons` ships compiled), whose module is emitted and listed. The file has to define the tag when it is evaluated |
+| `warm` | `{}` | `{ tag: [tags] }`: the tags a tag creates at runtime, which no template writes (an overlay a controller builds in a click handler). They load, with their `uses`, when the browser is idle after the tag is defined. See "Warm tags" below |
 
 What the build does:
 
@@ -142,6 +143,15 @@ What the build does:
   set smaller than the threshold is merged into its closest neighbour. On Ionic's 34-tag page that is 46 requests, not 62, for 10 KB gzip more than the unmerged chunks (1.7 KB more on a one-tag page). Off by default, since bytes cost more than requests over HTTP/2; turn it on (`group: true`) for a page of many tags. A higher threshold saves a few more requests and costs bytes: set `group` to tune it, or `codeSplitting` yourself.
 - **The loader** is `lazy-client.js`: `globalThis.$rsLazy.load('ion-button', ...)` loads tags on purpose and resolves when they are defined; `$rsLazy.requested` is
   the set asked for. A module that fails to load is logged (`console.error`) and tried again when the tag is next seen.
+
+**Warm tags (`warm`).** A single bundle has every tag defined before the first click, so an event handler that builds a component runs to its first real `await` in one task, microtasks
+included. With a lazy build the first `await` on a tag that is not defined yet is a module import: the handler stops there, and whatever the browser does after the click's listeners
+returns happens before the rest of the handler. `ion-select` shows it: a click on its label makes the browser focus the select (a label's activation behaviour) right after the click
+listeners; in a single bundle the popover is already presented by then and Ionic's focus trap moves focus to the checked radio, in a lazy build the focus lands before the popover exists, the trap
+has nothing to act on, and the checked item keeps the `ion-focused` class its `setFocus` added (a focus background after a mouse click; issue #285). Stencil's own lazy loader has the same
+order of events (its implementation chunks load on first use too), so this is Ionic's race, not an ordering of the loader. `warm` closes it for the tags you list: after `ion-select` is defined, the
+loader loads `ion-popover` and `ion-select-popover` (and what they use) in an idle callback, so a click that comes after finds them defined. A click before the idle callback, or on a tag that
+is not warmed, behaves as without the option.
 
 What it does not do: a tag that no template, markup or `whenDefined` mentions is not loaded (`document.createElement('x-foo')` that is never connected, or an
 `innerHTML` inside a shadow root that no template writes: load it with `$rsLazy.load`). `document.createElement('ion-alert')` before it is connected (`ion-select`

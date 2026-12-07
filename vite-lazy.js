@@ -10,16 +10,17 @@ const PLACEHOLDER_RE = new RegExp(`(["'\`])${MANIFEST_PLACEHOLDER}\\1`);
 /** The default `lazy.group` threshold: bytes of source (before minification) under which a chunk shared by a few tags is merged into the closest chunk. */
 export const DEFAULT_GROUP_SIZE = 16000;
 
-/** `lazy`, normalised: `false`, or `{ manifest, dir, preload, group, tags }`. */
+/** `lazy`, normalised: `false`, or `{ manifest, dir, preload, group, tags, warm }`. */
 export function lazyOptions(option) {
   if (!option) return false;
   const o = option === true ? {} : option;
   if (typeof o !== 'object') throw new Error(`[stencilrs] lazy must be a boolean or an object, got ${JSON.stringify(option)}`);
-  const { manifest = 'components.json', dir = 'components', preload = true, group = false, tags = {}, ...rest } = o;
+  const { manifest = 'components.json', dir = 'components', preload = true, group = false, tags = {}, warm = {}, ...rest } = o;
   const unknown = Object.keys(rest);
-  if (unknown.length) throw new Error(`[stencilrs] lazy: unknown option ${unknown.map((k) => JSON.stringify(k)).join(', ')} (manifest, dir, preload, group, tags)`);
+  if (unknown.length) throw new Error(`[stencilrs] lazy: unknown option ${unknown.map((k) => JSON.stringify(k)).join(', ')} (manifest, dir, preload, group, tags, warm)`);
+  if (!warm || typeof warm !== 'object' || Array.isArray(warm) || Object.values(warm).some((l) => !Array.isArray(l) || l.some((t) => typeof t !== 'string'))) throw new Error(`[stencilrs] lazy.warm must be { tag: [tag, ...] }, got ${JSON.stringify(warm)}`);
   if (typeof group !== 'boolean' && !(typeof group === 'number' && group >= 0)) throw new Error(`[stencilrs] lazy.group must be a boolean or a size in bytes, got ${JSON.stringify(group)}`);
-  return { manifest: manifest === false ? false : String(manifest), dir: String(dir).replace(/^\/+|\/+$/g, ''), preload: !!preload, group: group === true ? DEFAULT_GROUP_SIZE : group === false ? false : group, tags: { ...tags } };
+  return { manifest: manifest === false ? false : String(manifest), dir: String(dir).replace(/^\/+|\/+$/g, ''), preload: !!preload, group: group === true ? DEFAULT_GROUP_SIZE : group === false ? false : group, tags: { ...tags }, warm: Object.fromEntries(Object.entries(warm).map(([t, l]) => [t, [...l]])) };
 }
 
 const NAME = '[a-z][a-z0-9]*(?:-[a-z0-9]+)+';
@@ -102,7 +103,13 @@ export function writeLazy(ctx, bundle, { files, scanned, options, componentManif
         return index.get(c);
       });
     }
-    const manifest = { t: Object.fromEntries(Object.entries(full.tags).map(([t, f]) => [t, rel(f)])), ...(Object.keys(uses).length ? { u: uses } : {}), ...(options.preload && chunks.length ? { c: chunks, i: needs } : {}) };
+    // `lazy.warm`, restricted to the tags this build has (a subset build of a library lacks some).
+    const warm = {};
+    for (const [tag, list] of Object.entries(options.warm ?? {})) {
+      const known = list.filter((t) => full.tags[t] && t !== tag);
+      if (full.tags[tag] && known.length) warm[tag] = known;
+    }
+    const manifest = { t: Object.fromEntries(Object.entries(full.tags).map(([t, f]) => [t, rel(f)])), ...(Object.keys(uses).length ? { u: uses } : {}), ...(Object.keys(warm).length ? { w: warm } : {}), ...(options.preload && chunks.length ? { c: chunks, i: needs } : {}) };
     chunk.code = chunk.code.replace(PLACEHOLDER_RE, () => JSON.stringify(manifest));
   }
   return full;
