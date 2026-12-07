@@ -129,7 +129,7 @@ const instantiate = (tmpl, host) => {
     for (const p of inst.marked) claim(host, 0, () => p);
     // A template with something the client must run (an event, a ref, a spread, a slot): a
     // list holding one can't be kept as the server left it (see `setList`).
-    if ((tmpl.live ??= tmpl.parts.some(([, type]) => type === 2 || type >= 5))) host.__live = (host.__live | 0) + 1;
+    if ((tmpl.live ??= tmpl.parts.some(([, type]) => type === 2 || (type >= 5 && type !== 8)))) host.__live = (host.__live | 0) + 1;
   }
   inst.marked = null;
   return inst;
@@ -357,6 +357,7 @@ const makePart = (type, node, name, svg, host) => {
     case 5: return new RefPart(node);
     case 6: return F_VNODE ? new SpreadPart(node, svg) : off('spread');
     case 7: return F_LIGHT ? new SlotPart(node, name, host) : off('<slot> outside shadow DOM');
+    case 8: return new TextPart(node, host);
     default: throw new Error(`stencilrs runtime: unknown part type ${type}`);
   }
 };
@@ -619,6 +620,54 @@ class AttrPart {
       if (v !== false || el.getAttribute(n) === '') el.removeAttribute(n);
     } else {
       el.setAttribute(n, v === true ? '' : v);
+    }
+  }
+}
+
+/** The text of `textarea`, `title` or `style`: `<textarea>{value}</textarea>`. */
+const textOf = (v) => {
+  if (v == null || v === true || v === false) return null;
+  if (!Array.isArray(v)) return String(v);
+  let s = null;
+  for (const x of v) {
+    const t = textOf(x);
+    if (t !== null) s = s === null ? t : s + t;
+  }
+  return s;
+};
+/**
+ * Text children of an element that holds only text (no comment marker fits in it, so this is a
+ * part of the element, not a hole). As Stencil's vdom does, the text is a text node child, so it
+ * sets the textarea's default value: after the user typed, a re-render changes `defaultValue` and
+ * leaves what is shown (`value`) alone. On hydration it adopts the text the server wrote.
+ */
+class TextPart {
+  constructor(el, host) {
+    this.el = el;
+    this.host = host;
+    this.s = undefined;
+    this.text = null;
+  }
+  set(v) {
+    const s = textOf(v);
+    if (s === this.s) return;
+    this.s = s;
+    if (s === null) {
+      if (this.text) drop(this.text);
+      this.text = null;
+    } else if (this.text) {
+      this.text.data = s;
+    } else {
+      const first = this.el.firstChild;
+      if (F_HYDRATE && adopting(this.host) && first) {
+        // Nothing else can be in it.
+        if (first.nodeType !== 3 || first.nextSibling) throw MISMATCH;
+        this.text = first;
+        if (first.data !== s) first.data = s;
+      } else {
+        this.text = document.createTextNode(s);
+        ins(this.el, this.text, null);
+      }
     }
   }
 }
