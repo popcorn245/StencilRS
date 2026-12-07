@@ -17,6 +17,10 @@ npm run smoke                # load dist-stencil in headless Chrome, ios + md, s
 npm run build:stencil4       # the stock Ionic 9 / Stencil 4.45.4 build -> dist-stencil4/ (reference row)
 npm run build:stencilrs      # the same migrated/ source through @popcorn245/stencilrs/vite -> dist-stencilrs/
 npm run check                # both builds in headless Chrome: smoke, screenshots, all 94 components, no fallbacks
+npm run build:stencilrs-rt   # the plugin's own runtime (runtime: 'stencilrs') -> dist-stencilrs-rt/
+npm run build:stencilrs-rt-lazy  # the same with per-tag loading (lazy) -> dist-stencilrs-rt-lazy/
+npm run check:rt-parity      # every tag, ios + md: dist-stencilrs-rt against dist-stencilrs (--rt dist-stencilrs-rt-lazy for lazy)
+npm run screens              # five app screens driven step by step on all three builds (screens/README.md)
 npm run all                  # fetch, migrate, build:stencil, smoke
 npm run build:ssr            # stencil build with only { type: 'ssr' } -> dist/hydrate-stencil/index.js (hydrate app, for bench:ssr)
 npm run bench:ssr            # server-side rendering benchmark (below)
@@ -171,6 +175,9 @@ twice, which Stencil's own minifier deduplicates). The Sass deprecations are sil
 `stencil build` targets, whose Sass plugin cannot be configured from here.
 
 ## Ionic on the plugin's own runtime (`build:stencilrs-rt`, `check:rt-parity`)
+
+The before and after of this work (bugs fixed, parity, sizes and boot times, the screens) is in
+[docs/runtime.md, "Ionic: before and after"](../../docs/runtime.md#ionic-before-and-after).
 
 `IONIC_RUNTIME=stencilrs` makes `vite.config.ts` pass `runtime: 'stencilrs'` to the plugin; `npm run build:stencilrs-rt`
 sets it and builds into `dist-stencilrs-rt/` (git-ignored). `IONIC_EXCLUDE=textarea,select` drops component folders from

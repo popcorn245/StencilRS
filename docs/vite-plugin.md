@@ -153,6 +153,11 @@ order of events (its implementation chunks load on first use too), so this is Io
 loader loads `ion-popover` and `ion-select-popover` (and what they use) in an idle callback, so a click that comes after finds them defined. A click before the idle callback, or on a tag that
 is not warmed, behaves as without the option.
 
+**Properties before the tag loads.** Until a tag's module has loaded, its elements are plain `HTMLElement`s: reading `toggle.checked` or `select.value`
+in the page's first script gives `undefined` (a single bundle defines every tag first and gives the real value; Stencil's lazy loader registers a proxy for every tag
+up front, so it gives the default). Wait first: `await customElements.whenDefined('ion-toggle')` (which also loads the tag) or `await el.componentOnReady()`.
+A property *set* before the upgrade is kept and applied, as in a single bundle.
+
 What it does not do: a tag that no template, markup or `whenDefined` mentions is not loaded (`document.createElement('x-foo')` that is never connected, or an
 `innerHTML` inside a shadow root that no template writes: load it with `$rsLazy.load`). `document.createElement('ion-alert')` before it is connected (`ion-select`
 does it to warm the tag) is a hint: the loader adds `modulepreload` links for the tag's module, its `uses` and their chunks, and defines nothing; the tag loads when
