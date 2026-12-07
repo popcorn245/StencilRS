@@ -18,3 +18,5 @@ dist-client/
 dist-stencilrs-rt/
 dist-stencilrs-rt-lazy/
 check/out/
+screens/out/
+screens/out-*/

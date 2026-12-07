@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Sign in</title>
+  <!--IONIC-->
+</head>
+<body>
+  <ion-app>
+    <ion-header><ion-toolbar><ion-title>Sign in</ion-title></ion-toolbar></ion-header>
+    <ion-content class="ion-padding">
+      <form id="form" novalidate>
+        <ion-input id="email" type="email" label="Email" label-placement="floating" fill="outline" helper-text="Use your work address" error-text="Enter a valid email" placeholder="you@example.com"></ion-input>
+        <br />
+        <ion-input id="password" type="password" label="Password" label-placement="floating" fill="outline" helper-text="At least 8 characters" error-text="Password is too short">
+          <ion-input-password-toggle slot="end"></ion-input-password-toggle>
+        </ion-input>
+        <br />
+        <ion-checkbox id="remember" label-placement="end" justify="start">Remember me</ion-checkbox>
+        <br /><br />
+        <ion-button id="submit" type="submit" expand="block"><span id="submit-label">Sign in</span></ion-button>
+        <ion-button id="forgot" fill="clear" expand="block" type="button">Forgot password?</ion-button>
+      </form>
+      <p id="status" role="status"></p>
+    </ion-content>
+    <ion-toast id="toast" duration="2500" position="bottom"></ion-toast>
+  </ion-app>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

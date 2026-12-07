@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Feed</title>
+  <!--IONIC-->
+</head>
+<body>
+  <ion-app>
+    <ion-header>
+      <ion-toolbar><ion-title>Feed</ion-title></ion-toolbar>
+      <ion-toolbar><ion-searchbar id="search" debounce="0" placeholder="Filter posts"></ion-searchbar></ion-toolbar>
+    </ion-header>
+    <ion-content id="content">
+      <ion-refresher slot="fixed" id="refresher"><ion-refresher-content></ion-refresher-content></ion-refresher>
+      <ion-list id="skeleton">
+        <ion-item><ion-avatar slot="start"><ion-skeleton-text></ion-skeleton-text></ion-avatar><ion-label><h3><ion-skeleton-text style="width:60%"></ion-skeleton-text></h3><p><ion-skeleton-text style="width:90%"></ion-skeleton-text></p></ion-label></ion-item>
+        <ion-item><ion-avatar slot="start"><ion-skeleton-text></ion-skeleton-text></ion-avatar><ion-label><h3><ion-skeleton-text style="width:40%"></ion-skeleton-text></h3><p><ion-skeleton-text style="width:80%"></ion-skeleton-text></p></ion-label></ion-item>
+      </ion-list>
+      <ion-list id="list" style="display:none">
+        <ion-reorder-group id="reorder"></ion-reorder-group>
+      </ion-list>
+      <p id="empty" style="display:none" class="ion-padding">No posts match.</p>
+      <ion-infinite-scroll id="infinite" threshold="100px"><ion-infinite-scroll-content loading-text="Loading more..."></ion-infinite-scroll-content></ion-infinite-scroll>
+    </ion-content>
+    <ion-toast id="toast" duration="1500"></ion-toast>
+  </ion-app>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
