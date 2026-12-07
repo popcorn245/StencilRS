@@ -49,8 +49,8 @@ page by page (`docs/runtime.md`). The default output is unchanged.
 `renderToString` / `hydrateDocument` of the hydrate app (`buildHydrate`, `@popcorn245/stencilrs/ssr`) write html the browser can show before any
 script runs: `s-id` / `c-id` markers on the elements, `<!--r.N-->` and `<!--o.N-->` comments, `s-sn` on slotted nodes, `sty-id` styles. The client
 runtime adopts those nodes instead of rendering again only when it was built with `BUILD.hydrateClientSide`. `stencil build` turns that on when the
-project has a hydrate (`ssr`) output target; a folded Vite build decides it the same way (`'auto'`, see the fold section below), an unfolded one leaves the
-runtime's default (on). A client-only library can turn it off with `buildFlags: { hydrateClientSide: false }`, which is what the Ionic harness's `vite.config.ts` does for its single module.
+project has a hydrate (`ssr`) output target; a Vite build leaves the runtime's default (on), or decides it that way with `buildFlags: { hydrateClientSide: 'auto' }`
+(folded builds, see the fold section below). A client-only library can turn it off with `buildFlags: { hydrateClientSide: false }`, which is what the Ionic harness's `vite.config.ts` does for its single module.
 
 ```ts
 stencilrs({ hydrateClient: true });
@@ -156,10 +156,9 @@ Flags you pass win: `buildFlags` (`{ hydrateClientSide: false }`, `{ slotRelocat
 `slotRelocation: true` brings the light-DOM patches) and `hydrateClient` (`hydrateClientSide` on) apply on top of the computed ones. `signals: true`, or
 any scanned file importing `@stencil/core/signals`, turns `vdomSignals` on.
 
-`hydrateClientSide` is `'auto'` in a folded build: **on** when the project shows it server-renders (the `hydrateClient` option; a `stencil.config` output
+`buildFlags: { hydrateClientSide: 'auto' }` (opt-in; the default stays on, because a client built apart from its server shows none of the signs below) makes a folded build decide it: **on** when the project shows it server-renders (the `hydrateClient` option; a `stencil.config` output
 target of type `dist-hydrate-script` or `ssr`; a scanned source importing `@popcorn245/stencilrs/ssr` or `/express`), **off** otherwise, as `stencil build`
-does. It is the biggest single flag (the starter's production bundle is 2.7 KB gzip smaller with it off). `buildFlags: { hydrateClientSide: true | false }`
-wins. When 'auto' turned it off, the bundle carries a one-line check (about 190 B gzip): if the page has `[s-id]` or `[sty-id]` markers, it
+does. It is the biggest single flag (the starter's production bundle is 2.7 KB gzip smaller with it off). `true` / `false` set it outright. When 'auto' turned it off, the bundle carries a one-line check (about 190 B gzip): if the page has `[s-id]` or `[sty-id]` markers, it
 `console.error`s once, naming `hydrateClient: true` / `buildFlags: { hydrateClientSide: true }`. An explicit `buildFlags` value carries no check. Unfolded
 builds and the dev server keep it on.
 

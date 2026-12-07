@@ -113,6 +113,7 @@ const FORM_ASSOCIATED = 'attachInternals';
 const HYDRATE = 's-cr'; // hydration of server-rendered nodes (content reference), also present with slot relocation
 const MARKER_CHECK_RE = /typeof document[^;]*\[s-id\],\[sty-id\][^;]*;/;
 const NO_HYDRATION = { buildFlags: { hydrateClientSide: false } };
+const AUTO = { buildFlags: { hydrateClientSide: 'auto' } };
 
 // Neither compiler can find a component in this.
 const BROKEN = `import { Component } from '@stencil/core';\n@Component({ tag: 'my-broken'\nexport {{{\n`;
@@ -185,15 +186,12 @@ test('the production bundle drops the runtime features no component uses, by def
   const off = await run(root, { foldRuntimeFlags: false });
   const folded = await run(root, {});
   const noHydration = await run(root, NO_HYDRATION);
-  const hydrating = await run(root, { buildFlags: { hydrateClientSide: true } });
   assert.ok(folded.length < off.length * 0.8, `folded ${folded.length} B vs ${off.length} B`);
   assert.equal(folded, await run(root, { foldRuntimeFlags: true }), 'the default is the option on');
-  // `hydrateClientSide` is 'auto': off here (nothing server-renders), the same bytes as `buildFlags` turning it off, plus the marker check.
-  assert.ok(hydrating.length > folded.length * 1.15, `hydrating ${hydrating.length} B vs ${folded.length} B`);
-  assert.ok(off.includes(HYDRATE) && hydrating.includes(HYDRATE));
-  assert.ok(!folded.includes(HYDRATE) && !folded.includes('hydrateServerSide'));
-  assert.ok(MARKER_CHECK_RE.test(folded) && !MARKER_CHECK_RE.test(noHydration));
-  assert.ok(folded.length - noHydration.length < 400, `the marker check costs ${folded.length - noHydration.length} B`);
+  // Hydration of server-rendered nodes stays on unless `buildFlags` turns it off, as without folding.
+  assert.ok(noHydration.length < folded.length * 0.85, `no hydration ${noHydration.length} B vs ${folded.length} B`);
+  assert.ok(off.includes(HYDRATE) && folded.includes(HYDRATE));
+  assert.ok(!noHydration.includes(HYDRATE) && !folded.includes('hydrateServerSide'));
   assert.ok(off.includes(SLOT_RELOCATION) && !noHydration.includes(SLOT_RELOCATION));
   assert.ok(noHydration.includes('my-cmp'));
 });
@@ -498,7 +496,7 @@ test('a watch rescan asks the bundler once per specifier, and again when a file 
 // --- hydrateClientSide: 'auto' ----------------------------------------------------------------------------------------------
 
 test("hydrateClientSide 'auto': off, with a one-time marker check naming the option, when nothing server-renders", async () => {
-  const out = await run(plainProject(), {});
+  const out = await run(plainProject(), AUTO);
   assert.ok(!out.includes(HYDRATE));
   const check = out.match(MARKER_CHECK_RE)?.[0];
   assert.ok(check, 'the check is in the bundle');
@@ -509,7 +507,7 @@ test("hydrateClientSide 'auto': off, with a one-time marker check naming the opt
 });
 
 test("hydrateClientSide 'auto': the marker check runs, and only finds markers in a page that has them", async () => {
-  const out = await run(plainProject(), {});
+  const out = await run(plainProject(), AUTO);
   const check = out.match(MARKER_CHECK_RE)[0];
   const errors = [];
   const run1 = (found) => new Function('document', 'console', check.replace('typeof document<', 'typeof document<').replace(/document\.querySelector/, 'document.querySelector'))({ querySelector: () => found }, { error: (m) => errors.push(m) });
@@ -522,11 +520,11 @@ test("hydrateClientSide 'auto': the marker check runs, and only finds markers in
 
 test("hydrateClientSide 'auto': on, without the check, for each sign that the project server-renders", async () => {
   const signals = {
-    'hydrateClient': async () => run(plainProject(), { hydrateClient: { split: false, manifest: false } }),
-    'ssr import': async () => run(project({ 'src/a.tsx': cmp('my-cmp'), 'src/server.ts': `import { renderToString } from '@popcorn245/stencilrs/ssr';\nexport const r = renderToString;\n` }), {}),
-    'express import': async () => run(project({ 'src/a.tsx': cmp('my-cmp'), 'src/server.ts': `import { stencilrsExpress } from '@popcorn245/stencilrs/express';\nexport const r = stencilrsExpress;\n` }), {}),
-    'dist-hydrate-script target': async () => run(project({ 'src/a.tsx': cmp('my-cmp'), 'stencil.config.ts': `export const config = { namespace: 'x', outputTargets: [{ type: 'dist' }, { type: 'dist-hydrate-script' }] };\n` }), {}),
-    'ssr target': async () => run(project({ 'src/a.tsx': cmp('my-cmp'), 'stencil.config.ts': `export const config = { namespace: 'x', outputTargets: [{ type: 'ssr' }] };\n` }), {}),
+    'hydrateClient': async () => run(plainProject(), { ...AUTO, hydrateClient: { split: false, manifest: false } }),
+    'ssr import': async () => run(project({ 'src/a.tsx': cmp('my-cmp'), 'src/server.ts': `import { renderToString } from '@popcorn245/stencilrs/ssr';\nexport const r = renderToString;\n` }), AUTO),
+    'express import': async () => run(project({ 'src/a.tsx': cmp('my-cmp'), 'src/server.ts': `import { stencilrsExpress } from '@popcorn245/stencilrs/express';\nexport const r = stencilrsExpress;\n` }), AUTO),
+    'dist-hydrate-script target': async () => run(project({ 'src/a.tsx': cmp('my-cmp'), 'stencil.config.ts': `export const config = { namespace: 'x', outputTargets: [{ type: 'dist' }, { type: 'dist-hydrate-script' }] };\n` }), AUTO),
+    'ssr target': async () => run(project({ 'src/a.tsx': cmp('my-cmp'), 'stencil.config.ts': `export const config = { namespace: 'x', outputTargets: [{ type: 'ssr' }] };\n` }), AUTO),
   };
   for (const [name, go] of Object.entries(signals)) {
     const out = await go();
@@ -534,11 +532,16 @@ test("hydrateClientSide 'auto': on, without the check, for each sign that the pr
     assert.ok(!MARKER_CHECK_RE.test(out), `${name}: no check`);
   }
   // A config without such a target does not turn it on.
-  const plain = await run(project({ 'src/a.tsx': cmp('my-cmp'), 'stencil.config.ts': `export const config = { namespace: 'x', outputTargets: [{ type: 'dist' }, { type: 'www' }] };\n` }), {});
+  const plain = await run(project({ 'src/a.tsx': cmp('my-cmp'), 'stencil.config.ts': `export const config = { namespace: 'x', outputTargets: [{ type: 'dist' }, { type: 'www' }] };\n` }), AUTO);
   assert.ok(!plain.includes(HYDRATE) && MARKER_CHECK_RE.test(plain));
 });
 
-test("hydrateClientSide 'auto': an explicit buildFlags wins, both ways, with no check", async () => {
+test("hydrateClientSide: on by default, so a client built apart from its server still hydrates; no check", async () => {
+  const out = await run(plainProject(), {});
+  assert.ok(out.includes(HYDRATE) && !MARKER_CHECK_RE.test(out));
+});
+
+test("hydrateClientSide: an explicit true or false, with no check", async () => {
   const root = plainProject();
   const on = await run(root, { buildFlags: { hydrateClientSide: true } });
   assert.ok(on.includes(HYDRATE) && !MARKER_CHECK_RE.test(on));
