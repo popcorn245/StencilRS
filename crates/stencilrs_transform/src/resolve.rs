@@ -995,16 +995,8 @@ mod tests {
     #[test]
     fn an_import_cycle_does_not_leave_a_cut_short_summary_behind() {
         let dir = folder("cycle");
-        write(
-            &dir.join("a.ts"),
-            "export { B } from './b'; export const A = 1;",
-            0,
-        );
-        write(
-            &dir.join("b.ts"),
-            "export { A } from './a'; export const B = 'b';",
-            0,
-        );
+        write(&dir.join("a.ts"), "export { B } from './b'; export const A = 1;", 0);
+        write(&dir.join("b.ts"), "export { A } from './a'; export const B = 'b';", 0);
         let importer = dir.join("c.tsx").to_string_lossy().into_owned();
         // Read from a, b is summarised while a is in progress, and lacks a's exports.
         let a = Resolver::new(&importer, false)
@@ -1025,16 +1017,8 @@ mod tests {
     #[test]
     fn a_cycle_member_reads_the_same_whichever_module_was_read_before_it() {
         let dir = folder("cycle-order");
-        write(
-            &dir.join("a.ts"),
-            "export { B } from './b'; export const A = 1;",
-            0,
-        );
-        write(
-            &dir.join("b.ts"),
-            "export { A } from './a'; export const B = 'b';",
-            0,
-        );
+        write(&dir.join("a.ts"), "export { B } from './b'; export const A = 1;", 0);
+        write(&dir.join("b.ts"), "export { A } from './a'; export const B = 'b';", 0);
         let importer = dir.join("c.tsx").to_string_lossy().into_owned();
         let r = Resolver::new(&importer, false);
         r.module(&importer, "./a").unwrap();
@@ -1045,11 +1029,7 @@ mod tests {
             .module(&importer, "./b")
             .unwrap();
         assert!(Arc::ptr_eq(&b.values, &again.values));
-        write(
-            &dir.join("a.ts"),
-            "export { B } from './b'; export const A = 'x';",
-            1,
-        );
+        write(&dir.join("a.ts"), "export { B } from './b'; export const A = 'x';", 1);
         let after = Resolver::new(&importer, false)
             .module(&importer, "./b")
             .unwrap();
@@ -1149,10 +1129,7 @@ mod tests {
 
     #[test]
     fn a_generated_element_name_reads_back_as_its_tag() {
-        assert_eq!(
-            generated_element_tag("HTMLIonTabElement").as_deref(),
-            Some("ion-tab")
-        );
+        assert_eq!(generated_element_tag("HTMLIonTabElement").as_deref(), Some("ion-tab"));
         assert_eq!(
             generated_element_tag("HTMLIonSelectPopoverElement").as_deref(),
             Some("ion-select-popover")
@@ -1185,20 +1162,14 @@ mod tests {
         let found = cache::component_with_tag(&src, "ion-tab", component_tags);
         assert_eq!(found, Some(src.join("tab").join("tab.tsx")));
         // Not a component's tag: there is no `@Component` in that file.
-        assert_eq!(
-            cache::component_with_tag(&src, "ion-nope", component_tags),
-            None
-        );
+        assert_eq!(cache::component_with_tag(&src, "ion-nope", component_tags), None);
         // The tag is renamed: the file that declared it is checked on every use.
         write(
             &src.join("tab").join("tab.tsx"),
             "@Component({ tag: 'ion-pane' }) export class Tab {}",
             1,
         );
-        assert_eq!(
-            cache::component_with_tag(&src, "ion-tab", component_tags),
-            None
-        );
+        assert_eq!(cache::component_with_tag(&src, "ion-tab", component_tags), None);
         assert_eq!(
             cache::component_with_tag(&src, "ion-pane", component_tags),
             Some(src.join("tab").join("tab.tsx"))
@@ -1212,24 +1183,9 @@ mod tests {
 /// interfaces are left out.
 fn generated_element_tag(name: &str) -> Option<String> {
     const LIB: &[&str] = &[
-        "TableCaption",
-        "TableCell",
-        "TableCol",
-        "TableRow",
-        "TableSection",
-        "OptGroup",
-        "DataList",
-        "FieldSet",
-        "OList",
-        "UList",
-        "DList",
-        "IFrame",
-        "BaseFont",
-        "FrameSet",
-        "TextArea",
-        "TableDataCell",
-        "TableHeaderCell",
-        "OrSVG",
+        "TableCaption", "TableCell", "TableCol", "TableRow", "TableSection", "OptGroup", "DataList",
+        "FieldSet", "OList", "UList", "DList", "IFrame", "BaseFont", "FrameSet", "TextArea",
+        "TableDataCell", "TableHeaderCell", "OrSVG",
     ];
     let pascal = name.strip_prefix("HTML")?.strip_suffix("Element")?;
     if LIB.contains(&pascal) || !pascal.chars().all(|c| c.is_ascii_alphabetic()) {
@@ -1261,15 +1217,9 @@ fn component_tags(text: &str) -> Vec<String> {
         let after = rest[i + 3..].trim_start();
         rest = &rest[i + 3..];
         let before_ok = i == 0 || !rest_prev_is_ident(text, text.len() - rest.len() - 3);
-        let Some(after) = after.strip_prefix(':') else {
-            continue;
-        };
+        let Some(after) = after.strip_prefix(':') else { continue };
         let after = after.trim_start();
-        let Some(q) = after
-            .chars()
-            .next()
-            .filter(|c| matches!(c, '\'' | '"' | '`'))
-        else {
+        let Some(q) = after.chars().next().filter(|c| matches!(c, '\'' | '"' | '`')) else {
             continue;
         };
         if let Some(end) = after[1..].find(q) {

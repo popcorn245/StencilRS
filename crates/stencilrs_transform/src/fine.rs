@@ -10,8 +10,7 @@ use oxc::span::{GetSpan, Span};
 
 use crate::codegen::{
     CodegenOptions2, DECORATE_HELPER, Generated, MEMBER_DECORATORS_TO_REMOVE, custom_class_call,
-    custom_member_calls, decorator_name, has_decorator, is_custom_decorator, json,
-    strip_types_and_jsx, style_import_path, styles_of,
+    custom_member_calls, decorator_name, has_decorator, is_custom_decorator, json, strip_types_and_jsx, style_import_path, styles_of,
 };
 use crate::edits::Edits;
 use crate::eval::property_key_name;
@@ -20,14 +19,7 @@ use crate::meta::{ComponentMeta, Encapsulation, PropType};
 pub const RUNTIME_MODULE: &str = "@popcorn245/stencilrs/runtime";
 
 /// `@stencil/core` values the stencilrs runtime provides under the same name.
-const RUNTIME_VALUES: [&str; 6] = [
-    "forceUpdate",
-    "getElement",
-    "Build",
-    "writeTask",
-    "readTask",
-    "getAssetPath",
-];
+const RUNTIME_VALUES: [&str; 6] = ["forceUpdate", "getElement", "Build", "writeTask", "readTask", "getAssetPath"];
 /// `@stencil/core` names compiled away.
 const COMPILED_AWAY: [&str; 1] = ["Component"];
 
@@ -37,30 +29,9 @@ const VOID: [&str; 14] = [
 ];
 /// Elements that only live inside `<svg>`: a template rooted at one is parsed inside an `<svg>`.
 const SVG_CHILDREN: [&str; 24] = [
-    "path",
-    "g",
-    "circle",
-    "rect",
-    "line",
-    "polyline",
-    "polygon",
-    "ellipse",
-    "text",
-    "tspan",
-    "use",
-    "defs",
-    "symbol",
-    "clipPath",
-    "mask",
-    "pattern",
-    "linearGradient",
-    "radialGradient",
-    "stop",
-    "filter",
-    "foreignObject",
-    "image",
-    "marker",
-    "title",
+    "path", "g", "circle", "rect", "line", "polyline", "polygon", "ellipse", "text", "tspan",
+    "use", "defs", "symbol", "clipPath", "mask", "pattern", "linearGradient", "radialGradient",
+    "stop", "filter", "foreignObject", "image", "marker", "title",
 ];
 
 // Part types, as `runtime.js` reads them.
@@ -94,9 +65,7 @@ pub fn generate(
     let mut host_name = "Host".to_owned();
     let mut fragment_name = "Fragment".to_owned();
     for stmt in &program.body {
-        let Statement::ImportDeclaration(imp) = stmt else {
-            continue;
-        };
+        let Statement::ImportDeclaration(imp) = stmt else { continue };
         last_import_end = imp.span.end;
         if imp.source.value.as_str() != "@stencil/core" {
             continue;
@@ -104,9 +73,7 @@ pub fn generate(
         let mut keep = Vec::new();
         for spec in imp.specifiers.iter().flatten() {
             let ImportDeclarationSpecifier::ImportSpecifier(s) = spec else {
-                return Err(
-                    "stencilrs runtime: only named imports from @stencil/core are supported".into(),
-                );
+                return Err("stencilrs runtime: only named imports from @stencil/core are supported".into());
             };
             let imported = s.imported.name();
             let local = s.local.name.to_string();
@@ -135,11 +102,7 @@ pub fn generate(
             if keep.is_empty() {
                 String::new()
             } else {
-                format!(
-                    "import {{ {} }} from {};",
-                    keep.join(", "),
-                    json(RUNTIME_MODULE)
-                )
+                format!("import {{ {} }} from {};", keep.join(", "), json(RUNTIME_MODULE))
             },
         );
     }
@@ -175,23 +138,15 @@ pub fn generate(
                 ClassElement::MethodDefinition(m) => &m.decorators,
                 _ => return false,
             };
-            decs.iter()
-                .any(|d| decorator_name(d).is_some_and(|n| stencil_decs.iter().any(|s| s == n)))
+            decs.iter().any(|d| decorator_name(d).is_some_and(|n| stencil_decs.iter().any(|s| s == n)))
         });
         if !is_component && !has_members && !opts.transform_as_base_class {
             continue;
         }
         let name = class.id.as_ref().map(|id| id.name.to_string());
         let cmp = if is_component {
-            let n = name
-                .as_deref()
-                .ok_or("stencilrs runtime: a component class needs a name")?;
-            Some(
-                components
-                    .iter()
-                    .find(|c| c.component_class_name == n)
-                    .ok_or("component metadata missing")?,
-            )
+            let n = name.as_deref().ok_or("stencilrs runtime: a component class needs a name")?;
+            Some(components.iter().find(|c| c.component_class_name == n).ok_or("component metadata missing")?)
         } else {
             None
         };
@@ -199,8 +154,7 @@ pub fn generate(
             contexts.push(JsxContext {
                 span: class.span,
                 // The scope classes only serve the component's own scoped CSS: none without styles.
-                scope: (cmp.encapsulation == Encapsulation::Scoped && !styles_of(cmp).is_empty())
-                    .then(|| format!("sc-{}", cmp.tag_name)),
+                scope: (cmp.encapsulation == Encapsulation::Scoped && !styles_of(cmp).is_empty()).then(|| format!("sc-{}", cmp.tag_name)),
                 emulate_slots: cmp.encapsulation != Encapsulation::Shadow,
             });
         }
@@ -210,23 +164,16 @@ pub fn generate(
         // Stencil's `hasSlotRelocation`: only a class whose own JSX has a `<slot>` relocates its
         // host's children (the runtime looks up the class chain). Others leave them alone.
         let slot = has_slot_jsx(class);
-        ed.insert(
-            class.body.span.start + 1,
-            format!(" static get __slot() {{ return {slot}; }} "),
-        );
+        ed.insert(class.body.span.start + 1, format!(" static get __slot() {{ return {slot}; }} "));
         if class.heritage.is_none() {
-            let at = class
-                .id
-                .as_ref()
-                .map_or(class.span.start + 5, |id| id.span.end);
+            let at = class.id.as_ref().map_or(class.span.start + 5, |id| id.span.end);
             ed.insert(at, " extends __rs_Base");
         }
 
         let mut assignments = Vec::new();
         if let Some(cmp) = cmp {
             for ev in &cmp.events {
-                let flags =
-                    (ev.cancelable as u8) | ((ev.composed as u8) << 1) | ((ev.bubbles as u8) << 2);
+                let flags = (ev.cancelable as u8) | ((ev.composed as u8) << 1) | ((ev.bubbles as u8) << 2);
                 assignments.push(format!(
                     "this[{}] = __rs_createEvent(this, {}, {flags});",
                     json(&ev.method),
@@ -235,16 +182,8 @@ pub fn generate(
             }
             if let Some(member) = &cmp.attach_internals_member_name {
                 assignments.push(format!("this[{}] = this.attachInternals();", json(member)));
-                for st in cmp
-                    .attach_internals_custom_states
-                    .iter()
-                    .filter(|s| s.initial_value)
-                {
-                    assignments.push(format!(
-                        "this[{}].states.add({});",
-                        json(member),
-                        json(&st.name)
-                    ));
+                for st in cmp.attach_internals_custom_states.iter().filter(|s| s.initial_value) {
+                    assignments.push(format!("this[{}].states.add({});", json(member), json(&st.name)));
                 }
             }
         }
@@ -254,42 +193,20 @@ pub fn generate(
                 ClassElement::PropertyDefinition(p) if !p.r#static => {
                     let key = property_key_name(&p.key);
                     consumed.push(p.span);
-                    let decs: Vec<&str> = p
-                        .decorators
-                        .iter()
-                        .filter_map(|d| decorator_name(d))
-                        .collect();
-                    if cmp.is_some_and(|c| key.is_some() && key == c.element_ref)
-                        || decs.contains(&dec("Element").as_str())
-                    {
-                        ed.replace(
-                            p.span.start,
-                            p.span.end,
-                            format!("get {}() {{ return this; }}", key.unwrap_or_default()),
-                        );
+                    let decs: Vec<&str> = p.decorators.iter().filter_map(|d| decorator_name(d)).collect();
+                    if cmp.is_some_and(|c| key.is_some() && key == c.element_ref) || decs.contains(&dec("Element").as_str()) {
+                        ed.replace(p.span.start, p.span.end, format!("get {}() {{ return this; }}", key.unwrap_or_default()));
                         continue;
                     }
                     ed.remove(p.span.start, p.span.end);
                     if decs.contains(&dec("AttachInternals").as_str()) && cmp.is_some() {
                         continue; // assigned above
                     }
-                    if let Some(event) = p
-                        .decorators
-                        .iter()
-                        .find(|d| decorator_name(d) == Some(dec("Event").as_str()))
-                    {
-                        if cmp.is_none_or(|c| {
-                            !c.events.iter().any(|e| Some(&e.method) == key.as_ref())
-                        }) {
-                            let k = key
-                                .clone()
-                                .ok_or("stencilrs runtime: unsupported event name")?;
+                    if let Some(event) = p.decorators.iter().find(|d| decorator_name(d) == Some(dec("Event").as_str())) {
+                        if cmp.is_none_or(|c| !c.events.iter().any(|e| Some(&e.method) == key.as_ref())) {
+                            let k = key.clone().ok_or("stencilrs runtime: unsupported event name")?;
                             let (ev_name, flags) = event_options(event, &k, source);
-                            assignments.push(format!(
-                                "this[{}] = __rs_createEvent(this, {}, {flags});",
-                                json(&k),
-                                json(&ev_name)
-                            ));
+                            assignments.push(format!("this[{}] = __rs_createEvent(this, {}, {flags});", json(&k), json(&ev_name)));
                         }
                         continue;
                     }
@@ -302,10 +219,7 @@ pub fn generate(
                         } else {
                             json(&key.ok_or("stencilrs runtime: unsupported field name")?)
                         };
-                        assignments.push(format!(
-                            "this[{target}] = {};",
-                            jsx.compile_in(value.span(), value)?
-                        ));
+                        assignments.push(format!("this[{target}] = {};", jsx.compile_in(value.span(), value)?));
                     }
                 }
                 ClassElement::MethodDefinition(m) => {
@@ -323,28 +237,16 @@ pub fn generate(
         match ctor {
             Some(c) => {
                 let body = c.value.body.as_ref().ok_or("constructor without a body")?;
-                if class.heritage.is_some()
-                    && body.statements.iter().any(crate::codegen::is_super_call)
-                {
-                    let sup = body
-                        .statements
-                        .iter()
-                        .find(|s| crate::codegen::is_super_call(s))
-                        .unwrap();
+                if class.heritage.is_some() && body.statements.iter().any(crate::codegen::is_super_call) {
+                    let sup = body.statements.iter().find(|s| crate::codegen::is_super_call(s)).unwrap();
                     ed.insert(sup.span().end, format!(" {} ", assignments.join(" ")));
                 } else {
-                    ed.insert(
-                        body.span.start + 1,
-                        format!(" super(); {} ", assignments.join(" ")),
-                    );
+                    ed.insert(body.span.start + 1, format!(" super(); {} ", assignments.join(" ")));
                 }
             }
             None => ed.insert(
                 class.body.span.start + 1,
-                format!(
-                    " constructor(...__a) {{ super(...__a); {} }} ",
-                    assignments.join(" ")
-                ),
+                format!(" constructor(...__a) {{ super(...__a); {} }} ", assignments.join(" ")),
             ),
         }
         // Decorators that are not Stencil's own: members, then the class's, after the class and
@@ -358,14 +260,9 @@ pub fn generate(
             }
         }
 
-        let (Some(cmp), Some(name)) = (cmp, name) else {
-            continue;
-        };
+        let (Some(cmp), Some(name)) = (cmp, name) else { continue };
         if cmp.form_associated {
-            ed.insert(
-                class.body.span.start + 1,
-                " static get formAssociated() { return true; } ",
-            );
+            ed.insert(class.body.span.start + 1, " static get formAssociated() { return true; } ");
         }
         // Metadata for `__rs_define`.
         let mut members = Vec::new();
@@ -376,8 +273,7 @@ pub fn generate(
                 PropType::Boolean => 256,
                 PropType::Any | PropType::Unknown => 512,
             };
-            let flags: u32 =
-                1 | t | if p.mutable { 16 } else { 0 } | if p.reflect { 32 } else { 0 };
+            let flags: u32 = 1 | t | if p.mutable { 16 } else { 0 } | if p.reflect { 32 } else { 0 };
             members.push(match &p.attribute {
                 Some(a) => format!("{}: [{flags}, {}]", json(&p.name), json(a)),
                 None => format!("{}: [{flags}]", json(&p.name)),
@@ -449,14 +345,7 @@ pub fn generate(
         let methods = if cmp.methods.is_empty() {
             String::new()
         } else {
-            format!(
-                ", methods: [{}]",
-                cmp.methods
-                    .iter()
-                    .map(|m| json(&m.name))
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            )
+            format!(", methods: [{}]", cmp.methods.iter().map(|m| json(&m.name)).collect::<Vec<_>>().join(", "))
         };
         defines.push(format!(
             "__rs_define({name}, {{ tag: {}, scoped: {}, shadow: {}, delegatesFocus: {delegates}, style: {style}, members: {{ {} }}, watchers: {{ {} }}, serializers: {{ {} }}, deserializers: {{ {} }}, listeners: [{}]{methods} }});",
@@ -476,10 +365,7 @@ pub fn generate(
     found.visit_program(program);
     for node in found.0 {
         let sp = node.span();
-        if consumed
-            .iter()
-            .any(|c| c.start <= sp.start && sp.end <= c.end)
-        {
+        if consumed.iter().any(|c| c.start <= sp.start && sp.end <= c.end) {
             continue;
         }
         jsx.enter(&contexts, sp);
@@ -523,12 +409,8 @@ fn event_options(d: &Decorator, member: &str, source: &str) -> (String, u8) {
     if let Expression::CallExpression(call) = &d.expression {
         if let Some(Argument::ObjectExpression(o)) = call.arguments.first() {
             for p in &o.properties {
-                let ObjectPropertyKind::ObjectProperty(p) = p else {
-                    continue;
-                };
-                let Some(k) = property_key_name(&p.key) else {
-                    continue;
-                };
+                let ObjectPropertyKind::ObjectProperty(p) = p else { continue };
+                let Some(k) = property_key_name(&p.key) else { continue };
                 let v = p.value.span().source_text(source);
                 match k.as_str() {
                     "eventName" => {
@@ -544,10 +426,7 @@ fn event_options(d: &Decorator, member: &str, source: &str) -> (String, u8) {
             }
         }
     }
-    (
-        name,
-        (cancelable as u8) | ((composed as u8) << 1) | ((bubbles as u8) << 2),
-    )
+    (name, (cancelable as u8) | ((composed as u8) << 1) | ((bubbles as u8) << 2))
 }
 
 /// Whether JSX inside `class` has a `<slot>` element (what Stencil collects as `htmlTagNames`).
@@ -556,8 +435,7 @@ fn has_slot_jsx(class: &Class) -> bool {
     struct Find(bool);
     impl<'a> Visit<'a> for Find {
         fn visit_jsx_element(&mut self, it: &JSXElement<'a>) {
-            if matches!(&it.opening_element.name, JSXElementName::Identifier(i) if i.name == "slot")
-            {
+            if matches!(&it.opening_element.name, JSXElementName::Identifier(i) if i.name == "slot") {
                 self.0 = true;
             }
             oxc::ast_visit::walk::walk_jsx_element(self, it);
@@ -682,11 +560,7 @@ impl<'s> JsxCompiler<'s> {
             format!("[{}]", b.host.join(", "))
         };
         let index = self.templates.len();
-        self.templates.push(format!(
-            "{}, [{}], {svg}, {host}",
-            json(&b.html),
-            b.parts.join(", ")
-        ));
+        self.templates.push(format!("{}, [{}], {svg}, {host}", json(&b.html), b.parts.join(", ")));
         let mut values = b.host_values;
         values.extend(b.values);
         match b.key {
@@ -700,27 +574,18 @@ impl<'s> JsxCompiler<'s> {
         let mut props = Vec::new();
         for a in &el.opening_element.attributes {
             match a {
-                JSXAttributeItem::SpreadAttribute(sp) => props.push(format!(
-                    "...{}",
-                    self.compile_in(sp.argument.span(), &sp.argument)?
-                )),
+                JSXAttributeItem::SpreadAttribute(sp) => props.push(format!("...{}", self.compile_in(sp.argument.span(), &sp.argument)?)),
                 JSXAttributeItem::Attribute(attr) => {
                     let name = attr_name(attr);
                     let value = match &attr.value {
                         None => "true".to_owned(),
                         Some(JSXAttributeValue::StringLiteral(s)) => json(&s.value),
-                        Some(JSXAttributeValue::ExpressionContainer(c)) => {
-                            match c.expression.as_expression() {
-                                Some(e) => self.compile_in(e.span(), e)?,
-                                None => continue,
-                            }
-                        }
-                        Some(JSXAttributeValue::Element(e)) => {
-                            self.compile_root(JsxNode::Element(e))?
-                        }
-                        Some(JSXAttributeValue::Fragment(f)) => {
-                            self.compile_root(JsxNode::Fragment(f))?
-                        }
+                        Some(JSXAttributeValue::ExpressionContainer(c)) => match c.expression.as_expression() {
+                            Some(e) => self.compile_in(e.span(), e)?,
+                            None => continue,
+                        },
+                        Some(JSXAttributeValue::Element(e)) => self.compile_root(JsxNode::Element(e))?,
+                        Some(JSXAttributeValue::Fragment(f)) => self.compile_root(JsxNode::Fragment(f))?,
                     };
                     props.push(format!("{}: {value}", json(&name)));
                 }
@@ -742,10 +607,7 @@ impl<'s> JsxCompiler<'s> {
                         kids.push(self.compile_in(e.span(), e)?);
                     }
                 }
-                JSXChild::Spread(sp) => kids.push(format!(
-                    "...{}",
-                    self.compile_in(sp.expression.span(), &sp.expression)?
-                )),
+                JSXChild::Spread(sp) => kids.push(format!("...{}", self.compile_in(sp.expression.span(), &sp.expression)?)),
             }
         }
         let tag_expr = match &el.opening_element.name {
@@ -753,15 +615,8 @@ impl<'s> JsxCompiler<'s> {
             _ => tag.to_owned(),
         };
         // A variable holding a tag name (`const Tag = 'a'`) renders an element: it takes the scope class.
-        let scope = self
-            .scope
-            .as_ref()
-            .map_or(String::new(), |sc| format!(", {}", json(sc)));
-        Ok(format!(
-            "__rs_fc({tag_expr}, {{ {} }}, [{}]{scope})",
-            props.join(", "),
-            kids.join(", ")
-        ))
+        let scope = self.scope.as_ref().map_or(String::new(), |sc| format!(", {}", json(sc)));
+        Ok(format!("__rs_fc({tag_expr}, {{ {} }}, [{}]{scope})", props.join(", "), kids.join(", ")))
     }
 
     fn is_functional(&self, el: &JSXElement) -> Option<String> {
@@ -823,17 +678,13 @@ impl<'s> JsxCompiler<'s> {
         Ok(match &el.opening_element.name {
             JSXElementName::Identifier(id) => Some(id.name.to_string()),
             JSXElementName::IdentifierReference(id) => Some(id.name.to_string()),
-            JSXElementName::NamespacedName(n) => {
-                Some(format!("{}:{}", n.namespace.name, n.name.name))
-            }
+            JSXElementName::NamespacedName(n) => Some(format!("{}:{}", n.namespace.name, n.name.name)),
             _ => None,
         })
     }
 
     fn element(&mut self, el: &JSXElement, b: &mut Builder, root: bool) -> Result<(), String> {
-        let tag = self
-            .tag(el)?
-            .ok_or("stencilrs runtime: this JSX element name is not supported yet")?;
+        let tag = self.tag(el)?.ok_or("stencilrs runtime: this JSX element name is not supported yet")?;
         if tag == self.fragment_name {
             return self.children(&el.children, b);
         }
@@ -852,12 +703,7 @@ impl<'s> JsxCompiler<'s> {
                     if attr_name(attr) == "name" {
                         match &attr.value {
                             Some(JSXAttributeValue::StringLiteral(s)) => name = s.value.to_string(),
-                            _ => {
-                                return Err(
-                                    "stencilrs runtime: a <slot> name must be a string literal"
-                                        .into(),
-                                );
-                            }
+                            _ => return Err("stencilrs runtime: a <slot> name must be a string literal".into()),
                         }
                     }
                 }
@@ -870,8 +716,7 @@ impl<'s> JsxCompiler<'s> {
                 self.finish(fb, false)
             };
             b.html.push_str("<!--rs-->");
-            b.parts
-                .push(format!("[{}, {SLOT}, {}]", b.marks, json(&name)));
+            b.parts.push(format!("[{}, {SLOT}, {}]", b.marks, json(&name)));
             b.marks += 1;
             b.values.push(fallback);
             return Ok(());
@@ -908,9 +753,7 @@ impl<'s> JsxCompiler<'s> {
             b.html.push_str(&format!(" class=\"{extra}\""));
         }
         // `<textarea>{value}</textarea>`: the children are one text part of the element.
-        let text_value = if TEXT_ONLY.contains(&tag.as_str())
-            && el.children.iter().any(|c| !matches!(c, JSXChild::Text(_)))
-        {
+        let text_value = if TEXT_ONLY.contains(&tag.as_str()) && el.children.iter().any(|c| !matches!(c, JSXChild::Text(_))) {
             Some(self.text_children(el, &tag)?)
         } else {
             None
@@ -962,28 +805,14 @@ impl<'s> JsxCompiler<'s> {
                         dynamic += 1;
                     }
                 }
-                _ => {
-                    return Err(format!(
-                        "stencilrs runtime: <{tag}> can only hold text and expressions"
-                    ));
-                }
+                _ => return Err(format!("stencilrs runtime: <{tag}> can only hold text and expressions")),
             }
         }
-        Ok(if items.len() == 1 && dynamic == 1 {
-            items.remove(0)
-        } else {
-            format!("[{}]", items.join(", "))
-        })
+        Ok(if items.len() == 1 && dynamic == 1 { items.remove(0) } else { format!("[{}]", items.join(", ")) })
     }
 
     /// Attributes of `<Host>`: all dynamic, bound to the element itself.
-    fn attribute(
-        &mut self,
-        a: &JSXAttributeItem,
-        b: &mut Builder,
-        host: bool,
-        _custom: bool,
-    ) -> Result<(), String> {
+    fn attribute(&mut self, a: &JSXAttributeItem, b: &mut Builder, host: bool, _custom: bool) -> Result<(), String> {
         debug_assert!(host);
         let (ty, name, value) = self.classify(a, true)?;
         if let Some((ty, name, value)) = ty.map(|t| (t, name, value)) {
@@ -996,17 +825,10 @@ impl<'s> JsxCompiler<'s> {
         Ok(())
     }
 
-    fn static_or_part(
-        &mut self,
-        a: &JSXAttributeItem,
-        b: &mut Builder,
-        mark: usize,
-        custom: bool,
-    ) -> Result<(), String> {
+    fn static_or_part(&mut self, a: &JSXAttributeItem, b: &mut Builder, mark: usize, custom: bool) -> Result<(), String> {
         if let JSXAttributeItem::Attribute(attr) = a {
             let name = html_attr_name(&attr_name(attr));
-            let plain =
-                !custom || matches!(name.as_str(), "class" | "id" | "slot" | "style" | "part");
+            let plain = !custom || matches!(name.as_str(), "class" | "id" | "slot" | "style" | "part");
             let simple = !name.chars().any(|c| c.is_ascii_uppercase()) && !name.starts_with("on");
             match &attr.value {
                 None if plain && simple => {
@@ -1018,15 +840,11 @@ impl<'s> JsxCompiler<'s> {
                     let raw = &self.source[s.span.start as usize + 1..s.span.end as usize - 1];
                     if name == "class" {
                         if let Some(extra) = self.pending_class.take() {
-                            b.html.push_str(&format!(
-                                " class=\"{} {extra}\"",
-                                raw.replace('"', "&quot;")
-                            ));
+                            b.html.push_str(&format!(" class=\"{} {extra}\"", raw.replace('"', "&quot;")));
                             return Ok(());
                         }
                     }
-                    b.html
-                        .push_str(&format!(" {name}=\"{}\"", raw.replace('"', "&quot;")));
+                    b.html.push_str(&format!(" {name}=\"{}\"", raw.replace('"', "&quot;")));
                     return Ok(());
                 }
                 _ => {}
@@ -1044,44 +862,27 @@ impl<'s> JsxCompiler<'s> {
     }
 
     /// A dynamic attribute: its part type, name and value expression.
-    fn classify(
-        &mut self,
-        a: &JSXAttributeItem,
-        _custom: bool,
-    ) -> Result<(Option<u8>, Option<String>, String), String> {
+    fn classify(&mut self, a: &JSXAttributeItem, _custom: bool) -> Result<(Option<u8>, Option<String>, String), String> {
         match a {
-            JSXAttributeItem::SpreadAttribute(s) => Ok((
-                Some(SPREAD),
-                None,
-                self.compile_in(s.argument.span(), &s.argument)?,
-            )),
+            JSXAttributeItem::SpreadAttribute(s) => Ok((Some(SPREAD), None, self.compile_in(s.argument.span(), &s.argument)?)),
             JSXAttributeItem::Attribute(attr) => {
                 let name = attr_name(attr);
                 let value = match &attr.value {
                     None => "true".to_owned(),
                     Some(JSXAttributeValue::StringLiteral(s)) => json(&s.value),
-                    Some(JSXAttributeValue::ExpressionContainer(c)) => {
-                        match c.expression.as_expression() {
-                            Some(e) => self.compile_in(e.span(), e)?,
-                            None => return Ok((None, None, String::new())),
-                        }
-                    }
-                    Some(JSXAttributeValue::Element(e)) => {
-                        self.compile_root(JsxNode::Element(e))?
-                    }
-                    Some(JSXAttributeValue::Fragment(f)) => {
-                        self.compile_root(JsxNode::Fragment(f))?
-                    }
+                    Some(JSXAttributeValue::ExpressionContainer(c)) => match c.expression.as_expression() {
+                        Some(e) => self.compile_in(e.span(), e)?,
+                        None => return Ok((None, None, String::new())),
+                    },
+                    Some(JSXAttributeValue::Element(e)) => self.compile_root(JsxNode::Element(e))?,
+                    Some(JSXAttributeValue::Fragment(f)) => self.compile_root(JsxNode::Fragment(f))?,
                 };
                 Ok(match name.as_str() {
                     "key" => (None, None, value),
                     "class" | "className" => (Some(CLASS), None, value),
                     "style" => (Some(STYLE), None, value),
                     "ref" => (Some(REF), None, value),
-                    n if n.len() > 2
-                        && n.starts_with("on")
-                        && (n.as_bytes()[2].is_ascii_uppercase() || n.as_bytes()[2] == b'-') =>
-                    {
+                    n if n.len() > 2 && n.starts_with("on") && (n.as_bytes()[2].is_ascii_uppercase() || n.as_bytes()[2] == b'-') => {
                         (Some(EVENT), Some(n.to_owned()), value)
                     }
                     n => (Some(ATTR), Some(n.to_owned()), value),
@@ -1093,9 +894,7 @@ impl<'s> JsxCompiler<'s> {
     fn children(&mut self, children: &[JSXChild], b: &mut Builder) -> Result<(), String> {
         for child in children {
             match child {
-                JSXChild::Text(t) => b
-                    .html
-                    .push_str(&clean_jsx_text(&t.span.source_text(self.source))),
+                JSXChild::Text(t) => b.html.push_str(&clean_jsx_text(&t.span.source_text(self.source))),
                 JSXChild::Element(el) => {
                     let tag = self.tag(el)?;
                     if tag.as_deref() == Some(self.host_name.as_str()) {
@@ -1105,9 +904,7 @@ impl<'s> JsxCompiler<'s> {
                 }
                 JSXChild::Fragment(f) => self.children(&f.children, b)?,
                 JSXChild::ExpressionContainer(c) => {
-                    let Some(e) = c.expression.as_expression() else {
-                        continue;
-                    };
+                    let Some(e) = c.expression.as_expression() else { continue };
                     let value = self.compile_in(e.span(), e)?;
                     self.hole(b, value);
                 }

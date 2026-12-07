@@ -12,9 +12,9 @@ use std::rc::Rc;
 
 use oxc::ast::ast::{
     ArrowFunctionExpression, Class, Expression, FormalParameters, Function, MethodDefinition,
-    Program, ReturnStatement, Statement, StaticMemberExpression, TSEnumDeclaration,
-    TSEnumMemberName, TSLiteral, TSSignature, TSTupleElement, TSType, TSTypeName,
-    TSTypeOperatorOperator, TSTypeReference, ThisExpression, UnaryOperator,
+    Program, ReturnStatement, StaticMemberExpression, Statement, TSEnumDeclaration, TSEnumMemberName, TSLiteral,
+    TSSignature, TSTupleElement, ThisExpression, TSType, TSTypeName, TSTypeOperatorOperator, TSTypeReference,
+    UnaryOperator,
 };
 use oxc::ast_visit::Visit;
 use oxc::syntax::scope::ScopeFlags;
@@ -56,11 +56,7 @@ pub struct ExportedType {
 
 /// Interfaces of the lib's `Intl` namespace, printed by the checker without the qualifier. Only
 /// those declared in lib.es5.d.ts, so they exist whatever `lib` / `target` the project sets.
-const INTL_INTERFACES: &[&str] = &[
-    "DateTimeFormatOptions",
-    "NumberFormatOptions",
-    "CollatorOptions",
-];
+const INTL_INTERFACES: &[&str] = &["DateTimeFormatOptions", "NumberFormatOptions", "CollatorOptions"];
 
 /// The type names of lib.d.ts the model prints by name (`Promise<T>`, `HTMLElement`). Generic
 /// ones need their arguments written (`CustomEvent` without any prints `CustomEvent<any>`).
@@ -277,8 +273,7 @@ impl<'e, 'a, 'b> TypeEnv<'e, 'a, 'b> {
         let ty = ty?;
         let args = (0..names.len()).map(|i| Ty::new(K::Param(i))).collect();
         let alias_id = self.reg.fresh();
-        self.reg
-            .set_symbol(alias_id, format!("{}::{name}", self.file));
+        self.reg.set_symbol(alias_id, format!("{}::{name}", self.file));
         let alias = Rc::new(Alias {
             name: name.to_owned(),
             args,
@@ -376,11 +371,7 @@ impl<'e, 'a, 'b> TypeEnv<'e, 'a, 'b> {
                 Ok(applied)
             }
             TypeDef::UnionEnum(e) => Ok(Ty::new(K::Enum(e.clone()))),
-            TypeDef::Named {
-                name,
-                defaults,
-                props,
-            } => {
+            TypeDef::Named { name, defaults, props } => {
                 // A type argument left out is its default (`Box` for `Box<T = any>` is `Box<any>`).
                 let mut args = args;
                 if args.len() > defaults.len() {
@@ -1008,8 +999,7 @@ impl<'e, 'a, 'b> TypeEnv<'e, 'a, 'b> {
                     && !self.locals.imports.contains_key("Intl")
                 {
                     let id = self.reg.intern(&format!("lib Intl.{}<>", q.right.name));
-                    self.reg
-                        .set_symbol(id, format!("lib Intl.{}", q.right.name));
+                    self.reg.set_symbol(id, format!("lib Intl.{}", q.right.name));
                     return Ok(Ty::new(K::Ref {
                         name: q.right.name.to_string(),
                         args,
@@ -1176,8 +1166,7 @@ impl RefNames {
         found.visit_ts_type(written);
         let allocator = oxc::allocator::Allocator::default();
         let source = format!("type T = {text};");
-        let parsed =
-            oxc::parser::Parser::new(&allocator, &source, oxc::span::SourceType::ts()).parse();
+        let parsed = oxc::parser::Parser::new(&allocator, &source, oxc::span::SourceType::ts()).parse();
         let mut names = RefNames::default();
         match parsed.program.body.first() {
             Some(Statement::TSTypeAliasDeclaration(alias)) if parsed.diagnostics.is_empty() => {
@@ -1228,25 +1217,14 @@ fn shape_of_literal(it: &oxc::ast::ast::TSTypeLiteral) -> Option<String> {
     for m in &it.members {
         // The checker lists call signatures, construct signatures, index signatures, then properties.
         let (r, key) = match m {
-            TSSignature::TSCallSignatureDeclaration(c)
-                if c.type_parameters.is_none() && c.this_param.is_none() =>
-            {
+            TSSignature::TSCallSignatureDeclaration(c) if c.type_parameters.is_none() && c.this_param.is_none() => {
                 (0, format!("({})", param_names(&c.params)?))
             }
             TSSignature::TSConstructSignatureDeclaration(_) => return None,
             TSSignature::TSIndexSignature(_) => (2, "[]".to_owned()),
             TSSignature::TSPropertySignature(p) if !p.computed => (3, property_key_name(&p.key)?),
-            TSSignature::TSMethodSignature(p)
-                if !p.computed && p.type_parameters.is_none() && p.this_param.is_none() =>
-            {
-                (
-                    3,
-                    format!(
-                        "{}({})",
-                        property_key_name(&p.key)?,
-                        param_names(&p.params)?
-                    ),
-                )
+            TSSignature::TSMethodSignature(p) if !p.computed && p.type_parameters.is_none() && p.this_param.is_none() => {
+                (3, format!("{}({})", property_key_name(&p.key)?, param_names(&p.params)?))
             }
             _ => return None,
         };
@@ -1269,9 +1247,7 @@ fn param_names(params: &FormalParameters) -> Option<String> {
     }
     if let Some(rest) = &params.rest {
         match &rest.rest.argument {
-            oxc::ast::ast::BindingPattern::BindingIdentifier(id) => {
-                names.push(format!("...{}", id.name))
-            }
+            oxc::ast::ast::BindingPattern::BindingIdentifier(id) => names.push(format!("...{}", id.name)),
             _ => return None,
         }
     }
@@ -1941,10 +1917,7 @@ struct ThisUses {
 impl<'a> Visit<'a> for ThisUses {
     fn visit_static_member_expression(&mut self, it: &StaticMemberExpression<'a>) {
         if matches!(it.object, Expression::ThisExpression(_)) {
-            *self
-                .members
-                .entry(it.property.name.to_string())
-                .or_default() += 1;
+            *self.members.entry(it.property.name.to_string()).or_default() += 1;
         } else {
             oxc::ast_visit::walk::walk_static_member_expression(self, it);
         }
@@ -2286,8 +2259,7 @@ fn locals_of_calls(
             let TSType::TSTypeReference(r) = ret else {
                 continue;
             };
-            let (TSTypeName::IdentifierReference(id), Some(args)) =
-                (&r.type_name, &r.type_arguments)
+            let (TSTypeName::IdentifierReference(id), Some(args)) = (&r.type_name, &r.type_arguments)
             else {
                 continue;
             };
@@ -2377,13 +2349,7 @@ fn options_of(env: &TypeEnv, node: &TSType) -> Option<rustc_hash::FxHashSet<Stri
 /// Whether `var` is bound once in `func` and every mention of it is one that cannot change the
 /// type it has where it is returned (`boolean`: `if (var)` with nothing that can jump, and
 /// `return var`) or read a property of (otherwise: `var.p`, `var === true`, `typeof var === 's'`).
-fn uses_are_understood(
-    env: &TypeEnv,
-    class: &str,
-    func: &Function,
-    var: &str,
-    boolean: bool,
-) -> bool {
+fn uses_are_understood(env: &TypeEnv, class: &str, func: &Function, var: &str, boolean: bool) -> bool {
     struct Uses<'e, 'a, 'b, 'v> {
         env: &'e TypeEnv<'e, 'a, 'b>,
         class: &'v str,
@@ -2489,9 +2455,7 @@ fn uses_are_understood(
             oxc::ast_visit::walk::walk_return_statement(self, it);
         }
         fn visit_static_member_expression(&mut self, it: &StaticMemberExpression<'c>) {
-            if !self.boolean
-                && matches!(&it.object, Expression::Identifier(i) if i.name == self.var)
-            {
+            if !self.boolean && matches!(&it.object, Expression::Identifier(i) if i.name == self.var) {
                 self.understood += 1;
             }
             oxc::ast_visit::walk::walk_static_member_expression(self, it);
@@ -2505,8 +2469,7 @@ fn uses_are_understood(
                 )
             {
                 let var = self.var;
-                let is_var =
-                    |e: &Expression| matches!(e, Expression::Identifier(i) if i.name == var);
+                let is_var = |e: &Expression| matches!(e, Expression::Identifier(i) if i.name == var);
                 let is_typeof = |e: &Expression| {
                     matches!(e, Expression::UnaryExpression(u)
                         if matches!(u.operator, UnaryOperator::Typeof) && is_var(&u.argument))
@@ -2639,11 +2602,7 @@ fn method_type_in_scope(
             ty
         };
         let type_text = check(&ty)?;
-        let text = if adds_to_void {
-            type_text.clone()
-        } else {
-            text
-        };
+        let text = if adds_to_void { type_text.clone() } else { text };
         parameters.push(MethodParameter {
             name: name.to_string(),
             type_text,
@@ -2703,10 +2662,7 @@ fn method_type_in_scope(
     // printed, not what was written) before those of the whole method.
     let mut names = RefNames::default();
     if func.return_type.is_some() {
-        names = RefNames::of_printed(
-            &printed_return,
-            &func.return_type.as_ref().unwrap().type_annotation,
-        )?;
+        names = RefNames::of_printed(&printed_return, &func.return_type.as_ref().unwrap().type_annotation)?;
     } else if !inferred_names.is_empty() {
         // The inferred return type is a type node of its own, built from the type.
         names.names.append(&mut inferred_names);

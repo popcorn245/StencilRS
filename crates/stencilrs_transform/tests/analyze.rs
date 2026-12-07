@@ -251,16 +251,10 @@ fn imported_constants_resolve_in_build_accurate_mode() {
 
     let built = analyze_with(src, &file, true, false);
     // `VALUE + 'X'` has type `string`, not a literal: the only diagnostic.
-    let messages: Vec<_> = built
-        .diagnostics
-        .iter()
-        .map(|d| d.message.as_str())
-        .collect();
+    let messages: Vec<_> = built.diagnostics.iter().map(|d| d.message.as_str()).collect();
     assert_eq!(
         messages,
-        [
-            "The computed name `[VALUE + 'X']` of this @Prop() can't be resolved at compile time. Use a `const` string or enum member."
-        ]
+        ["The computed name `[VALUE + 'X']` of this @Prop() can't be resolved at compile time. Use a `const` string or enum member."]
     );
     let c = &built.components[0];
     let watched: Vec<_> = c.watchers.iter().map(|w| w.prop_name.as_str()).collect();
@@ -535,9 +529,7 @@ fn an_undecidable_union_with_the_option_on_does_not_carry_the_hint() {
         .collect();
     assert_eq!(
         messages,
-        [
-            "stencilrs: the type of method `enumAndObject` (a union whose member order the `stableTypeOrdering` comparator cannot decide) is not ported yet."
-        ]
+        ["stencilrs: the type of method `enumAndObject` (a union whose member order the `stableTypeOrdering` comparator cannot decide) is not ported yet."]
     );
     assert!(!messages[0].contains("Add \"stableTypeOrdering\""));
     std::fs::remove_dir_all(&dir).ok();
