@@ -255,8 +255,8 @@ await Promise.all(
       }
       for (const t of Object.keys(ref.states)) if (!(t in rt.states)) r.undefinedTags.push(`${t} (absent from the rt page)`);
       // errors the runtime build has that the reference does not
-      // (the build directory in the script URL, /ref/ or /rt/, is not part of the message)
-      const bare = (e) => e.replace(/ \(\/(?:ref|rt)\//, ' (/');
+      // (the script URL is not part of the message: builds name and group their chunks differently)
+      const bare = (e) => e.replace(/ \(\/(?:ref|rt)\/[^)]*\)$/, '');
       r.newErrors = r.rtErrors.filter((e) => !r.refErrors.map(bare).includes(bare(e)));
       r.bad = (r.diffPct ?? 100) > maxDiff || r.struct > maxStruct || r.newErrors.length > 0 || r.undefinedTags.length > 0 || r.notHydrated.length > 0;
       results.push(r);
