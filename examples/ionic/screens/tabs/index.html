@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Tabs app</title>
+  <!--IONIC-->
+</head>
+<body>
+  <ion-app>
+    <ion-tabs>
+      <ion-tab tab="home"><ion-nav id="home-nav"></ion-nav></ion-tab>
+      <ion-tab tab="search">
+        <ion-header><ion-toolbar><ion-title>Search</ion-title></ion-toolbar></ion-header>
+        <ion-content class="ion-padding"><h2 id="search-page">Search tab</h2><p>Nothing to see here.</p></ion-content>
+      </ion-tab>
+      <ion-tab tab="about">
+        <ion-header><ion-toolbar color="primary"><ion-title>About</ion-title></ion-toolbar></ion-header>
+        <ion-content class="ion-padding"><h2 id="about-page">About tab</h2><p>Tabs on the stencilrs runtime.</p></ion-content>
+      </ion-tab>
+      <ion-tab-bar slot="bottom" id="bar">
+        <ion-tab-button tab="home"><ion-icon id="i-home"></ion-icon><ion-label>Home</ion-label><ion-badge color="danger">3</ion-badge></ion-tab-button>
+        <ion-tab-button tab="search"><ion-icon id="i-search"></ion-icon><ion-label>Search</ion-label></ion-tab-button>
+        <ion-tab-button tab="about"><ion-icon id="i-info"></ion-icon><ion-label>About</ion-label></ion-tab-button>
+      </ion-tab-bar>
+    </ion-tabs>
+  </ion-app>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
