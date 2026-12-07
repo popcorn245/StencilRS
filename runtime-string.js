@@ -186,8 +186,9 @@ const REF = new Proxy(
 const tags = new Map(); // tag -> class
 const cssText = (style) => (Array.isArray(style) ? style.map(cssText).join('') : typeof style === 'function' ? style() : style) || '';
 // Written as is, so the renderer's placeholder characters (U+0001..U+0008) cannot be in it.
-const cssOf = (style) => {
-  const css = cssText(style);
+const cssOf = (style, tag, id, scoped) => {
+  let css = cssText(style);
+  if (scoped && id !== tag) css = css.split(`sc-${id}`).join(`sc-${tag}`);
   if (/[\u0000-\u0008]/.test(css)) fallback('a control character in a style');
   return css;
 };
@@ -1104,13 +1105,21 @@ const renderComponent = (host) => {
   const shadow = !!meta.shadow;
   let rc = root;
   const styles = [];
+  // `style` is one style, or `{ $, ios, md }` for a component with style modes: the host's mode picks (`$` otherwise), as the client does.
+  let style = meta.style, sid = meta.tag;
+  if (style && typeof style === 'object' && !Array.isArray(style)) {
+    const m = getMode(host);
+    if (m && style[m]) (style = style[m]), (sid += `-${m}`);
+    else style = style.$;
+  }
+  const styleTag = () => `<style sty-id="${sid}">${cssOf(style, meta.tag, sid, meta.scoped)}</style>`;
   if (shadow) {
     rc = { styles, done: new Set() };
-    if (meta.style) styles.push(`<style sty-id="${meta.tag}">${cssOf(meta.style)}</style>`);
+    if (style) styles.push(styleTag());
   } else {
-    if (meta.style && !root.done.has(C)) {
-      root.done.add(C);
-      root.styles.unshift(`<style sty-id="${meta.tag}">${cssOf(meta.style)}</style>`);
+    if (style && !root.done.has(sid)) {
+      root.done.add(sid);
+      root.styles.unshift(styleTag());
     }
     if (meta.scoped) host.__ops.push(['c', `sc-${meta.tag}-h`]);
   }

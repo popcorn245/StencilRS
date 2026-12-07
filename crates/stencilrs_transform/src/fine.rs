@@ -294,25 +294,37 @@ pub fn generate(
                 None => format!("[{}, {}]", json(&l.name), json(&l.method)),
             })
             .collect();
-        let mut style_parts = Vec::new();
-        for style in styles_of(cmp).iter().filter(|s| s.mode == "$") {
+        // The plugin's style modules export `() => css`; the runtime calls what it gets. One style (the
+        // mode-less `$`) is a list; with modes it is `{ $, ios, md }` and the element's mode picks (runtime `styleOf`).
+        let mut by_mode: Vec<(String, Vec<String>)> = Vec::new();
+        for style in styles_of(cmp) {
+            let mut parts = Vec::new();
             for (i, url) in style.urls.iter().enumerate() {
                 let ident = format!("__rs_{}{i}", style.identifier);
                 style_imports.push(format!(
                     "import {ident} from {};",
                     json(&style_import_path(&opts.file, url, cmp, &style.mode))
                 ));
-                style_parts.push(ident);
+                parts.push(ident);
             }
             if let Some(css) = &style.inline {
-                style_parts.push(json(css));
+                parts.push(json(css));
+            }
+            if !parts.is_empty() {
+                by_mode.push((style.mode, parts));
             }
         }
-        // The plugin's style modules export `() => css`; the runtime calls what it gets.
-        let style = if style_parts.is_empty() {
-            "null".to_owned()
-        } else {
-            format!("[{}]", style_parts.join(", "))
+        let style = match by_mode.as_slice() {
+            [] => "null".to_owned(),
+            [(mode, parts)] if mode == "$" => format!("[{}]", parts.join(", ")),
+            _ => format!(
+                "{{ {} }}",
+                by_mode
+                    .iter()
+                    .map(|(mode, parts)| format!("{}: [{}]", json(mode), parts.join(", ")))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
         };
         let delegates = cmp
             .options

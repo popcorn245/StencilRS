@@ -4,7 +4,7 @@ import { __hot, define } from './runtime.js';
 
 /** Live instances per tag. */
 const live = new Map();
-const { sheets } = __hot({
+const { sheets, cssOf } = __hot({
   track(el) {
     const tag = el.constructor.__meta?.tag;
     if (!tag) return;
@@ -38,20 +38,25 @@ const { sheets } = __hot({
 // but the class's style, which the next render of a new instance reads.
 const importMetaHot = import.meta.hot;
 if (importMetaHot) {
-  importMetaHot.on('stencil:hmr-style', ({ tagName, css }) => {
+  importMetaHot.on('stencil:hmr-style', ({ tagName, mode, css }) => {
     const Cstr = customElements.get(tagName);
     if (!Cstr?.__meta) return location.reload();
-    Cstr.__meta.style = css;
+    const m = mode && mode !== '$' ? mode : '$';
+    const id = m === '$' ? tagName : `${tagName}-${m}`;
+    const style = Cstr.__meta.style;
+    // A component with style modes keeps an object of them; one style is replaced whole.
+    if (style && typeof style === 'object' && !Array.isArray(style)) style[m] = css;
+    else Cstr.__meta.style = css;
     let done = false;
-    const sheet = sheets.get(Cstr);
+    const sheet = sheets.get(Cstr)?.[id];
     if (sheet) {
-      sheet.replaceSync(css);
+      sheet.replaceSync(cssOf(Cstr, css, id));
       done = true;
     }
     for (const el of document.querySelectorAll(tagName)) {
       for (const root of [el.shadowRoot, el.getRootNode()]) {
-        for (const st of root?.querySelectorAll?.(`style[sty-id="${tagName}"]`) ?? []) {
-          st.textContent = css;
+        for (const st of root?.querySelectorAll?.(`style[sty-id="${id}"]`) ?? []) {
+          st.textContent = cssOf(Cstr, css, id);
           done = true;
         }
       }
