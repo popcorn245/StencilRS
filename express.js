@@ -42,7 +42,7 @@ const loadHydrate = async (hydrate) => {
 // annotated for relocation, which an island that is a direct child of such a component has to carry (express-islands.js, `splitIslands`).
 const mayBeScoped = (options) => options.serializeShadowRoot === 'scoped' || options.serializeShadowRoot === false || (options.serializeShadowRoot !== null && typeof options.serializeShadowRoot === 'object');
 
-const SHADOW_STYLE_KEYS = ['base', 'max', 'dir', 'store', 'minUses', 'preload'];
+const SHADOW_STYLE_KEYS = ['base', 'max', 'dir', 'manifest', 'store', 'minUses', 'preload'];
 const SHEETS_LOCAL = Symbol.for('stencilrs.shadowStyleSheets');
 const PRELOAD_LINKS = 16; // most sheets a `Link` header lists: a header of a few hundred bytes is what proxies accept
 

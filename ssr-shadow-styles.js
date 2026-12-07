@@ -18,7 +18,7 @@
 // on worker threads (a store is not something a render option can carry there), and the island, streaming and render-cache paths all
 // work on the strings that come back. The pass is a few `indexOf` scans (about 1 ms for a 1 MB page, docs/shadow-style-links.md).
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 
 /** What `stencilEngine({ shadowStyleLinks: true })` uses: `minUses` 3 (a sheet that starts fewer roots stays inline), `max` 5000 sheets. */
 export const SHADOW_STYLE_DEFAULTS = { base: '/c/', max: 5000, minUses: 3 };
@@ -39,17 +39,36 @@ const OPEN = '<template shadowrootmode="';
 const STYLE_OPEN = '<style sty-id="';
 const STYLE_CLOSE = '</style>';
 
+// The sheets of a build manifest as a Map (file -> css); empty without one.
+const loadManifest = (manifest) => {
+  const out = new Map();
+  if (manifest === undefined) return out;
+  let root = '.';
+  if (typeof manifest === 'string') {
+    root = dirname(resolve(manifest));
+    manifest = JSON.parse(readFileSync(manifest, 'utf8'));
+  }
+  if (manifest?.version !== 1 || !Array.isArray(manifest.sheets)) throw new TypeError('createShadowStyleStore: `manifest` is not a shadow style manifest (version 1)');
+  for (const { file, css } of manifest.sheets) {
+    if (!SAFE_FILE.test(file)) throw new TypeError(`createShadowStyleStore: unsafe file name in the manifest: ${file}`);
+    out.set(file, css ?? readFileSync(join(root, file), 'utf8'));
+  }
+  return out;
+};
+
 /**
  * @param {{ base?: string, max?: number, dir?: string }} [options] `base`: URL prefix of the sheets (default `/c/`).
  * `max`: most sheets kept in memory (default 5000). Every render that uses a sheet marks it recently used, and the least recently used goes first.
  * `dir`: also write each new sheet to this directory and serve from it what memory no longer has, so a sheet outlives eviction, a restart, and (on a shared volume) another instance
+ * `manifest`: the build's sheets (`emitShadowStyles`, docs/shadow-style-links.md): a path to `manifest.json` (the files are read from beside it), or the parsed manifest with `css` in each entry. Loaded once, never evicted, never written: a render that uses one costs no write
  */
-export const createShadowStyleStore = ({ base = SHADOW_STYLE_DEFAULTS.base, max = SHADOW_STYLE_DEFAULTS.max, dir } = {}) => {
+export const createShadowStyleStore = ({ base = SHADOW_STYLE_DEFAULTS.base, max = SHADOW_STYLE_DEFAULTS.max, dir, manifest } = {}) => {
   if (!base.startsWith('/') || !base.endsWith('/')) throw new TypeError('createShadowStyleStore: `base` must start and end with "/"');
   if (!(max >= 1)) throw new TypeError('createShadowStyleStore: `max` must be at least 1');
   const sheets = new Map(); // file name -> css, least recently used first
   const memo = new Map(); // sty-id -> { css, file }: the last sheet of each id, so a repeat costs a string compare, not a hash
   const counts = { evictions: 0, written: 0, restored: 0, writeErrors: 0 };
+  const built = loadManifest(manifest); // file name -> css of the build's sheets
   if (dir) mkdirSync(dir, { recursive: true });
   const persist = (file, css) => {
     if (!dir) return;
@@ -76,6 +95,7 @@ export const createShadowStyleStore = ({ base = SHADOW_STYLE_DEFAULTS.base, max 
       file = `${SAFE_ID.test(id) ? id : 'x'}.${hash(css)}.css`;
       memo.set(id, { css, file });
     }
+    if (built.has(file)) return file; // emitted at build time: already served, nothing to learn or write
     if (sheets.has(file)) {
       sheets.delete(file); // re-insert: most recent last
       sheets.set(file, css);
@@ -87,7 +107,7 @@ export const createShadowStyleStore = ({ base = SHADOW_STYLE_DEFAULTS.base, max 
   };
   /** The css of a file: from memory, else from `dir`. */
   const get = (file) => {
-    const css = sheets.get(file);
+    const css = built.get(file) ?? sheets.get(file);
     if (css !== undefined || !dir || !SAFE_FILE.test(file)) return css;
     try {
       const text = readFileSync(join(dir, file), 'utf8');
@@ -110,7 +130,7 @@ export const createShadowStyleStore = ({ base = SHADOW_STYLE_DEFAULTS.base, max 
     if (css === undefined) return next ? next() : res.writeHead(404).end();
     res.writeHead(200, { 'content-type': 'text/css; charset=utf-8', 'cache-control': 'public, max-age=31536000, immutable' }).end(css);
   };
-  return { base, sheets, add, get, middleware, stats: () => ({ sheets: sheets.size, max, ...counts }) };
+  return { base, sheets, add, get, middleware, stats: () => ({ sheets: sheets.size, built: built.size, max, ...counts }) };
 };
 
 /**
