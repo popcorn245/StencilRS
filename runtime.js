@@ -48,12 +48,13 @@ const SVG_NS = 'http://www.w3.org/2000/svg';
  * `host` lists the parts bound to the host element (`<Host>` attributes), which come first in
  * the values.
  */
-export const template = (html, parts, svg = false, host = null) => ({ html, parts, svg, host, el: null, marks: 0 });
+export const template = (html, parts = [], svg = false, host = null) => ({ html, parts, svg, host, el: null, marks: 0 });
 
 /** A template and the values of its parts: what compiled JSX evaluates to. */
 export const t = (tmpl, v, k) => ({ $t: tmpl, v, k });
 
 const prepare = (tmpl) => {
+  globalThis.$rsLazy?.(tmpl.html); // a `lazy` build (lazy-client.js): loads the tags this template writes that are not there yet
   if (F_RESUME && pending.size) for (const tag of pending.keys()) if (tmpl.html.includes(`<${tag}`)) ensureDefined(tag);
   const te = document.createElement('template');
   te.innerHTML = tmpl.svg ? `<svg>${tmpl.html}</svg>` : tmpl.html;
@@ -564,11 +565,13 @@ function setH(v) {
     const svg = v.tag === 'svg' || (!!parent && parent.namespaceURI === SVG_NS && parent.localName !== 'foreignObject');
     const adopt = adopting(this.host);
     if (F_RESUME && pending.size) ensureDefined(v.tag);
+    globalThis.$rsLazy?.(v.tag);
     const el = claim(this.host, v.tag, () => (svg ? document.createElementNS(SVG_NS, v.tag) : document.createElement(v.tag)));
     const marker = claim(this.host, 8, () => el.appendChild(document.createComment('')));
     // Its props may hold handlers and refs, which the client must run.
     if (SERVER && this.host) this.host.__live = (this.host.__live | 0) + 1;
     this.hel = el;
+    this.hsc = null;
     this.htag = v.tag;
     this.hprops = new SpreadPart(el, svg);
     this.hkids = new NodePart(marker, this.host);
@@ -576,7 +579,10 @@ function setH(v) {
   }
   this.hprops.set(v.props);
   const sc = v.sc && ((this.host && scopeOf(this.host)) || v.sc);
-  if (sc && !this.hel.classList.contains(sc)) this.hel.classList.add(sc);
+  if (sc && this.hsc !== sc) {
+    this.hsc = sc;
+    if (!this.hel.classList.contains(sc)) this.hel.classList.add(sc);
+  }
   this.hkids.set(v.children);
 }
 
@@ -742,14 +748,18 @@ class EventPart {
   }
 }
 
+const addClasses = (s, v) => {
+  if (v.indexOf(' ') < 0 && v.indexOf('\n') < 0 && v.indexOf('\t') < 0) {
+    if (v) s.add(v); // one name, the usual key of a class map
+    return;
+  }
+  for (const c of v.split(/\s+/)) if (c) s.add(c);
+};
 const classSet = (v) => {
   const s = new Set();
   if (!v) return s;
-  if (typeof v === 'string') {
-    for (const c of v.split(/\s+/)) if (c) s.add(c);
-  } else {
-    for (const k in v) if (v[k]) for (const c of k.split(/\s+/)) if (c) s.add(c);
-  }
+  if (typeof v === 'string') addClasses(s, v);
+  else for (const k in v) if (v[k]) addClasses(s, k);
   return s;
 };
 
@@ -915,7 +925,11 @@ const styleOf = (el, meta) => {
 };
 const sheetFor = (Cstr, style, id) => {
   const all = sheets.get(Cstr) || sheets.set(Cstr, {}).get(Cstr);
-  if (!all[id]) (all[id] = new CSSStyleSheet()).replaceSync(cssText(style));
+  if (!all[id]) {
+    const sheet = (all[id] = new CSSStyleSheet());
+    sheet.replaceSync(cssText(style));
+    sheet.$a = [sheet]; // what every instance's `adoptedStyleSheets` is set to (the setter copies it)
+  }
   return all[id];
 };
 
@@ -923,7 +937,7 @@ const sheetFor = (Cstr, style, id) => {
 const canAdopt = !SERVER && typeof CSSStyleSheet === 'function' && 'replaceSync' in CSSStyleSheet.prototype && typeof ShadowRoot === 'function' && 'adoptedStyleSheets' in ShadowRoot.prototype;
 const shadowStyle = (root, Cstr, [style, id]) => {
   if (!style) return;
-  if (canAdopt) root.adoptedStyleSheets = [sheetFor(Cstr, style, id)];
+  if (canAdopt) root.adoptedStyleSheets = sheetFor(Cstr, style, id).$a;
   else {
     const el = Object.assign(document.createElement('style'), { textContent: cssText(style) });
     el.setAttribute('sty-id', id);
@@ -1471,16 +1485,17 @@ class Light extends HTMLElement {
 export class Base extends (F_LIGHT ? Light : HTMLElement) {
   constructor() {
     super();
+    // Properties set on the element before it was upgraded would shadow the accessors; a fresh element (the usual case) has none.
+    const own = Object.getOwnPropertyNames(this).length !== 0;
     this.__f = 0;
     this.__v = new Map();
     this.__root = null;
     this.__host = null;
     this.__seq = 0;
     this.__ps = undefined;
-    // Properties set on the element before it was upgraded would shadow the accessors.
     const meta = this.constructor.__meta;
     let early = null;
-    for (const name of meta.names) {
+    if (own) for (const name of meta.names) {
       if (Object.prototype.hasOwnProperty.call(this, name)) {
         (early ||= []).push([name, this[name]]);
         delete this[name];
@@ -1853,6 +1868,16 @@ export const forceUpdate = (el) => {
  * `{ name: [method...] }`, `listeners` `[[event, method, target?]]`.
  */
 export const define = (Cstr, meta, register = true) => {
+  // `define` accepts the compiler's compact meta: `flags` (1 scoped, 2 shadow, 4 delegatesFocus, 8 no `<slot>` in its JSX)
+  // and a bare number as a member whose attribute is its dashed name; every other field may be missing.
+  const f = meta.flags | 0;
+  if (meta.flags !== undefined) {
+    meta.scoped = !!(f & 1);
+    meta.shadow = !!(f & 2);
+    meta.delegatesFocus = !!(f & 4);
+  }
+  const members = (meta.members ||= {});
+  for (const k in members) if (typeof members[k] === 'number') members[k] = [members[k], members[k] & PROP ? k.replace(/[A-Z0-9]/g, '-$&').toLowerCase() : undefined];
   const existing = register ? customElements.get(meta.tag) : undefined;
   // A tag can't be defined twice: in dev the new class moves onto the registered one.
   if (existing && existing !== Cstr && existing.__meta) return F_HOT && hot ? hot.swap(existing, Cstr, meta) : undefined;
@@ -1919,6 +1944,7 @@ export const define = (Cstr, meta, register = true) => {
       delete proto[cb];
     }
   }
+  if (F_LIGHT && f & 8) Object.defineProperty(Cstr, '__slot', { value: false });
   Object.defineProperty(Cstr, '__meta', { value: meta });
   Object.defineProperty(Cstr, 'observedAttributes', { value: Object.keys(meta.attrs) });
   if (register && !existing && !(F_RESUME && deferDefine(Cstr, meta.tag, meta))) customElements.define(meta.tag, Cstr);

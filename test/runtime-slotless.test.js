@@ -14,10 +14,12 @@ const strip = (html) => html.replace(/<!--\^[^>]*-->/g, '').replace(/ r:[nesl](=
 const KIDS = 'Hello <b>bold</b> <i slot="x">it</i>';
 
 const compiled = compiledSources('/runtime.js');
-test('compiler: __slot reflects the class JSX', () => {
-  assert.match(compiled['ssr-plain'], /static get __slot\(\) \{\s*return false;\s*\}/);
-  assert.match(compiled['ssr-bare'], /static get __slot\(\) \{\s*return false;\s*\}/);
-  assert.match(compiled['ssr-card'], /static get __slot\(\) \{\s*return true;\s*\}/);
+test('compiler: the no-slot flag (8) in the define meta reflects the class JSX', () => {
+  const flags = (tag) => Number(compiled[tag].match(/__rs_define\(\w+, \{[^}]*?\bflags: (\d+)/)?.[1] ?? 0);
+  assert.equal(flags('ssr-plain') & 8, 8);
+  assert.equal(flags('ssr-bare') & 8, 8);
+  assert.equal(flags('ssr-card') & 8, 0);
+  assert.doesNotMatch(compiled['ssr-card'], /__slot/);
 });
 
 test('server: a slotless light component keeps its text and element children visible', async () => {
