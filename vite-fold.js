@@ -170,7 +170,7 @@ function packageInfo(name, fromDir) {
  * The scanner of a plugin instance. Its cache (per source file: the file's and its dependencies' `<mtime ns>:<size>` stamps) lives as
  * long as the instance, so a watch rebuild reads again only what changed.
  */
-export function createFoldScanner({ resolveImports = true, compileOptions = null } = {}) {
+export function createFoldScanner({ resolveImports = true, compileOptions = null, transpile = transpileAsync } = {}) {
   const cache = new Map(); // file -> entry
   const packages = new Map(); // `${dir}|${name}` -> real folder | null
   const resolvedCache = new Map(); // `${dir}|${specifier}` -> the source file the bundler resolved it to (see `scan`)
@@ -189,7 +189,7 @@ export function createFoldScanner({ resolveImports = true, compileOptions = null
   const compile = (file, source, who) => {
     let c = compiled.get(file);
     if (!c || c.source !== source) {
-      c = { source, promise: transpileAsync(source, transpileOptions(file, source)), asked: new Set() };
+      c = { source, promise: transpile(source, transpileOptions(file, source)), asked: new Set() };
       compiled.set(file, c);
     }
     c.asked.add(who);

@@ -213,6 +213,12 @@ stencilrs({ watchIgnore: false }); // watch everything, as before
 stencilrs({ watchIgnore: ['www', 'dist', 'components'] }); // replace the list (folders under the root)
 ```
 
+## Persistent transform cache (`transformCache`, opt-in)
+
+`stencilrs({ transformCache: true })` (or `{ dir }`) keeps the Rust transform's output under Vite's `cacheDir` (`stencilrs-transform/`, one file per component and option set). An entry is keyed by `buildId`, the exact transform options and the file path relative to the root (so a moved checkout still hits), and is used only while the source and the content hash of every file in the result's `deps` (imported modules, tsconfigs, a missing file) are unchanged; mtimes are not used. Output is byte-identical with and without it (checked on the Ionic build).
+
+It is **off by default** because it does not pay on Ionic: the native compile of 95 components runs in parallel in about 25-45 ms, while a warm hit (read and parse the entries, stat and hash about 170 dependencies) takes about 90-150 ms (12 interleaved runs, under load), and a warm `vite build` was not faster (median 1085 ms with it vs 953 ms without, 7 interleaved pairs). It can help on a project whose transforms are much slower than Ionic's.
+
 ## First crawl after the page (`deferWatch`)
 
 The watcher's first crawl of the project root (one `readdir` and `stat` per entry: 811 on the Ionic

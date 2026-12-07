@@ -39,6 +39,7 @@ import { generateTypes } from './vite-types.js';
 import { createTypecheck, formatFailure } from './vite-typecheck.js';
 import { STENCIL_CSS_PREFIX, createCssPipeline, parseStencilCssId, resolveStencilCss } from './vite-css.js';
 import { createUnionOrderHint } from './vite-hint.js';
+import { createTransformCache } from './vite-cache.js';
 import { createFileFilter, createProject } from './vite-project.js';
 import { bundledAppData, createFoldScanner, defaultBuildFlags, entryFilesOf, foldBuildReads, foldFlagsForBuild, foldRuntimeFlagsOption, foldedAppDataModule, unscannedRuntimeUsers } from './vite-fold.js';
 import { readCollections } from './ssr-collection.js';
@@ -269,7 +270,7 @@ const SPEC_PAGE_OPTIONS = {
  *   single-file transpileSync (and so @stencil/unplugin) produces.
  */
 export function stencilrs(options = {}) {
-  const { signals = false, fallback = true, watchIgnore = DEFAULT_WATCH_IGNORE, deferWatch = true, verbose = false, dts = false, resolveImports = true, componentExport = 'customelement', buildFlags = {}, foldRuntimeFlags: foldOption, hydrateClient: hydrateClientOption = false, css: cssOptions = {}, typecheck = false, runtime = 'stencil', runtimeFeatures: runtimeFeaturesOption, stringRenderer = false, ...stencilOptions } = options;
+  const { signals = false, fallback = true, watchIgnore = DEFAULT_WATCH_IGNORE, deferWatch = true, verbose = false, dts = false, resolveImports = true, componentExport = 'customelement', buildFlags = {}, foldRuntimeFlags: foldOption, transformCache: transformCacheOption, hydrateClient: hydrateClientOption = false, css: cssOptions = {}, typecheck = false, runtime = 'stencil', runtimeFeatures: runtimeFeaturesOption, stringRenderer = false, ...stencilOptions } = options;
   if (componentExport !== 'customelement' && componentExport !== 'ssr') {
     throw new Error(`[stencilrs] componentExport must be 'customelement' or 'ssr', got ${JSON.stringify(componentExport)}`);
   }
@@ -313,6 +314,8 @@ export function stencilrs(options = {}) {
   let stringBuild = null;
   // `foldRuntimeFlags` (vite-fold.js): on by default for a production client build, `false` opts out, `{ dirs }` the folders (relative to the Vite root, default `src`).
   const { enabled: foldRuntimeFlags, dirs: foldDirs } = foldRuntimeFlagsOption(foldOption);
+  // `transformCache` (vite-cache.js): the Rust transform's output kept on disk between runs. Opt-in (`true`, or `{ dir }` to move it): on Ionic a warm hit costs more than the parallel native compile it skips (PR #236).
+  let transpileCached = transpileAsync;
   let foldScanner = null; // made in `configResolved`, once the options of `transform` are known
   const transpileOptionsOf = (code, file) => ({ file, resolveImports, componentExport, useDefineForClassFields, ...(specPage ? SPEC_PAGE_OPTIONS : {}), ...jsxFor(code, tsconfigJsx) });
   let foldScanned = new Set();
@@ -644,7 +647,12 @@ export function stencilrs(options = {}) {
       // TypeScript's own default, at the ES2022 target Stencil v5 emits: on.
       useDefineForClassFields = readTsconfigOptions(root).useDefineForClassFields !== false;
       // The scan compiles a component with the very options `transform` uses, and shares the result with it (vite-fold.js `compile`).
-      foldScanner = foldRuntimeFlags && isBuild ? createFoldScanner({ resolveImports, compileOptions: (source, file) => transpileOptionsOf(source, file) }) : null;
+      transpileCached = transpileAsync;
+      if (transformCacheOption) {
+        const dir = transformCacheOption?.dir ? resolve(root, transformCacheOption.dir) : join(cacheDir, 'stencilrs-transform');
+        transpileCached = createTransformCache({ dir, root, buildId, transpile: transpileAsync });
+      }
+      foldScanner = foldRuntimeFlags && isBuild ? createFoldScanner({ resolveImports, compileOptions: (source, file) => transpileOptionsOf(source, file), transpile: transpileCached }) : null;
     },
 
     configureServer(server) {
@@ -819,7 +827,7 @@ export function stencilrs(options = {}) {
       // `runtime: 'stencilrs'`: JSX outside components (functional components, helpers) is
       // compiled to templates too.
       if (runtime === 'stencilrs' && !ssr && !specPage && file.endsWith('.tsx') && !DECORATORS_RE.test(code) && !id.startsWith(BASE_PREFIX) && /<[A-Za-z>]/.test(code)) {
-        const fine = await transpileAsync(code, { file, resolveImports: false, componentExport: 'stencilrs', useDefineForClassFields, ...jsxFor(code, tsconfigJsx) });
+        const fine = await transpileCached(code, { file, resolveImports: false, componentExport: 'stencilrs', useDefineForClassFields, ...jsxFor(code, tsconfigJsx) });
         const errors = fine.diagnostics.filter((d) => d.level === 'error' && !d.message.startsWith('stencilrs:'));
         if (errors.length) this.error(`[stencilrs] ${file}:\n${errors.map((d) => d.message).join('\n')}`);
         if (featuresOn) featureScan.compiled(file, { components: [], code: fine.code, source: code });
@@ -861,7 +869,7 @@ export function stencilrs(options = {}) {
       // Experimental: `runtime: 'stencilrs'` compiles client components for the stencilrs runtime
       // (compiled templates, no virtual DOM). No fallback: Stencil's compiler targets its own runtime.
       if (runtime === 'stencilrs' && !ssr && !specPage) {
-        const fine = await transpileAsync(code, { file, resolveImports, componentExport: 'stencilrs', useDefineForClassFields, ...jsxFor(code, tsconfigJsx) });
+        const fine = await transpileCached(code, { file, resolveImports, componentExport: 'stencilrs', useDefineForClassFields, ...jsxFor(code, tsconfigJsx) });
         const errors = fine.diagnostics.filter((d) => d.level === 'error' && !d.message.startsWith('stencilrs:'));
         if (errors.length) this.error(`[stencilrs] ${file}:\n${errors.map((d) => d.message).join('\n')}`);
         if (featuresOn) {
@@ -881,7 +889,7 @@ export function stencilrs(options = {}) {
         // Dev only: the runtime's hot-reload half, which also turns on its hydration warnings.
         return { code: isDev ? `import ${JSON.stringify(RUNTIME_HOT_FILE)};\n${fine.code}\nif (import.meta.hot) import.meta.hot.accept();\n` : fine.code, map: null };
       }
-      const result = await (foldActive ? foldScanner.compile(file, code, 'build') : transpileAsync(code, transpileOptionsOf(code, file)));
+      const result = await (foldActive ? foldScanner.compile(file, code, 'build') : transpileCached(code, transpileOptionsOf(code, file)));
 
       const unported = result.diagnostics.filter((d) => d.message.startsWith('stencilrs:'));
       if (unported.length) {
