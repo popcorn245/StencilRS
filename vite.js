@@ -633,6 +633,7 @@ export function stencilrs(options = {}) {
       viteSsrBuild = !!config.build?.ssr; // a Vite SSR bundle: the server runtime, whose flags are not these
       buildStamps = config.command === 'build';
       root = config.root;
+      loadCss?.setRoot(root);
       watchedFromStart = new Set([...(config.configFileDependencies ?? []), config.publicDir || ''].filter(Boolean).map(posix));
       envDir = posix(config.envDir || root);
       project?.setRoot(root);
