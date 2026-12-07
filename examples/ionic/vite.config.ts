@@ -31,9 +31,14 @@ const walk = (d: string): string[] =>
 // IONIC_FOLD=0: `foldRuntimeFlags: false` (the plugin's default is on), for the unfolded baseline.
 const TABS_SUBSET = ['app', 'tabs', 'tab', 'tab-bar', 'tab-button', 'label', 'header', 'toolbar', 'title', 'content', 'card', 'card-header', 'card-title', 'card-subtitle', 'card-content', 'list', 'item', 'avatar', 'note', 'searchbar', 'toggle', 'select', 'select-option', 'input', 'checkbox', 'button', 'ripple-effect', 'backdrop', 'spinner', 'popover', 'text', 'badge', 'chip', 'skeleton-text'];
 const subset = process.env.IONIC_SUBSET === 'tabs' ? new Set(TABS_SUBSET) : null;
+// IONIC_EXCLUDE=textarea,select: drop these component folders from the entry (a build that runs while one fails to compile).
+const exclude = new Set((process.env.IONIC_EXCLUDE ?? '').split(',').map((s) => s.trim()).filter(Boolean));
+// IONIC_RUNTIME=stencilrs: the plugin's own runtime (`stencilrs({ runtime: 'stencilrs' })`), not the default Stencil one.
+const runtime = process.env.IONIC_RUNTIME === 'stencilrs' ? ({ runtime: 'stencilrs' } as const) : {};
 const components = walk(join(src, 'components'))
   .filter((f) => f.endsWith('.tsx') && /^\s*@Component\(/m.test(readFileSync(f, 'utf8')))
   .filter((f) => !subset || subset.has(f.split('/components/')[1].split('/')[0]))
+  .filter((f) => !exclude.has(f.split('/components/')[1].split('/')[0]))
   .sort();
 const libDir = join(here, '.lib');
 mkdirSync(libDir, { recursive: true });
@@ -179,7 +184,7 @@ export default defineConfig({
   // The dev server's watcher opens an fs.watch per file under migrated/ (slow on Windows). `stencil build` (npm run
   // build:stencil, in this folder) writes dist/ (types, collection) and .stencil/ there; the plugin's default also
   // skips www/, loader/ and hydrate/. `components/` is Stencil's standalone output folder (never source: that is src/).
-  plugins: [stencilrs({ dts: process.env.IONIC_DTS === '1', watchIgnore: ['.stencil', '.stencil-standalone', 'www', 'dist', 'loader', 'hydrate', 'components'], css: { sass: { silenceDeprecations: [...silenceDeprecations] } }, verbose: true, ...(process.env.IONIC_MODES ? { styleModes: process.env.IONIC_MODES.split(',') } : {}), ...(process.env.IONIC_FOLD === '0' ? { foldRuntimeFlags: false } : subset ? { foldRuntimeFlags: { dirs: [...subset].map((c) => join(src, 'components', c)) } } : {}), ...(hydrateClient ? { hydrateClient: { collections: ['ionicons'], islands: true, split: process.env.IONIC_HYDRATE_SPLIT !== '0' }, css: hydrateCss } : { buildFlags: { hydrateClientSide: false } }) }), globalCss()],
+  plugins: [stencilrs({ ...runtime, dts: process.env.IONIC_DTS === '1', watchIgnore: ['.stencil', '.stencil-standalone', 'www', 'dist', 'loader', 'hydrate', 'components'], css: { sass: { silenceDeprecations: [...silenceDeprecations] } }, verbose: true, ...(process.env.IONIC_MODES ? { styleModes: process.env.IONIC_MODES.split(',') } : {}), ...(process.env.IONIC_FOLD === '0' ? { foldRuntimeFlags: false } : subset ? { foldRuntimeFlags: { dirs: [...subset].map((c) => join(src, 'components', c)) } } : {}), ...(hydrateClient ? { hydrateClient: { collections: ['ionicons'], islands: true, split: process.env.IONIC_HYDRATE_SPLIT !== '0' }, css: hydrateCss } : { buildFlags: { hydrateClientSide: false } }) }), globalCss()],
   build: {
     outDir: process.env.IONIC_OUT_DIR ?? join(here, 'dist-stencilrs'),
     emptyOutDir: true,
