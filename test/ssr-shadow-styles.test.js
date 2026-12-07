@@ -338,3 +338,16 @@ test('preload: tags in the head, a Link header through the middleware, or both; 
   assert.match(both.link, /rel=preload; as=style/);
   assert.equal((await run(false)).link, undefined);
 });
+
+test('guard: a hidden-until-styled style before each link, and the sheet starts with the undo; sheets with @import are left unguarded', () => {
+  const store = createShadowStyleStore();
+  const one = (id, css) => `<my-item><template shadowrootmode="open"><style sty-id="${id}">${css}</style><slot></slot></template></my-item>`;
+  const { html, sheets } = externalizeShadowStyles(one('a', ':host{color:red}') + one('b', '@import url(x.css);p{}'), store, { guard: true });
+  assert.match(html, /<template shadowrootmode="open"><style sty-id="a">:host\{visibility:hidden\}<\/style><link rel="stylesheet" href="\/c\/a\.[0-9a-f]+\.css" sty-id="a"><slot>/);
+  assert.match(html, /<template shadowrootmode="open"><link rel="stylesheet" href="\/c\/b\.[0-9a-f]+\.css" sty-id="b"><slot>/);
+  assert.equal(store.get(sheets[0].file), ':host{visibility:inherit}:host{color:red}');
+  assert.equal(sheets[0].css, store.get(sheets[0].file));
+  assert.equal(store.get(sheets[1].file), '@import url(x.css);p{}');
+  const plain = externalizeShadowStyles(one('a', ':host{color:red}'), createShadowStyleStore());
+  assert.doesNotMatch(plain.html, /visibility/, 'off by default');
+});

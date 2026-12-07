@@ -91,6 +91,7 @@
     "client-patches.js",
     "render-cache.js",
     "ssr-shadow-styles.js",
+    "ssr-shadow-styles-emit.js",
     "LICENSE",
     "THIRD_PARTY_NOTICES.md",
     "signals.js",

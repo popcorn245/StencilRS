@@ -39,7 +39,7 @@ import { generateTypes } from './vite-types.js';
 import { createTypecheck, formatFailure } from './vite-typecheck.js';
 import { STENCIL_CSS_PREFIX, createCssPipeline, parseStencilCssId, resolveStencilCss } from './vite-css.js';
 import { createUnionOrderHint } from './vite-hint.js';
-import { createFileFilter, createProject } from './vite-project.js';
+import { configServerRenders, createFileFilter, createProject } from './vite-project.js';
 import { bundledAppData, createFoldScanner, defaultBuildFlags, entryFilesOf, foldBuildReads, foldFlagsForBuild, foldRuntimeFlagsOption, foldedAppDataModule, unscannedRuntimeUsers } from './vite-fold.js';
 import { readCollections } from './ssr-collection.js';
 import { allFeatures, applyRuntimeFeatures, autoRuntimeFeatures, FeatureScan, lightOffError, resolveRuntimeFeatures } from './runtime-features.js';
@@ -203,10 +203,39 @@ const readTsconfigJsx = (root) => {
   return co.jsx ? { jsx: String(co.jsx).toLowerCase(), jsxImportSource: co.jsxImportSource } : null;
 };
 
+/**
+ * Client side of `stencil:hmr-style`: swaps a component's stylesheet in place (the Stencil runtime's scope id is `sc-<tag>[-<mode>]`).
+ * Shadow roots adopt one shared sheet per component (`replaceSync` reaches every instance and the runtime's own `styles` entry);
+ * scoped and unconstructable styles are `style[sty-id]` elements in the document head or an enclosing shadow root. Returns false
+ * when it finds nothing it can swap with confidence, and the caller re-imports the component.
+ */
+const STYLE_SWAP = `function(d, reg) {
+  var ids = ['sc-' + d.tagName + (d.mode ? '-' + d.mode : '')];
+  var els = Array.from(document.querySelectorAll(d.tagName));
+  if (!els.length) return false;
+  var done = false, sheets = new Set(), nodes = new Set();
+  els.forEach(function(el) {
+    var sr = el.shadowRoot;
+    if (sr && sr.adoptedStyleSheets && sr.adoptedStyleSheets.length === 1) sheets.add(sr.adoptedStyleSheets[0]);
+    [sr, el.getRootNode()].forEach(function(root) {
+      if (!root || !root.querySelectorAll) return;
+      ids.forEach(function(id) { root.querySelectorAll('style[sty-id="' + id + '"]').forEach(function(n) { nodes.add(n); }); });
+    });
+  });
+  // The runtime's own entry, which a component added later is styled from (a sheet is the one adopted above, a string is replaced).
+  var cur = reg && reg.get && reg.get(ids[0]);
+  if (typeof cur === 'string') reg.set(ids[0], d.css);
+  else if (cur && cur.replaceSync) { cur.replaceSync(d.css); done = true; }
+  sheets.forEach(function(s) { s.replaceSync(d.css); done = true; });
+  nodes.forEach(function(n) { n.textContent = d.css; done = true; });
+  return done;
+}`;
+
 /** @stencil/unplugin's Vite HMR client snippet (transform.ts `buildHmrSnippet`). */
 const hmrSnippet = (tagName, className) => {
   const tag = JSON.stringify(tagName);
   return (
+    `\nimport * as __stencil_core__ from '${RUNTIME_ID}';` +
     `\n${className}.__stencil_module__ = import.meta.url;` +
     `\nif (import.meta.hot && !import.meta.url.includes('s-hmr=')) {` +
     `\n  import.meta.hot.accept(() => {});` +
@@ -215,6 +244,10 @@ const hmrSnippet = (tagName, className) => {
     `\n      var v = Date.now().toString(36);` +
     `\n      document.querySelectorAll(${tag}).forEach(function(el) { el['s-hmr'] && el['s-hmr'](v); });` +
     `\n    }` +
+    `\n  });` +
+    `\n  import.meta.hot.on('stencil:hmr-style', function(d) {` +
+    `\n    if (d.tagName !== ${tag}) return;` +
+    `\n    if (!(${STYLE_SWAP})(d, __stencil_core__.styles)) { var v = Date.now().toString(36); document.querySelectorAll(${tag}).forEach(function(el) { el['s-hmr'] && el['s-hmr'](v); }); }` +
     `\n  });` +
     `\n}`
   );
@@ -237,6 +270,7 @@ const SPEC_PAGE_OPTIONS = {
  *   buildFlags: overrides for the runtime's `BUILD` flags, which `stencil build` computes from the project and a
  *   Vite build leaves at their defaults (all features on, `hydrateClientSide` too). A client-only library
  *   sets `{ hydrateClientSide: false }`, as `stencil build` does without a hydrate output target.
+ *   `{ hydrateClientSide: 'auto' }` (folded builds): on only when the project shows it server-renders (docs/vite-plugin.md).
  *   foldRuntimeFlags (default true: `FOLD_RUNTIME_FLAGS_DEFAULT` in vite-fold.js; production client builds, the default runtime; not dev, ssr or spec-page):
  *   compute the `BUILD` flags from the project's components, as `stencil build` does, and serve them as constants, so the bundle drops the runtime
  *   features no component uses (vite-fold.js, docs/vite-plugin.md). `false`: the unfolded output (every flag on, set by the components at run time).
@@ -269,7 +303,7 @@ const SPEC_PAGE_OPTIONS = {
  *   single-file transpileSync (and so @stencil/unplugin) produces.
  */
 export function stencilrs(options = {}) {
-  const { signals = false, fallback = true, watchIgnore = DEFAULT_WATCH_IGNORE, deferWatch = true, verbose = false, dts = false, resolveImports = true, componentExport = 'customelement', buildFlags = {}, foldRuntimeFlags: foldOption, hydrateClient: hydrateClientOption = false, css: cssOptions = {}, typecheck = false, runtime = 'stencil', runtimeFeatures: runtimeFeaturesOption, stringRenderer = false, ...stencilOptions } = options;
+  const { signals = false, fallback = true, watchIgnore = DEFAULT_WATCH_IGNORE, deferWatch = true, verbose = false, dts = false, resolveImports = true, componentExport = 'customelement', buildFlags = {}, foldRuntimeFlags: foldOption, hydrateClient: hydrateClientOption = false, css: cssOptions = {}, styleModes: styleModesOption, typecheck = false, runtime = 'stencil', runtimeFeatures: runtimeFeaturesOption, stringRenderer = false, ...stencilOptions } = options;
   if (componentExport !== 'customelement' && componentExport !== 'ssr') {
     throw new Error(`[stencilrs] componentExport must be 'customelement' or 'ssr', got ${JSON.stringify(componentExport)}`);
   }
@@ -378,6 +412,7 @@ export function stencilrs(options = {}) {
   let foldFlags = !specPage;
   // `foldRuntimeFlags`: the whole project's `BUILD` flags as constants (vite-fold.js), set in `buildStart` of a production client build.
   let foldedFlags = null;
+  let foldWarnHydration = false;
   let isBuild = false;
   let viteSsrBuild = false;
   let resolveAliases = [];
@@ -550,8 +585,27 @@ export function stencilrs(options = {}) {
     cssFileToIds.get(file).add(id);
   };
 
+  /** The `stencil:hmr-style` payloads (`{ tagName, mode, encapsulation, css }`) of a changed stylesheet; null when one cannot be had. */
+  const restyle = async (file) => {
+    const ids = cssFileToIds.get(file);
+    if (!ids?.size) return null;
+    const out = [];
+    try {
+      for (const id of ids) {
+        const { tag, encapsulation, mode } = parseStencilCssId(id);
+        const loaded = tag && (await loadCss(id, isDev));
+        const m = loaded && /^export default \(\) => ("(?:[^"\\]|\\.)*");?$/s.exec(loaded.code);
+        if (!m) return null;
+        out.push({ tagName: tag, mode, encapsulation, css: JSON.parse(m[1]) });
+      }
+    } catch {
+      return null; // a stylesheet that does not compile: the module load reports it
+    }
+    return out;
+  };
+
   /** The HMR modules for a changed component or stylesheet; undefined when the file is neither. */
-  const hotUpdate = ({ file, server }) => {
+  const hotUpdate = async ({ file, server }) => {
     const tags = new Set(cssFileToTags.get(file));
     const tagName = fileToTag.get(file.replaceAll('\\', '/'));
     if (tagName) tags.add(tagName);
@@ -561,7 +615,11 @@ export function stencilrs(options = {}) {
       const mod = server.moduleGraph.getModuleById?.(id) ?? server.moduleGraph.idToModuleMap?.get(id);
       if (mod) server.moduleGraph.invalidateModule(mod, new Set(), Date.now(), true);
     }
-    for (const tag of tags) server.ws.send({ type: 'custom', event: 'stencil:hmr', data: { tagName: tag } });
+    // Only a stylesheet changed: send the new text, so the page swaps the style in place and keeps every instance's state.
+    // Anything that does not come out as plain text takes today's path (`stencil:hmr`: re-import the component).
+    const styles = tagName ? null : await restyle(file);
+    if (styles) for (const data of styles) server.ws.send({ type: 'custom', event: 'stencil:hmr-style', data });
+    else for (const tag of tags) server.ws.send({ type: 'custom', event: 'stencil:hmr', data: { tagName: tag } });
     return [];
   };
 
@@ -633,6 +691,7 @@ export function stencilrs(options = {}) {
       viteSsrBuild = !!config.build?.ssr; // a Vite SSR bundle: the server runtime, whose flags are not these
       buildStamps = config.command === 'build';
       root = config.root;
+      loadCss?.setRoot(root);
       watchedFromStart = new Set([...(config.configFileDependencies ?? []), config.publicDir || ''].filter(Boolean).map(posix));
       envDir = posix(config.envDir || root);
       project?.setRoot(root);
@@ -695,6 +754,7 @@ export function stencilrs(options = {}) {
       splitFiles.clear(); // `emitFile` is per build: a watch rebuild emits every component's entry again
       if (hydrateClient && !isDev && !specPage) await emitExtraTags(this);
       foldedFlags = null;
+      foldWarnHydration = false;
       foldPending = null;
       foldActive = false;
       if (foldRuntimeFlags && isBuild && !viteSsrBuild && !isDev && !ssr && !specPage && runtime === 'stencil') {
@@ -713,6 +773,7 @@ export function stencilrs(options = {}) {
             try {
               const folded = await foldFlagsForBuild(ctx, foldScanner, {
                 appData,
+                serverRenders: await configServerRenders(root),
                 root,
                 dirs: foldDirs.map((d) => resolve(root, d)).filter((d) => existsSync(d)),
                 signals,
@@ -725,12 +786,14 @@ export function stencilrs(options = {}) {
                 verbose,
               });
               foldedFlags = folded.flags;
+              foldWarnHydration = !!folded.warnHydration;
               foldAllOn = folded.allOn;
               foldScanned = folded.scan?.files ?? new Set();
             } catch (e) {
               // A scan that fails is no reason to fail the build: nothing is folded.
               ctx.warn(`[stencilrs] foldRuntimeFlags: the scan failed (${e.message}); every runtime feature stays on`);
               foldAllOn = { ...defaultBuildFlags(appData.id.split('?')[0]), vdomSignals: true, ...overrides };
+              if (foldAllOn.hydrateClientSide === 'auto') delete foldAllOn.hydrateClientSide;
             }
           })();
         }
@@ -912,6 +975,7 @@ export function stencilrs(options = {}) {
 
       const overrides = runtimeFlags({ signals: SIGNALS_IMPORT_RE.test(code), buildFlags, hydrateClient: !!hydrateClient, dev: isDev && !ssr && !specPage });
       const mutations = foldActive ? '' : Object.entries(overrides)
+        .filter(([k, v]) => !(k === 'hydrateClientSide' && v === 'auto')) // 'auto' is foldRuntimeFlags' (vite-fold.js); unfolded, the default (on) stays
         .map(([k, v]) => `__stencilBUILD.${k}=${v};`)
         .join('');
       let out = mutations ? `import{BUILD as __stencilBUILD}from"${APP_DATA_ID}";\n${mutations}\n${result.code}` : result.code;
@@ -997,7 +1061,7 @@ export function stencilrs(options = {}) {
     async load(id) {
       if (id === FOLDED_APP_DATA_ID && foldActive) {
         await foldPending;
-        return foldedAppDataModule(foldedFlags ?? foldAllOn);
+        return foldedAppDataModule(foldedFlags ?? foldAllOn, foldWarnHydration);
       }
       if (collectionSource.size && collectionSource.has(id)) return collectionSource.get(id);
       if (id === SIGNALS_FILE && !signals) this.error(SIGNALS_OFF);
@@ -1014,6 +1078,13 @@ export function stencilrs(options = {}) {
       }
       if (styleScan && !fallbackPlugin.loaded) {
         if (STYLE_FILE_RE.test(sheet) && !styleScan.has(styleKey(sheet)) && noteStyle(sheet, 'create')) await fallbackPlugin.ensure(this);
+      }
+      if (serveCss && styleModesOption && id.startsWith(STENCIL_CSS_PREFIX)) {
+        // `styleModes: ['md']`: a mode's stylesheet that is not listed is an empty one (never read or compiled), with a dev warning.
+        const { mode, tag } = parseStencilCssId(id);
+        if (mode && !styleModesOption.includes(mode)) {
+          return { code: isDev ? `export default () => { console.warn(${JSON.stringify(`[stencilrs] <${tag}> asked for style mode "${mode}", which \`styleModes\` dropped from this build (kept: ${styleModesOption.join(', ')})`)}); return ''; };` : 'export default () => "";', map: null };
+        }
       }
       if (serveCss && id.startsWith(STENCIL_CSS_PREFIX)) {
         const { file, tag } = parseStencilCssId(id);
@@ -1055,7 +1126,7 @@ export function stencilrs(options = {}) {
 
     async handleHotUpdate(ctx) {
       if (project && !needsUnplugin && (await project.changed(ctx.file))) notifyDocsChanged(ctx.server);
-      const mine = hotUpdate(ctx);
+      const mine = await hotUpdate(ctx);
       // A stylesheet that starts importing a virtual global stylesheet: @stencil/unplugin generates it.
       if (!fallbackPlugin.loaded && STYLE_FILE_RE.test(ctx.file) && mentionsVirtualGlobalImport(ctx.file)) await fallbackPlugin.ensure(this);
       const theirs = await fallbackPlugin.call('handleHotUpdate', this, mine ? { ...ctx, modules: mine } : ctx);

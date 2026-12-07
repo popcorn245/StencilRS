@@ -176,6 +176,25 @@ twice, which Stencil's own minifier deduplicates). The Sass deprecations are sil
 `css.sass.silenceDeprecations` (`vite.config.ts`); `scripts/build.mjs` still filters them for the two
 `stencil build` targets, whose Sass plugin cannot be configured from here.
 
+## Ionic on the plugin's own runtime (`build:stencilrs-rt`, `check:rt-parity`)
+
+`IONIC_RUNTIME=stencilrs` makes `vite.config.ts` pass `runtime: 'stencilrs'` to the plugin; `npm run build:stencilrs-rt`
+sets it and builds into `dist-stencilrs-rt/` (git-ignored). `IONIC_EXCLUDE=textarea,select` drops component folders from
+the entry, so the build runs while one fails to compile (`IONIC_EXCLUDE=textarea npm run build:stencilrs-rt`).
+`node smoke/run.mjs stencilrs-rt` smoke-tests it.
+
+`npm run check:rt-parity` (`check/rt-parity.mjs`, fixtures in `check/rt-fixtures.mjs`) renders a gallery page per tag
+(96 tags, a few states each: disabled, color, fill, checked, open overlays) in ios and md from `dist-stencilrs`
+(reference) and `dist-stencilrs-rt`, in Chromium (`CHROME_PATH`, default `/opt/pw-browsers/chromium`; 800x600, scale 1,
+animations off), about 2 minutes. Per tag and mode: pixel diff (computed in Chromium, no image library), console / page
+errors the rt build has and the reference does not, tags not defined or not `hydrated`, and a diff of the composed tree
+(shadow roots included, attributes sorted, ids normalised, `sc-*` scope classes dropped). Output in `check/out/rt-parity/`
+(git-ignored): `report.md` (table sorted by diff %), `results.json`, `diff/<tag>-<mode>.png` (reference | rt | diff),
+`trees/`. Exit code 1 when a tag is over `--max-diff` percent (default 1) or `--max-struct` lines (default 0), or has new
+errors / undefined tags; the report is written either way. Options: `--only button,toggle`, `--mode md`, `--jobs 4`,
+`--out`, `--ref`, `--rt`. Array props (`buttons`, ...) are set from `data-props` JSON, since Stencil reads no JSON attributes.
+Styles still missing on the rt runtime make most pixel diffs large; the structural and error columns are the signal.
+
 ## Ionic's hydrate app from stencilrs (`build:hydrate`, `check:ssr`)
 
 `npm run build:hydrate` builds the hydrate app (`renderToString` / `hydrateDocument`, what `stencil build` makes with an

@@ -129,7 +129,7 @@ const instantiate = (tmpl, host) => {
     for (const p of inst.marked) claim(host, 0, () => p);
     // A template with something the client must run (an event, a ref, a spread, a slot): a
     // list holding one can't be kept as the server left it (see `setList`).
-    if ((tmpl.live ??= tmpl.parts.some(([, type]) => type === 2 || type >= 5))) host.__live = (host.__live | 0) + 1;
+    if ((tmpl.live ??= tmpl.parts.some(([, type]) => type === 2 || (type >= 5 && type !== 8)))) host.__live = (host.__live | 0) + 1;
   }
   inst.marked = null;
   return inst;
@@ -357,6 +357,7 @@ const makePart = (type, node, name, svg, host) => {
     case 5: return new RefPart(node);
     case 6: return F_VNODE ? new SpreadPart(node, svg) : off('spread');
     case 7: return F_LIGHT ? new SlotPart(node, name, host) : off('<slot> outside shadow DOM');
+    case 8: return new TextPart(node, host);
     default: throw new Error(`stencilrs runtime: unknown part type ${type}`);
   }
 };
@@ -623,6 +624,54 @@ class AttrPart {
   }
 }
 
+/** The text of `textarea`, `title` or `style`: `<textarea>{value}</textarea>`. */
+const textOf = (v) => {
+  if (v == null || v === true || v === false) return null;
+  if (!Array.isArray(v)) return String(v);
+  let s = null;
+  for (const x of v) {
+    const t = textOf(x);
+    if (t !== null) s = s === null ? t : s + t;
+  }
+  return s;
+};
+/**
+ * Text children of an element that holds only text (no comment marker fits in it, so this is a
+ * part of the element, not a hole). As Stencil's vdom does, the text is a text node child, so it
+ * sets the textarea's default value: after the user typed, a re-render changes `defaultValue` and
+ * leaves what is shown (`value`) alone. On hydration it adopts the text the server wrote.
+ */
+class TextPart {
+  constructor(el, host) {
+    this.el = el;
+    this.host = host;
+    this.s = undefined;
+    this.text = null;
+  }
+  set(v) {
+    const s = textOf(v);
+    if (s === this.s) return;
+    this.s = s;
+    if (s === null) {
+      if (this.text) drop(this.text);
+      this.text = null;
+    } else if (this.text) {
+      this.text.data = s;
+    } else {
+      const first = this.el.firstChild;
+      if (F_HYDRATE && adopting(this.host) && first) {
+        // Nothing else can be in it.
+        if (first.nodeType !== 3 || first.nextSibling) throw MISMATCH;
+        this.text = first;
+        if (first.data !== s) first.data = s;
+      } else {
+        this.text = document.createTextNode(s);
+        ins(this.el, this.text, null);
+      }
+    }
+  }
+}
+
 /** `onClick` and friends: one listener per element and event, calling the latest handler. */
 class EventPart {
   constructor(el, name) {
@@ -804,40 +853,52 @@ const parseProp = (v, flags) => {
   return v;
 };
 
-const sheets = new WeakMap();
-const cssOf = (style) => (Array.isArray(style) ? style.map(cssOf).join('') : typeof style === 'function' ? style() : style) || '';
-const sheetFor = (Cstr, css) => {
-  let s = sheets.get(Cstr);
-  if (!s) {
-    css = cssOf(css);
-    s = new CSSStyleSheet();
-    s.replaceSync(css);
-    sheets.set(Cstr, s);
-  }
-  return s;
+const sheets = new WeakMap(); // class -> { [sty-id]: sheet }: one sheet per component and mode
+const cssText = (style) => (Array.isArray(style) ? style.map(cssText).join('') : typeof style === 'function' ? style() : style) || '';
+/**
+ * The style an element uses and its id (`sty-id`, the sheet's key): `tag`, or `tag-mode`. A component with style modes has
+ * `style: { $, ios, md }`; the element's mode comes from `setMode`'s resolver, and `$` (the mode-less style) stands in for a mode without one.
+ */
+const styleOf = (el, meta) => {
+  const s = meta.style;
+  if (!s || typeof s !== 'object' || Array.isArray(s)) return [s, meta.tag];
+  const m = getMode(el);
+  return m && s[m] ? [s[m], `${meta.tag}-${m}`] : [s.$, meta.tag];
+};
+// A scoped mode's CSS uses `sc-<tag>-<mode>`, but the compiled templates carry `sc-<tag>`: rewritten to what the elements have.
+const cssOf = (Cstr, style, id) => {
+  const css = cssText(style);
+  const tag = Cstr.__meta.tag;
+  return id !== tag && Cstr.__meta.scoped ? css.split(`sc-${id}`).join(`sc-${tag}`) : css;
+};
+const sheetFor = (Cstr, style, id) => {
+  const all = sheets.get(Cstr) || sheets.set(Cstr, {}).get(Cstr);
+  if (!all[id]) (all[id] = new CSSStyleSheet()).replaceSync(cssOf(Cstr, style, id));
+  return all[id];
 };
 
 // On the server a `<style>` in the shadow root serializes with it; adopted sheets would not.
 const canAdopt = !SERVER && typeof CSSStyleSheet === 'function' && 'replaceSync' in CSSStyleSheet.prototype && typeof ShadowRoot === 'function' && 'adoptedStyleSheets' in ShadowRoot.prototype;
-const shadowStyle = (root, Cstr, style) => {
-  if (canAdopt) root.adoptedStyleSheets = [sheetFor(Cstr, style)];
+const shadowStyle = (root, Cstr, [style, id]) => {
+  if (!style) return;
+  if (canAdopt) root.adoptedStyleSheets = [sheetFor(Cstr, style, id)];
   else {
-    const el = Object.assign(document.createElement('style'), { textContent: cssOf(style) });
-    el.setAttribute('sty-id', Cstr.__meta.tag);
+    const el = Object.assign(document.createElement('style'), { textContent: cssOf(Cstr, style, id) });
+    el.setAttribute('sty-id', id);
     root.prepend(el);
   }
 };
 /** Scoped and unencapsulated styles: once per document or shadow root the component is in. */
 // Kept on the root (not in this module) so the server renderer can reset it between requests.
-const injectStyle = (root, Cstr, style) => {
+const injectStyle = (root, Cstr, [style, id]) => {
+  if (!style) return;
   const done = (root.__rsStyles ||= new Set());
-  if (done.has(Cstr)) return;
-  done.add(Cstr);
-  const tag = Cstr.__meta.tag;
+  if (done.has(id)) return;
+  done.add(id);
   const into = root.nodeType === 9 ? root.head : root;
-  if (root.querySelector(`style[sty-id="${tag}"]`)) return; // server-rendered
-  const el = Object.assign(document.createElement('style'), { textContent: cssOf(style) });
-  el.setAttribute('sty-id', tag);
+  if (root.querySelector(`style[sty-id="${id}"]`)) return; // server-rendered
+  const el = Object.assign(document.createElement('style'), { textContent: cssOf(Cstr, style, id) });
+  el.setAttribute('sty-id', id);
   into.prepend(el);
 };
 
@@ -1444,11 +1505,11 @@ export class Base extends (F_LIGHT ? Light : HTMLElement) {
       // hydrated in place
     } else if (meta.shadow) {
       const root = this.shadowRoot || this.attachShadow({ mode: 'open', delegatesFocus: !!meta.delegatesFocus });
-      if (meta.style) shadowStyle(root, this.constructor, meta.style);
+      if (meta.style) shadowStyle(root, this.constructor, styleOf(this, meta));
       this.__target = root;
     } else {
       if (F_LIGHT) {
-        if (meta.style) injectStyle(this.getRootNode(), this.constructor, meta.style);
+        if (meta.style) injectStyle(this.getRootNode(), this.constructor, styleOf(this, meta));
         if (meta.scoped) this.classList.add(`sc-${meta.tag}-h`);
         // Slot relocation: the host's own children wait here until a <slot> part takes them.
         this.__slotted = new Set();
@@ -1588,11 +1649,11 @@ function hydrateEl(id, meta) {
   const { map, logical } = scan(root, id);
   if (shadow) {
     if (meta.style && canAdopt) {
-      shadowStyle(root, this.constructor, meta.style);
+      shadowStyle(root, this.constructor, styleOf(this, meta));
       for (const st of Array.from(root.children)) if (st.localName === 'style' && st.hasAttribute('sty-id')) detach(st);
     }
   } else if (F_LIGHT) {
-    if (meta.style) injectStyle(this.getRootNode(), this.constructor, meta.style);
+    if (meta.style) injectStyle(this.getRootNode(), this.constructor, styleOf(this, meta));
     this.__slotted = new Set();
     this.__slotParts = new Map();
     for (const n of logical) {
@@ -1778,7 +1839,7 @@ let hot = null;
 /** For runtime-hot.js: installs `{ track(el), swap(Old, New, meta) }`. */
 export const __hot = (h) => {
   hot = h;
-  return { sheets };
+  return { sheets, cssOf };
 };
 
 /** Stencil's `createEvent`: `this.changed.emit(detail)`. */

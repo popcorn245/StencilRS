@@ -111,7 +111,9 @@ const run = async (root, options, { entry = 'src/a.tsx', warnings = [], lib = {}
 const SLOT_RELOCATION = 's-sr'; // `slotReferenceDebugNode` / the slot reference of a relocated node
 const FORM_ASSOCIATED = 'attachInternals';
 const HYDRATE = 's-cr'; // hydration of server-rendered nodes (content reference), also present with slot relocation
+const MARKER_CHECK_RE = /typeof document[^;]*\[s-id\],\[sty-id\][^;]*;/;
 const NO_HYDRATION = { buildFlags: { hydrateClientSide: false } };
+const AUTO = { buildFlags: { hydrateClientSide: 'auto' } };
 
 // Neither compiler can find a component in this.
 const BROKEN = `import { Component } from '@stencil/core';\n@Component({ tag: 'my-broken'\nexport {{{\n`;
@@ -489,4 +491,63 @@ test('a watch rescan asks the bundler once per specifier, and again when a file 
   const gone = await scanner.scan(root, options);
   assert.deepEqual(gone.cmps.map((m) => m.tagName), ['my-a']);
   assert.equal(asked.length, 3);
+});
+
+// --- hydrateClientSide: 'auto' ----------------------------------------------------------------------------------------------
+
+test("hydrateClientSide 'auto': off, with a one-time marker check naming the option, when nothing server-renders", async () => {
+  const out = await run(plainProject(), AUTO);
+  assert.ok(!out.includes(HYDRATE));
+  const check = out.match(MARKER_CHECK_RE)?.[0];
+  assert.ok(check, 'the check is in the bundle');
+  assert.match(check, /console\.error/);
+  assert.match(check, /hydrateClient: true/);
+  assert.match(check, /buildFlags: \{ hydrateClientSide: true \}/);
+  assert.equal(out.split('[s-id],[sty-id]').length, 2, 'once');
+});
+
+test("hydrateClientSide 'auto': the marker check runs, and only finds markers in a page that has them", async () => {
+  const out = await run(plainProject(), AUTO);
+  const check = out.match(MARKER_CHECK_RE)[0];
+  const errors = [];
+  const run1 = (found) => new Function('document', 'console', check.replace('typeof document<', 'typeof document<').replace(/document\.querySelector/, 'document.querySelector'))({ querySelector: () => found }, { error: (m) => errors.push(m) });
+  run1(null);
+  assert.equal(errors.length, 0);
+  run1({});
+  assert.equal(errors.length, 1);
+  assert.match(errors[0], /hydrateClientSide/);
+});
+
+test("hydrateClientSide 'auto': on, without the check, for each sign that the project server-renders", async () => {
+  const signals = {
+    'hydrateClient': async () => run(plainProject(), { ...AUTO, hydrateClient: { split: false, manifest: false } }),
+    'ssr import': async () => run(project({ 'src/a.tsx': cmp('my-cmp'), 'src/server.ts': `import { renderToString } from '@popcorn245/stencilrs/ssr';\nexport const r = renderToString;\n` }), AUTO),
+    'express import': async () => run(project({ 'src/a.tsx': cmp('my-cmp'), 'src/server.ts': `import { stencilrsExpress } from '@popcorn245/stencilrs/express';\nexport const r = stencilrsExpress;\n` }), AUTO),
+    'dist-hydrate-script target': async () => run(project({ 'src/a.tsx': cmp('my-cmp'), 'stencil.config.ts': `export const config = { namespace: 'x', outputTargets: [{ type: 'dist' }, { type: 'dist-hydrate-script' }] };\n` }), AUTO),
+    'ssr target': async () => run(project({ 'src/a.tsx': cmp('my-cmp'), 'stencil.config.ts': `export const config = { namespace: 'x', outputTargets: [{ type: 'ssr' }] };\n` }), AUTO),
+  };
+  for (const [name, go] of Object.entries(signals)) {
+    const out = await go();
+    assert.ok(out.includes(HYDRATE), `${name}: hydration stays on`);
+    assert.ok(!MARKER_CHECK_RE.test(out), `${name}: no check`);
+  }
+  // A config without such a target does not turn it on.
+  const plain = await run(project({ 'src/a.tsx': cmp('my-cmp'), 'stencil.config.ts': `export const config = { namespace: 'x', outputTargets: [{ type: 'dist' }, { type: 'www' }] };\n` }), AUTO);
+  assert.ok(!plain.includes(HYDRATE) && MARKER_CHECK_RE.test(plain));
+});
+
+test("hydrateClientSide: on by default, so a client built apart from its server still hydrates; no check", async () => {
+  const out = await run(plainProject(), {});
+  assert.ok(out.includes(HYDRATE) && !MARKER_CHECK_RE.test(out));
+});
+
+test("hydrateClientSide: an explicit true or false, with no check", async () => {
+  const root = plainProject();
+  const on = await run(root, { buildFlags: { hydrateClientSide: true } });
+  assert.ok(on.includes(HYDRATE) && !MARKER_CHECK_RE.test(on));
+  const off = await run(root, NO_HYDRATION);
+  assert.ok(!off.includes(HYDRATE) && !MARKER_CHECK_RE.test(off));
+  const ssr = project({ 'src/a.tsx': cmp('my-cmp'), 'src/server.ts': `import { renderToString } from '@popcorn245/stencilrs/ssr';\nexport const r = renderToString;\n` });
+  const offDespite = await run(ssr, NO_HYDRATION);
+  assert.ok(!offDespite.includes(HYDRATE) && !MARKER_CHECK_RE.test(offDespite));
 });

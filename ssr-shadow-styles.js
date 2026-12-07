@@ -18,7 +18,7 @@
 // on worker threads (a store is not something a render option can carry there), and the island, streaming and render-cache paths all
 // work on the strings that come back. The pass is a few `indexOf` scans (about 1 ms for a 1 MB page, docs/shadow-style-links.md).
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 
 /** What `stencilEngine({ shadowStyleLinks: true })` uses: `minUses` 3 (a sheet that starts fewer roots stays inline), `max` 5000 sheets. */
 export const SHADOW_STYLE_DEFAULTS = { base: '/c/', max: 5000, minUses: 3 };
@@ -38,18 +38,44 @@ const SAFE_FILE = /^[A-Za-z0-9_.-]+\.css$/;
 const OPEN = '<template shadowrootmode="';
 const STYLE_OPEN = '<style sty-id="';
 const STYLE_CLOSE = '</style>';
+// `guard` (Firefox paints a shadow root before its `<link rel=stylesheet>` has loaded, the other engines wait): an inline style hides the host until the
+// sheet applies, and the sheet starts with the rule that undoes it. `inherit` (not `visible`) so a hidden ancestor stays hidden, and the sheet's own `:host`
+// rules come after it and win. Outer-document rules on the host beat both (`:host` loses to them), so they keep working. The sheet cannot get the rule in front of an
+// `@import`/`@charset`, so such a sheet is linked unguarded.
+const GUARD_CSS = ':host{visibility:hidden}';
+const UNGUARD_CSS = ':host{visibility:inherit}';
+const NEEDS_FIRST = /^\s*@(?:import|charset)\b/i;
+
+// The sheets of a build manifest as a Map (file -> css); empty without one.
+const loadManifest = (manifest) => {
+  const out = new Map();
+  if (manifest === undefined) return out;
+  let root = '.';
+  if (typeof manifest === 'string') {
+    root = dirname(resolve(manifest));
+    manifest = JSON.parse(readFileSync(manifest, 'utf8'));
+  }
+  if (manifest?.version !== 1 || !Array.isArray(manifest.sheets)) throw new TypeError('createShadowStyleStore: `manifest` is not a shadow style manifest (version 1)');
+  for (const { file, css } of manifest.sheets) {
+    if (!SAFE_FILE.test(file)) throw new TypeError(`createShadowStyleStore: unsafe file name in the manifest: ${file}`);
+    out.set(file, css ?? readFileSync(join(root, file), 'utf8'));
+  }
+  return out;
+};
 
 /**
  * @param {{ base?: string, max?: number, dir?: string }} [options] `base`: URL prefix of the sheets (default `/c/`).
  * `max`: most sheets kept in memory (default 5000). Every render that uses a sheet marks it recently used, and the least recently used goes first.
  * `dir`: also write each new sheet to this directory and serve from it what memory no longer has, so a sheet outlives eviction, a restart, and (on a shared volume) another instance
+ * `manifest`: the build's sheets (`emitShadowStyles`, docs/shadow-style-links.md): a path to `manifest.json` (the files are read from beside it), or the parsed manifest with `css` in each entry. Loaded once, never evicted, never written: a render that uses one costs no write
  */
-export const createShadowStyleStore = ({ base = SHADOW_STYLE_DEFAULTS.base, max = SHADOW_STYLE_DEFAULTS.max, dir } = {}) => {
+export const createShadowStyleStore = ({ base = SHADOW_STYLE_DEFAULTS.base, max = SHADOW_STYLE_DEFAULTS.max, dir, manifest } = {}) => {
   if (!base.startsWith('/') || !base.endsWith('/')) throw new TypeError('createShadowStyleStore: `base` must start and end with "/"');
   if (!(max >= 1)) throw new TypeError('createShadowStyleStore: `max` must be at least 1');
   const sheets = new Map(); // file name -> css, least recently used first
   const memo = new Map(); // sty-id -> { css, file }: the last sheet of each id, so a repeat costs a string compare, not a hash
   const counts = { evictions: 0, written: 0, restored: 0, writeErrors: 0 };
+  const built = loadManifest(manifest); // file name -> css of the build's sheets
   if (dir) mkdirSync(dir, { recursive: true });
   const persist = (file, css) => {
     if (!dir) return;
@@ -76,6 +102,7 @@ export const createShadowStyleStore = ({ base = SHADOW_STYLE_DEFAULTS.base, max 
       file = `${SAFE_ID.test(id) ? id : 'x'}.${hash(css)}.css`;
       memo.set(id, { css, file });
     }
+    if (built.has(file)) return file; // emitted at build time: already served, nothing to learn or write
     if (sheets.has(file)) {
       sheets.delete(file); // re-insert: most recent last
       sheets.set(file, css);
@@ -87,7 +114,7 @@ export const createShadowStyleStore = ({ base = SHADOW_STYLE_DEFAULTS.base, max 
   };
   /** The css of a file: from memory, else from `dir`. */
   const get = (file) => {
-    const css = sheets.get(file);
+    const css = built.get(file) ?? sheets.get(file);
     if (css !== undefined || !dir || !SAFE_FILE.test(file)) return css;
     try {
       const text = readFileSync(join(dir, file), 'utf8');
@@ -110,17 +137,18 @@ export const createShadowStyleStore = ({ base = SHADOW_STYLE_DEFAULTS.base, max 
     if (css === undefined) return next ? next() : res.writeHead(404).end();
     res.writeHead(200, { 'content-type': 'text/css; charset=utf-8', 'cache-control': 'public, max-age=31536000, immutable' }).end(css);
   };
-  return { base, sheets, add, get, middleware, stats: () => ({ sheets: sheets.size, max, ...counts }) };
+  return { base, sheets, add, get, middleware, stats: () => ({ sheets: sheets.size, built: built.size, max, ...counts }) };
 };
 
 /**
  * @param {string} html a rendered document or fragment (declarative shadow DOM)
  * @param {ReturnType<typeof createShadowStyleStore>} store
- * @param {{ preload?: boolean, minUses?: number, seen?: Map }} [options] `minUses` (default 1 here, 3 in `stencilEngine`): only a sheet that starts at least this many shadow roots of the page becomes a link; the others stay inline (no request, no wait for them). 2 or 3 suits pages of many one-off components.
+ * @param {{ preload?: boolean, minUses?: number, seen?: Map, guard?: boolean }} [options] `minUses` (default 1 here, 3 in `stencilEngine`): only a sheet that starts at least this many shadow roots of the page becomes a link; the others stay inline (no request, no wait for them). 2 or 3 suits pages of many one-off components.
  * `seen`: for a page written in pieces (a stream), pass the same `Map` for each piece: the uses are counted across them (the roots before the one that reaches `minUses` stay inline)
+ * `guard` (default false): each link is preceded by `<style sty-id="x">:host{visibility:hidden}</style>` and its sheet starts with `:host{visibility:inherit}`, so the shadow content stays hidden until the sheet applies (no unstyled flash in Firefox). Stencil's client removes the first `[sty-id]` of the root after it adopts its own sheet, which is the guard: nothing stays hidden after hydration.
  * @returns {{ html: string, files: string[], sheets: { id: string, css: string, file: string }[] }} `files`: the sheets the page links, in first-use order. `sheets`: the same with their css (to re-add them to a store, see `stencilEngine`'s cached pages)
  */
-export const externalizeShadowStyles = (html, store, { preload = false, minUses = 1, seen = new Map() } = {}) => {
+export const externalizeShadowStyles = (html, store, { preload = false, minUses = 1, seen = new Map(), guard = false } = {}) => {
   // 1. Find the roots whose first children are `<style sty-id>`, and group the styles by (id, css).
   let roots = null; // [from, to, item...]: the run of styles starting at `from`, each item { start, end, group }
   let at = html.indexOf(OPEN);
@@ -162,8 +190,10 @@ export const externalizeShadowStyles = (html, store, { preload = false, minUses 
         out += html.slice(start, end);
         continue;
       }
-      group.file = store.add(group.id, group.css); // per piece: marks the sheet recently used again, and re-adds one that was evicted
-      if (!used.has(group.file)) used.set(group.file, { id: group.id, css: group.css, file: group.file });
+      const guarded = guard && !NEEDS_FIRST.test(group.css);
+      group.file = store.add(group.id, guarded ? UNGUARD_CSS + group.css : group.css); // per piece: marks the sheet recently used again, and re-adds one that was evicted
+      if (!used.has(group.file)) used.set(group.file, { id: group.id, css: guarded ? UNGUARD_CSS + group.css : group.css, file: group.file });
+      if (guarded) out += `<style sty-id="${group.id}">${GUARD_CSS}</style>`;
       out += `<link rel="stylesheet" href="${store.base}${group.file}" sty-id="${group.id}">`;
     }
     last = items[items.length - 1].end;

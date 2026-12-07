@@ -43,6 +43,11 @@ const STYLE: u8 = 4;
 const REF: u8 = 5;
 const SPREAD: u8 = 6;
 const SLOT: u8 = 7;
+/// The text of an element that can only hold text (`<textarea>`, `<title>`, `<style>`).
+const TEXT: u8 = 8;
+/// Elements whose content the HTML parser reads as text: no comment marker fits in them, so a child
+/// expression becomes a `TEXT` part on the element itself.
+const TEXT_ONLY: [&str; 3] = ["textarea", "title", "style"];
 
 pub fn generate(
     program: &Program,
@@ -294,25 +299,37 @@ pub fn generate(
                 None => format!("[{}, {}]", json(&l.name), json(&l.method)),
             })
             .collect();
-        let mut style_parts = Vec::new();
-        for style in styles_of(cmp).iter().filter(|s| s.mode == "$") {
+        // The plugin's style modules export `() => css`; the runtime calls what it gets. One style (the
+        // mode-less `$`) is a list; with modes it is `{ $, ios, md }` and the element's mode picks (runtime `styleOf`).
+        let mut by_mode: Vec<(String, Vec<String>)> = Vec::new();
+        for style in styles_of(cmp) {
+            let mut parts = Vec::new();
             for (i, url) in style.urls.iter().enumerate() {
                 let ident = format!("__rs_{}{i}", style.identifier);
                 style_imports.push(format!(
                     "import {ident} from {};",
                     json(&style_import_path(&opts.file, url, cmp, &style.mode))
                 ));
-                style_parts.push(ident);
+                parts.push(ident);
             }
             if let Some(css) = &style.inline {
-                style_parts.push(json(css));
+                parts.push(json(css));
+            }
+            if !parts.is_empty() {
+                by_mode.push((style.mode, parts));
             }
         }
-        // The plugin's style modules export `() => css`; the runtime calls what it gets.
-        let style = if style_parts.is_empty() {
-            "null".to_owned()
-        } else {
-            format!("[{}]", style_parts.join(", "))
+        let style = match by_mode.as_slice() {
+            [] => "null".to_owned(),
+            [(mode, parts)] if mode == "$" => format!("[{}]", parts.join(", ")),
+            _ => format!(
+                "{{ {} }}",
+                by_mode
+                    .iter()
+                    .map(|(mode, parts)| format!("{}: [{}]", json(mode), parts.join(", ")))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
         };
         let delegates = cmp
             .options
@@ -714,6 +731,16 @@ impl<'s> JsxCompiler<'s> {
         if let Some(extra) = self.pending_class.take() {
             b.html.push_str(&format!(" class=\"{extra}\""));
         }
+        // `<textarea>{value}</textarea>`: the children are one text part of the element.
+        let text_value = if TEXT_ONLY.contains(&tag.as_str()) && el.children.iter().any(|c| !matches!(c, JSXChild::Text(_))) {
+            Some(self.text_children(el, &tag)?)
+        } else {
+            None
+        };
+        if let Some(value) = &text_value {
+            b.parts.push(format!("[{mark}, {TEXT}]"));
+            b.values.push(value.clone());
+        }
         if b.parts.len() > before {
             b.html.push_str(" rs");
             b.marks += 1;
@@ -725,16 +752,42 @@ impl<'s> JsxCompiler<'s> {
             }
             return Ok(());
         }
-        if matches!(tag.as_str(), "textarea" | "title" | "style" | "script")
-            && el.children.iter().any(|c| !matches!(c, JSXChild::Text(_)))
-        {
-            return Err(format!("stencilrs runtime: expressions inside <{tag}> are not supported yet"));
+        if tag == "script" && el.children.iter().any(|c| !matches!(c, JSXChild::Text(_))) {
+            return Err("stencilrs runtime: expressions inside <script> are not supported".into());
         }
-        self.children(&el.children, b)?;
+        if text_value.is_none() {
+            self.children(&el.children, b)?;
+        }
         b.html.push_str("</");
         b.html.push_str(&tag);
         b.html.push('>');
         Ok(())
+    }
+
+    /// The children of a text-only element as one value: the expression itself, or an array of
+    /// the texts and expressions when they are mixed (the part joins it, as the vdom's text nodes
+    /// would read).
+    fn text_children(&mut self, el: &JSXElement, tag: &str) -> Result<String, String> {
+        let mut items = Vec::new();
+        let mut dynamic = 0;
+        for c in &el.children {
+            match c {
+                JSXChild::Text(t) => {
+                    let txt = clean_jsx_text(&t.span.source_text(self.source));
+                    if !txt.is_empty() {
+                        items.push(json(&txt.replace("&lt;", "<").replace("&gt;", ">")));
+                    }
+                }
+                JSXChild::ExpressionContainer(c) => {
+                    if let Some(e) = c.expression.as_expression() {
+                        items.push(self.compile_in(e.span(), e)?);
+                        dynamic += 1;
+                    }
+                }
+                _ => return Err(format!("stencilrs runtime: <{tag}> can only hold text and expressions")),
+            }
+        }
+        Ok(if items.len() == 1 && dynamic == 1 { items.remove(0) } else { format!("[{}]", items.join(", ")) })
     }
 
     /// Attributes of `<Host>`: all dynamic, bound to the element itself.
