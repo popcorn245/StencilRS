@@ -121,5 +121,5 @@ export function createShadowStyleStore(options?: { base?: string; max?: number; 
 export function externalizeShadowStyles(
   html: string,
   store: ShadowStyleStore,
-  options?: { preload?: boolean; minUses?: number; seen?: Map<string, unknown> }
+  options?: { preload?: boolean; minUses?: number; guard?: boolean; seen?: Map<string, unknown> }
 ): { html: string; files: string[]; sheets: { id: string; css: string; file: string }[] };
