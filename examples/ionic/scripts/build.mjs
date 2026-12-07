@@ -2,6 +2,7 @@
 //   node scripts/build.mjs stencil    migrated/ (Stencil v5.0.0-beta.25)  ->  dist-stencil/
 //   node scripts/build.mjs stencilrs  migrated/ through stencilrs' Vite plugin (vite.config.ts)  ->  dist-stencilrs/
 //   node scripts/build.mjs stencilrs-rt  the same through the plugin's own runtime (IONIC_RUNTIME=stencilrs)  ->  dist-stencilrs-rt/  (IONIC_EXCLUDE=textarea,... drops components)
+//   node scripts/build.mjs stencilrs-rt-lazy  the same with `lazy: true` (IONIC_LAZY=1): one module per tag and a loader as ionic.js  ->  dist-stencilrs-rt-lazy/
 //   node scripts/build.mjs ssr        migrated/ with only the `ssr` output target (stencil.ssr.config.ts)  ->  dist/hydrate-stencil/index.js
 //   node scripts/build.mjs stencil4   stock upstream (Stencil 4.45.4)     ->  dist-stencil4/
 // Each is a cold, uncached `stencil build` of the same component set with the same output targets
@@ -15,14 +16,14 @@ import { root } from './paths.mjs';
 import { copyCore } from './copy-core.mjs';
 
 const target = process.argv[2];
-const vite = target === 'stencilrs' || target === 'stencilrs-rt';
-if (!['stencil', 'stencil4', 'stencilrs', 'stencilrs-rt', 'ssr'].includes(target)) {
-  console.error('usage: node scripts/build.mjs stencil|stencil4|stencilrs|stencilrs-rt|ssr');
+const vite = target === 'stencilrs' || target === 'stencilrs-rt' || target === 'stencilrs-rt-lazy';
+if (!['stencil', 'stencil4', 'stencilrs', 'stencilrs-rt', 'stencilrs-rt-lazy', 'ssr'].includes(target)) {
+  console.error('usage: node scripts/build.mjs stencil|stencil4|stencilrs|stencilrs-rt|stencilrs-rt-lazy|ssr');
   process.exit(2);
 }
 
 const v5 = target !== 'stencil4';
-const outDir = join(root, { stencil: 'dist-stencil', stencil4: 'dist-stencil4', stencilrs: 'dist-stencilrs', 'stencilrs-rt': 'dist-stencilrs-rt', ssr: join('dist', 'hydrate-stencil') }[target]);
+const outDir = join(root, { stencil: 'dist-stencil', stencil4: 'dist-stencil4', stencilrs: 'dist-stencilrs', 'stencilrs-rt': 'dist-stencilrs-rt', 'stencilrs-rt-lazy': 'dist-stencilrs-rt-lazy', ssr: join('dist', 'hydrate-stencil') }[target]);
 let cwd;
 // Each CLI is its JS entry run with node (not the node_modules/.bin shim, a .cmd on Windows that spawn cannot run).
 let bin;
@@ -81,7 +82,7 @@ if (target === 'ssr') {
 mkdirSync(join(root, 'logs'), { recursive: true });
 const log = createWriteStream(join(root, 'logs', `${target}.log`));
 const started = performance.now();
-const child = spawn(process.execPath, [bin, ...(vite ? ['build', '--config', join(root, 'vite.config.ts')] : target === 'ssr' ? ['build', '--config', 'stencil.ssr.config.ts'] : ['build'])], { cwd: vite ? root : cwd, env: { ...process.env, ...(target === 'stencilrs-rt' ? { IONIC_RUNTIME: 'stencilrs' } : {}), IONIC_OUT_DIR: outDir, IONIC_SSR_DIR: outDir, FORCE_COLOR: '0' } });
+const child = spawn(process.execPath, [bin, ...(vite ? ['build', '--config', join(root, 'vite.config.ts')] : target === 'ssr' ? ['build', '--config', 'stencil.ssr.config.ts'] : ['build'])], { cwd: vite ? root : cwd, env: { ...process.env, ...(target === 'stencilrs-rt' || target === 'stencilrs-rt-lazy' ? { IONIC_RUNTIME: 'stencilrs' } : {}), ...(target === 'stencilrs-rt-lazy' ? { IONIC_LAZY: '1' } : {}), IONIC_OUT_DIR: outDir, IONIC_SSR_DIR: outDir, FORCE_COLOR: '0' } });
 
 let noisy = false;
 const filter = (chunk) => {

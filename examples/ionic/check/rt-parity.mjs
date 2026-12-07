@@ -44,7 +44,7 @@ const page = (b, tag, mode) => `<!doctype html><html lang="en"><head><meta chars
 <link rel="stylesheet" href="/${b}/css/core.css"><link rel="stylesheet" href="/${b}/css/normalize.css"><link rel="stylesheet" href="/${b}/css/structure.css"><link rel="stylesheet" href="/${b}/css/typography.css">
 <script type="module" src="/${b}/ionic.js"></script>
 <style>*,*::before,*::after{caret-color:transparent!important}body{margin:0;padding:8px;position:static;overflow:hidden}.p{padding:8px}</style></head>
-<body>${fixtures[tag]}<script>for (const el of document.querySelectorAll('[data-props]')) Object.assign(el, JSON.parse(el.getAttribute('data-props')));</script></body></html>`;
+<body>${fixtures[tag]}<script type="module">/* after the tags are defined: the default runtime drops a property set on a not yet upgraded element, ours keeps it */for (const el of document.querySelectorAll('[data-props]')) { await customElements.whenDefined(el.localName); Object.assign(el, JSON.parse(el.getAttribute('data-props'))); }</script></body></html>`;
 const server = createServer((req, res) => {
   const u = new URL(req.url, 'http://x');
   const m = u.pathname.match(/^\/(ref|rt)\/(.*)$/);
@@ -117,6 +117,39 @@ const lineDiff = (a, b) => {
     else out.push(`- ${a[i++]}`);
   }
   return out;
+};
+
+// Known, intended differences (README "Known differences"): reported in their own section, not counted as failures.
+// Each names the exact line shape that may differ and nothing else.
+//  toolbar-title-class: the runtime build's <ion-toolbar> has `toolbar-title-default` / `toolbar-title-large` and the
+//  reference's lacks it. <ion-title> emits `ionStyle` from its connectedCallback. In the default custom-elements build
+//  that runs on connect, when ion-title is defined, before ion-toolbar: the toolbar has no listener yet and the event is
+//  lost (stock Ionic on Stencil's lazy loader delivers it: listeners are attached before any instance exists). Ours
+//  loses the first emit too, but a light-DOM parent that relocates its children (ion-header, ion-footer, ion-app,
+//  ion-menu) renders into a fragment and moves them, which disconnects and reconnects them, so ion-title emits a second
+//  time and the toolbar (defined by then) takes it. README "Known differences".
+const KNOWN = [
+  {
+    id: 'toolbar-title-class',
+    // `+ <ion-toolbar ...>` whose only extra classes are those two, paired with an identical `- <ion-toolbar ...>` without them
+    strip: (l) => (/^\+ +<ion-toolbar /.test(l) ? l.replace(/ toolbar-title-(?:default|large)(?=[ "])/g, '') : null),
+  },
+];
+const splitKnown = (lines) => {
+  const gone = new Set(), known = [];
+  lines.forEach((l, i) => {
+    if (!l.startsWith('+ ')) return;
+    for (const k of KNOWN) {
+      const stripped = k.strip(l);
+      if (stripped == null || stripped === l) continue;
+      const j = lines.findIndex((m, jj) => m.startsWith('- ') && !gone.has(jj) && m.slice(2) === stripped.slice(2));
+      if (j < 0) continue;
+      gone.add(i).add(j);
+      known.push({ id: k.id, line: l });
+      break;
+    }
+  });
+  return { known, rest: lines.filter((_, i) => !gone.has(i)) };
 };
 
 const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH ?? '/opt/pw-browsers/chromium' });
@@ -210,7 +243,9 @@ await Promise.all(
       }
       writeFileSync(join(outDir, 'trees', `${tag}-${mode}.ref.txt`), ref.tree.join('\n') + '\n');
       writeFileSync(join(outDir, 'trees', `${tag}-${mode}.rt.txt`), rt.tree.join('\n') + '\n');
-      r.structLines = lineDiff(ref.tree, rt.tree);
+      const split = splitKnown(lineDiff(ref.tree, rt.tree));
+      r.structLines = split.rest;
+      r.knownLines = split.known;
       r.struct = r.structLines.length;
       r.refTreeLines = ref.tree.length;
       for (const [t, [def, hyd]] of Object.entries(rt.states)) {
@@ -220,7 +255,9 @@ await Promise.all(
       }
       for (const t of Object.keys(ref.states)) if (!(t in rt.states)) r.undefinedTags.push(`${t} (absent from the rt page)`);
       // errors the runtime build has that the reference does not
-      r.newErrors = r.rtErrors.filter((e) => !r.refErrors.includes(e));
+      // (the script URL is not part of the message: builds name and group their chunks differently)
+      const bare = (e) => e.replace(/ \(\/(?:ref|rt)\/[^)]*\)$/, '');
+      r.newErrors = r.rtErrors.filter((e) => !r.refErrors.map(bare).includes(bare(e)));
       r.bad = (r.diffPct ?? 100) > maxDiff || r.struct > maxStruct || r.newErrors.length > 0 || r.undefinedTags.length > 0 || r.notHydrated.length > 0;
       results.push(r);
       console.log(`${r.bad ? 'DIFF' : 'ok  '} ${tag} ${mode}  px ${r.diffPct == null ? 'n/a' : r.diffPct.toFixed(2) + '%'}  struct ${r.struct}  errors ${r.newErrors.length}${r.undefinedTags.length ? `  undefined ${r.undefinedTags.join(',')}` : ''}${r.notHydrated.length ? `  not-hydrated ${r.notHydrated.join(',')}` : ''}`);
@@ -246,6 +283,11 @@ if (!withErr.length) md.push('none');
 md.push('', '## Structural differences (composed tree; `-` reference, `+` runtime build; first 14 lines)', '');
 for (const r of [...withStruct].sort((a, b) => b.struct - a.struct)) md.push(`### ${r.tag} (${r.mode}): ${r.struct} line(s) of ${r.refTreeLines}`, '```diff', ...r.structLines.slice(0, 14).map((l) => (l.length > 240 ? l.slice(0, 240) + ' ...' : l)), '```');
 if (!withStruct.length) md.push('none');
+md.push('', '## Known differences (intended, not counted; see README)', '');
+for (const k of KNOWN) {
+  const rs = results.filter((r) => r.knownLines.some((x) => x.id === k.id));
+  md.push(`- \`${k.id}\`: ${rs.reduce((n, r) => n + r.knownLines.filter((x) => x.id === k.id).length, 0)} line(s) in ${rs.map((r) => `${r.tag} ${r.mode}`).join(', ') || 'none'}`);
+}
 md.push('', '## Errors both builds have (not counted)', '');
 const both = results.filter((r) => r.refErrors.length);
 for (const r of both.sort((a, b) => a.tag.localeCompare(b.tag))) md.push(`- ${r.tag} (${r.mode}): ${[...new Set(r.refErrors)].slice(0, 3).map((e) => `\`${e.slice(0, 160)}\``).join(', ')}`);

@@ -17,4 +17,5 @@ dist-hydrate-client-dev/
 dist-client/
 dist-spike/
 dist-stencilrs-rt/
+dist-stencilrs-rt-lazy/
 check/out/

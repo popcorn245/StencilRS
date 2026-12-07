@@ -26,6 +26,32 @@ const __rs_tmpl0 = __rs_template("<p rs><!--rs-->!</p>", [[0, 1, "title"], [1, 0
 render() { return __rs_t(__rs_tmpl0, [this.label, this.label]); }
 ```
 
+## Load order
+
+A component's first load follows Stencil's schedule, not the connect:
+
+- `connectedCallback` runs when the element first connects (the shadow root already exists, as in
+  Stencil, so it can listen on it). `componentWillLoad`, the first `render()`, `componentDidRender`
+  and `componentDidLoad` do not run inside it: they start on a microtask. Every tag the page
+  defines in the same task is therefore defined, and its `@Method`s exist, when any of them loads
+  (`ion-radio-group` calls `setButtonTabindex` on its `ion-radio`s, `ion-menu` calls `isVisible` on
+  `ion-split-pane`).
+- A component inside another that has not rendered yet (the nearest component up the light or shadow
+  tree, Stencil's `s-rc`) waits for that render before it starts, so the parent's `componentWillLoad`
+  and render come first and the child's refs and the parent's children exist when it loads.
+- A component's `componentDidLoad` (and `componentOnReady()`) waits for the components that were
+  waiting on it (`s-p`): a parent finishes after its children. Components that connect after the
+  parent has rendered are not waited for.
+- Updates are unchanged: a state or prop change renders on a microtask.
+- The server renderer (`__RS_SERVER__`) still loads synchronously, and a resumable component that waits
+  for an event loads when woken (see Resuming).
+- A light-DOM component (no shadow root) whose first render has no `<slot>` leaves its children as
+  they were; slot relocation only applies to components that render a slot. (A slot that first
+  appears in a later render does not receive the children.)
+- Per-tag loading (`lazy`, docs/vite-plugin.md): the first load of a tag whose module was fetched later still follows the rules above; the loader defines the tags
+  of one wave in a single pass, so the tags of a template (and of the document) are defined together. The runtime calls `globalThis.$rsLazy?.(html)` when it prepares a
+  template and `$rsLazy(tag)` when it creates an element for a dynamic tag, so a loader can fetch a tag it has not seen; without a loader it is one property read.
+
 ## Covered
 
 `@Prop` (attribute parsing, `reflect`, `mutable`), `@State`, `@Event`, `@Element`, `@Method`,
@@ -442,3 +468,48 @@ npx vite build --config bench/vite.stencilrs.config.ts
 (cd bench/qwik && npm install && npx vite build)   # optional; skipped if dist-qwik is missing
 node bench/run.mjs 15
 ```
+
+## Ionic interactions on this runtime (issue #267)
+
+`examples/ionic/bench-interactions.mjs` loads the Ionic build (`dist-stencilrs`, Stencil's default runtime, and `dist-stencilrs-rt`, this runtime) in Chromium at 4x CPU
+(CDP `Emulation.setCPUThrottlingRate`) and drives real mouse and keyboard events through CDP: toggle one `ion-toggle` in a 200-row `ion-list`, type in an `ion-searchbar` that filters
+200 rows (by `hidden`, and by re-rendering the children), open and close `ion-modal` / `ion-popover` / `ion-alert`, switch `ion-segment` and `ion-tabs`, append 50 `ion-item`s (twice: cold,
+then warm), `ion-datetime` next month, `ion-accordion` expand. Each run is a fresh page per (scenario, build), builds interleaved, median of 9. Per step: `paint` (event to the frame after
+its handlers), PerformanceEventTiming (`durationThreshold` 16, so quieter events read 0), `script` (CDP `ScriptDuration`), style+layout, long tasks. `--profile <scenario> [--trace]`
+writes a CPU profile (top self time; `--trace` adds the renderer's main-thread time by trace event); `--extra name=dir` serves another build, which is how the runs below compare this
+change with the one before it. Raw numbers: `interactions-2026-12-07.json`. All numbers are 4x-throttled milliseconds, a quiet machine (load under 1; an earlier run at load 27 moved
+single medians by 50% and is not used).
+
+| Step | default runtime paint / script | this runtime before paint / script | after paint / script |
+|---|---:|---:|---:|
+| toggle in 200 rows | 159 / 8 | 156 / 10 | 152 / 9 |
+| searchbar type, hide rows | 20 / 7 | 18 / 6 | 16 / 7 |
+| searchbar type, re-render rows | 203 / 112 | 159 / 111 | 150 / 102 |
+| modal open / close | 12 / 6, 5 / 1 | 9 / 5, 14 / 1 | 9 / 4, 9 / 1 |
+| popover open / close | 8 / 4, 9 / 1 | 8 / 4, 10 / 1 | 14 / 4, 12 / 1 |
+| alert open / close | 6 / 4, 7 / 1 | 15 / 3, 9 / 1 | 11 / 4, 6 / 1 |
+| segment switch | 18 / 12 | 12 / 9 | 13 / 8 |
+| tabs switch | 20 / 8 | 20 / 7 | 21 / 7 |
+| append 50 items (cold) | 113 / 64 | 102 / 68 | 97 / 66 |
+| append 50 items (warm) | 98 / 46 | 88 / 56 | 85 / 56 |
+| datetime next month | 17 / 106 | 15 / 108 | 11 / 97 |
+| accordion expand | 18 / 14 | 18 / 11 | 19 / 10 |
+
+What it says:
+
+- **This runtime is at parity with Stencil's default on Ionic interactions** (equal or faster on paint in nearly every row; about 10 ms more script on append, warm). Single paint readings under 16 ms sit
+  below the frame and event-timing resolution, so differences there are noise.
+- **The slow rows are not the runtime's.** Toggling in 200 rows costs ~150 ms to the next paint with 8 ms of script, on both runtimes: with 20 rows it is ~25 ms, and the
+  trace puts 347 of 472 ms of the main thread in `Layerize` (compositor layer building for the 200 shadow-DOM rows). Datetime next-month is ~100 ms of Ionic's own render code
+  (`Intl.DateTimeFormat` built per cell in `getDateTimeFormat`, ~70 ms), the runtime part is ~11 ms. Both are the same on either runtime and belong to Ionic's components and CSS.
+- Where the runtime does matter, creation (append 50, re-render 200 rows), a profile of 400 appended items shows no single hot spot: runtime functions are each under 5% of script; the
+  rest is DOM creation, Ionic's `componentWillLoad` / `render` and event dispatch.
+
+Changes (all behaviour-preserving, `test/runtime-hot-paths.test.js` covers the observable ones; Ionic's parity check output is identical before and after):
+
+- `Base` constructor: the scan for properties set before the upgrade (`hasOwnProperty` for every member name, ~20 on `ion-item`) runs only when the element has any own property, which a fresh `createElement` never does.
+- `classSet`: a class name without whitespace (every key of a class map, most strings) is added without the regex split.
+- A vnode element's scope class is checked once per element instead of `classList.contains` on every render.
+- Shadow components adopt one shared `[sheet]` array per component and mode instead of allocating one per instance.
+
+Together they take about 5 to 10% off the script of creation-heavy steps (append, re-render) at 4x; nothing else moved beyond noise.

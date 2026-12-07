@@ -122,6 +122,19 @@ export class SsrMixed {
     return <ul>{this.items.split(',').map((i, n) => (n % 2 ? <li key={i}>{i}</li> : <li key={i}><b>{i}</b><ssr-badge count={n} /></li>))}</ul>;
   }
 }`,
+  // Light DOM with no <slot>: its children stay where they are (Stencil's hasSlotRelocation is off).
+  'ssr-plain': `import { Component, Prop, h } from '@stencil/core';
+@Component({ tag: 'ssr-plain', encapsulation: { type: 'scoped' }, styles: '.lead{color:red}' })
+export class SsrPlain {
+  @Prop() label = 'L';
+  render() { return <p class="lead">{this.label}</p>; }
+}`,
+  'ssr-bare': `import { Component, Prop, h } from '@stencil/core';
+@Component({ tag: 'ssr-bare' })
+export class SsrBare {
+  @Prop() label = 'L';
+  render() { return <p class="lead">{this.label}</p>; }
+}`,
   'ssr-nest': `import { Component, Prop, h } from '@stencil/core';
 @Component({ tag: 'ssr-nest', encapsulation: { type: 'scoped' } })
 export class SsrNest {
