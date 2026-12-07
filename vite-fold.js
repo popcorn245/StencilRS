@@ -593,7 +593,7 @@ export async function foldFlagsForBuild(ctx, scanner, { appData, root, dirs, sig
   const note = (m) => ctx.warn(`[stencilrs] foldRuntimeFlags: ${m}\n  Every runtime feature stays on (as with foldRuntimeFlags: false). Add the folders of the components to foldRuntimeFlags.dirs, or set foldRuntimeFlags: false.`);
   const base = defaultBuildFlags(appData.id.split('?')[0]);
   // Every flag on, as the runtime has them, with what the project asked for (`signals`, `buildFlags`, `hydrateClient`) on top.
-  const allOn = (scan) => ({ ...base, ...(signals || scan?.signalsImport ? { vdomSignals: true } : {}), ...overrides });
+  const allOn = (scan) => ({ ...base, ...(signals || scan?.signalsImport ? { vdomSignals: true } : {}), ...overrides, ...(overrides.hydrateClientSide === 'auto' ? { hydrateClientSide: base.hydrateClientSide } : {}) });
   const scan = await scanner.scan(root, { dirs, entries, extraSources, skipPackages, resolveSpec: (spec, importer) => ctx.resolve(spec, importer, { skipSelf: true }), aliases });
   if (ctx.meta?.watchMode) for (const f of scan.watch) ctx.addWatchFile(f);
   if (scan.failed.length) {
@@ -616,14 +616,16 @@ export async function foldFlagsForBuild(ctx, scanner, { appData, root, dirs, sig
     if (verbose) ctx.info?.('[stencilrs] foldRuntimeFlags: no component found, every runtime feature stays on');
     return { flags: null, allOn: allOn(scan), scan };
   }
-  // `hydrateClientSide` is 'auto': on when the project shows it server-renders (`hydrateClient`, a stencil.config SSR output target, an import of
+  // `hydrateClientSide`: on (Stencil's default for a client that may meet server HTML), unless `buildFlags` says otherwise. `buildFlags: { hydrateClientSide: 'auto' }`
+  // (opt-in: a client built apart from its server, e.g. a lib build beside `buildHydrate`, shows no sign of SSR) turns it on when the project shows it server-renders (`hydrateClient`, a stencil.config SSR output target, an import of
   // `@popcorn245/stencilrs/ssr` or `/express`), off otherwise, as `stencil build` does. `buildFlags` / `hydrateClient` (in `overrides`) win.
-  const auto = overrides.hydrateClientSide === undefined;
-  const hydrateClientSide = overrides.hydrateClientSide ?? (serverRenders || scan.ssrImport);
+  const auto = overrides.hydrateClientSide === 'auto';
+  const hydrateClientSide = auto ? serverRenders || scan.ssrImport : (overrides.hydrateClientSide ?? base.hydrateClientSide);
   const flags = {
     ...base,
     ...standaloneFlags(scan.cmps, { hydrateClientSide, signals: signals || scan.signalsImport, overrides }),
     ...overrides,
+    hydrateClientSide,
   };
   if (verbose) {
     ctx.info?.(`[stencilrs] foldRuntimeFlags: ${scan.cmps.length} component(s) in ${Math.round(scan.ms)} ms, ${Object.values(flags).filter(Boolean).length}/${Object.keys(flags).length} flags on` + (scan.fallback.length ? `, ${scan.fallback.length} file(s) read by Stencil's compiler (${scan.fallback.slice(0, 3).map((f) => rel(root, f.file) + ': ' + f.reason).join('; ')})` : ''));
