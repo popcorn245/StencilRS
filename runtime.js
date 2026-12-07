@@ -54,6 +54,7 @@ export const template = (html, parts, svg = false, host = null) => ({ html, part
 export const t = (tmpl, v, k) => ({ $t: tmpl, v, k });
 
 const prepare = (tmpl) => {
+  globalThis.$rsLazy?.(tmpl.html); // a `lazy` build (lazy-client.js): loads the tags this template writes that are not there yet
   if (F_RESUME && pending.size) for (const tag of pending.keys()) if (tmpl.html.includes(`<${tag}`)) ensureDefined(tag);
   const te = document.createElement('template');
   te.innerHTML = tmpl.svg ? `<svg>${tmpl.html}</svg>` : tmpl.html;
@@ -564,6 +565,7 @@ function setH(v) {
     const svg = v.tag === 'svg' || (!!parent && parent.namespaceURI === SVG_NS && parent.localName !== 'foreignObject');
     const adopt = adopting(this.host);
     if (F_RESUME && pending.size) ensureDefined(v.tag);
+    globalThis.$rsLazy?.(v.tag);
     const el = claim(this.host, v.tag, () => (svg ? document.createElementNS(SVG_NS, v.tag) : document.createElement(v.tag)));
     const marker = claim(this.host, 8, () => el.appendChild(document.createComment('')));
     // Its props may hold handlers and refs, which the client must run.

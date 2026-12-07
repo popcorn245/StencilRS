@@ -34,6 +34,7 @@ import { existsSync, readFileSync, statSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { lazyOptions, scanTags, writeLazy, preloadLinks, MANIFEST_PLACEHOLDER } from './vite-lazy.js';
 import { buildId, foldBuildFlags, transpile, transpileAsync } from './index.js';
 import { generateTypes } from './vite-types.js';
 import { createTypecheck, formatFailure } from './vite-typecheck.js';
@@ -74,9 +75,12 @@ const SIGNALS_OFF = 'signals are off: set `signals: true` in stencilrs() in your
 const SIGNALS_FILE = fileURLToPath(new URL('./signals.js', import.meta.url));
 const OWN_DIR = dirname(SIGNALS_FILE).replaceAll('\\', '/'); // this package's own runtime modules (signals.js, islands-client.js)
 const RUNTIME_FILE = fileURLToPath(new URL('./runtime.js', import.meta.url));
+const LAZY_CLIENT_FILE = fileURLToPath(new URL('./lazy-client.js', import.meta.url)).replaceAll('\\', '/');
+const SCRIPT_RE = /\.[cm]?[jt]sx?$/;
+const SIDE_EFFECT_IMPORT_RE = /^[ \t]*import\s*(["'])([^"'\n]+)\1\s*;?[ \t]*$/gm;
 const RUNTIME_HOT_FILE = fileURLToPath(new URL('./runtime-hot.js', import.meta.url));
 // The runtime's own files: what a module imports from them is not a use of the runtime (`runtimeFeatures`).
-const OWN_RUNTIME_FILES = new Set([RUNTIME_FILE, RUNTIME_HOT_FILE, SIGNALS_FILE, ...['runtime-server.js', 'islands-client.js'].map((f) => fileURLToPath(new URL(`./${f}`, import.meta.url)))]);
+const OWN_RUNTIME_FILES = new Set([RUNTIME_FILE, RUNTIME_HOT_FILE, SIGNALS_FILE, ...['runtime-server.js', 'islands-client.js', 'lazy-client.js'].map((f) => fileURLToPath(new URL(`./${f}`, import.meta.url)))]);
 const SIGNALS_PEERS = new Set(['@stencil/core', 'signal-polyfill']);
 const shippedPolyfill = () => fileURLToPath(import.meta.resolve('signal-polyfill'));
 // Folders at the project root that `stencil build` writes build output and caches into (`www`, `dist`,
@@ -134,7 +138,7 @@ export function watchIgnoreMatcher(root, folders) {
  * The manifest of a `hydrateClient` build: `tags` maps each tag to the module that defines it, `imports` lists the chunks each of those
  * modules needs (static imports of chunks of this build, transitively), for preloading. Paths are relative to the output directory.
  */
-export function componentManifest(bundle, files) {
+export function componentManifest(bundle, files, uses = null) {
   const tags = {};
   const imports = {};
   const closure = (name, seen = new Set()) => {
@@ -150,7 +154,7 @@ export function componentManifest(bundle, files) {
     imports[chunk.fileName] = [...closure(chunk.fileName)];
   }
   const sorted = (o) => Object.fromEntries(Object.entries(o).sort(([a], [b]) => (a < b ? -1 : 1)));
-  return JSON.stringify({ version: 1, tags: sorted(tags), imports: sorted(imports) }, null, 2) + '\n';
+  return JSON.stringify({ version: 1, tags: sorted(tags), ...(uses ? { uses: sorted(uses) } : {}), imports: sorted(imports) }, null, 2) + '\n';
 }
 
 /** @stencil/unplugin's `resolveSpecifier`, which stencilrs' ancestor walk mirrors. */
@@ -303,7 +307,7 @@ const SPEC_PAGE_OPTIONS = {
  *   single-file transpileSync (and so @stencil/unplugin) produces.
  */
 export function stencilrs(options = {}) {
-  const { signals = false, fallback = true, watchIgnore = DEFAULT_WATCH_IGNORE, deferWatch = true, verbose = false, dts = false, resolveImports = true, componentExport = 'customelement', buildFlags = {}, foldRuntimeFlags: foldOption, hydrateClient: hydrateClientOption = false, css: cssOptions = {}, styleModes: styleModesOption, typecheck = false, runtime = 'stencil', runtimeFeatures: runtimeFeaturesOption, stringRenderer = false, ...stencilOptions } = options;
+  const { signals = false, fallback = true, watchIgnore = DEFAULT_WATCH_IGNORE, deferWatch = true, verbose = false, dts = false, resolveImports = true, componentExport = 'customelement', buildFlags = {}, foldRuntimeFlags: foldOption, hydrateClient: hydrateClientOption = false, lazy: lazyOption = false, css: cssOptions = {}, styleModes: styleModesOption, typecheck = false, runtime = 'stencil', runtimeFeatures: runtimeFeaturesOption, stringRenderer = false, ...stencilOptions } = options;
   if (componentExport !== 'customelement' && componentExport !== 'ssr') {
     throw new Error(`[stencilrs] componentExport must be 'customelement' or 'ssr', got ${JSON.stringify(componentExport)}`);
   }
@@ -333,6 +337,7 @@ export function stencilrs(options = {}) {
           seen.add(id);
           const info = await ctx.load({ id, resolveDependencies: true });
           queue.push(...info.importedIds, ...info.dynamicallyImportedIds);
+          for (const f of splitFiles.keys()) if (!seen.has(f)) queue.push(f); // `lazy`: components no module imports any more
         }
         chosen = autoRuntimeFeatures(featureScan.features(seen), { client: mode === 'client', signals });
       }
@@ -356,13 +361,24 @@ export function stencilrs(options = {}) {
   let entryFiles = [];
   const hydrateClient = hydrateClientOptions(hydrateClientOption);
   if (hydrateClient && ssr) throw new Error(`[stencilrs] hydrateClient is the browser build: it cannot be combined with componentExport: 'ssr'`);
-  // `hydrateClient.split`: the component files of this build (file -> tag), each emitted as an entry chunk of its own.
+  // `lazy` (vite-lazy.js, lazy-client.js): a client build of the stencilrs runtime that loads each tag's module when the tag appears.
+  const lazy = lazyOptions(lazyOption);
+  if (lazy && (runtime !== 'stencilrs' || ssr)) throw new Error(`[stencilrs] lazy needs runtime: 'stencilrs' and the browser build (not componentExport: 'ssr')`);
+  if (lazy && hydrateClient) throw new Error(`[stencilrs] lazy and hydrateClient are two ways to split the client: use one (hydrateClient.split is the one for server-rendered html)`);
+  const lazyActive = () => !!lazy && isBuild && !isDev && !specPage && !viteSsrBuild;
+  // `hydrateClient.split` / `lazy`: the component files of this build (file -> tag), each emitted as an entry chunk of its own.
   const splitFiles = new Map();
+  const perTag = hydrateClient?.split ? hydrateClient : lazy;
   const emitSplit = (ctx, file, tag) => {
-    if (!hydrateClient?.split || isDev || specPage || splitFiles.get(file) === tag) return;
+    if (!perTag || (perTag === lazy && !lazyActive()) || isDev || specPage || splitFiles.get(file) === tag) return;
     splitFiles.set(file, tag);
-    ctx.emitFile({ type: 'chunk', id: file, fileName: `${hydrateClient.dir ? hydrateClient.dir + '/' : ''}${tag}.js`, preserveSignature: 'strict' });
+    ctx.emitFile({ type: 'chunk', id: file, fileName: `${perTag.dir ? perTag.dir + '/' : ''}${tag}.js`, preserveSignature: 'strict' });
   };
+  // `lazy`: the candidate custom element names each compiled file's templates write (file -> names), and the manifest of the last build.
+  const scannedTags = new Map();
+  let lazyManifest = null;
+  let lazyBase = '/';
+  const htmlScripts = new Set();
   // `hydrateClient.collections`: a collection's components, as decorated source served at a virtual path (file -> code) and the file they came from.
   const collectionSource = new Map();
   const collectionOrigin = new Map();
@@ -381,10 +397,10 @@ export function stencilrs(options = {}) {
   };
   const emitExtraTags = async (ctx) => {
     if (hydrateClient?.islands) ctx.emitFile({ type: 'chunk', id: fileURLToPath(new URL('./islands-client.js', import.meta.url)), fileName: 'islands.js', preserveSignature: 'strict' });
-    for (const c of loadCollections()) emitSplit(ctx, c.file, c.tagName);
-    for (const [tag, file] of Object.entries(hydrateClient?.tags ?? {})) {
+    if (hydrateClient) for (const c of loadCollections()) emitSplit(ctx, c.file, c.tagName);
+    for (const [tag, file] of Object.entries((hydrateClient || lazy)?.tags ?? {})) {
       const resolved = await ctx.resolve(file, undefined, { skipSelf: true });
-      if (!resolved) ctx.error(`[stencilrs] hydrateClient.tags: cannot resolve ${JSON.stringify(file)} for <${tag}>`);
+      if (!resolved) ctx.error(`[stencilrs] ${hydrateClient ? 'hydrateClient' : 'lazy'}.tags: cannot resolve ${JSON.stringify(file)} for <${tag}>`);
       emitSplit(ctx, resolved.id, tag);
     }
   };
@@ -687,6 +703,7 @@ export function stencilrs(options = {}) {
       isDev = stencilOptions.dev ?? config.command === 'serve';
       foldFlags = config.command === 'build' && !specPage;
       isBuild = config.command === 'build';
+      lazyBase = config.base ?? '/';
       resolveAliases = (Array.isArray(config.resolve?.alias) ? config.resolve.alias : []).map((a) => a.find);
       viteSsrBuild = !!config.build?.ssr; // a Vite SSR bundle: the server runtime, whose flags are not these
       buildStamps = config.command === 'build';
@@ -752,7 +769,9 @@ export function stencilrs(options = {}) {
       featuresChosen = null; // `runtimeFeatures` is decided again for every build, from the modules it transforms
       buildInput = options?.input;
       splitFiles.clear(); // `emitFile` is per build: a watch rebuild emits every component's entry again
-      if (hydrateClient && !isDev && !specPage) await emitExtraTags(this);
+      scannedTags.clear();
+      lazyManifest = null;
+      if ((hydrateClient || lazyActive()) && !isDev && !specPage) await emitExtraTags(this);
       foldedFlags = null;
       foldWarnHydration = false;
       foldPending = null;
@@ -886,6 +905,7 @@ export function stencilrs(options = {}) {
         const errors = fine.diagnostics.filter((d) => d.level === 'error' && !d.message.startsWith('stencilrs:'));
         if (errors.length) this.error(`[stencilrs] ${file}:\n${errors.map((d) => d.message).join('\n')}`);
         if (featuresOn) featureScan.compiled(file, { components: [], code: fine.code, source: code });
+        if (lazy) scannedTags.set(file, scanTags(fine.code));
         return { code: fine.code, map: null };
       }
       if (!DECORATORS_RE.test(code)) {
@@ -940,6 +960,10 @@ export function stencilrs(options = {}) {
         counts.stencilrs++;
         handled.add(file);
         fileToTag.set(file, fine.components[0].tagName);
+        if (lazy) {
+          scannedTags.set(file, scanTags(fine.code));
+          emitSplit(this, file, fine.components[0].tagName);
+        }
         // Hot reload: the module accepts itself; `define` moves the new class onto the registered one.
         // Dev only: the runtime's hot-reload half, which also turns on its hydration warnings.
         return { code: isDev ? `import ${JSON.stringify(RUNTIME_HOT_FILE)};\n${fine.code}\nif (import.meta.hot) import.meta.hot.accept();\n` : fine.code, map: null };
@@ -1134,6 +1158,7 @@ export function stencilrs(options = {}) {
     },
 
     async generateBundle(outputOptions, bundle) {
+      if (lazyActive() && splitFiles.size) lazyManifest = writeLazy(this, bundle, { files: splitFiles, scanned: scannedTags, options: lazy, componentManifest });
       if (hydrateClient?.split && hydrateClient.manifest && splitFiles.size) this.emitFile({ type: 'asset', fileName: hydrateClient.manifest, source: componentManifest(bundle, splitFiles) });
       // Before the bundle is written: a type error leaves no output. `dts` with a write waits for `writeBundle`.
       if (checker.enabled && !checkDev && !deferCheck) await awaitCheck(this);
@@ -1200,7 +1225,48 @@ export function stencilrs(options = {}) {
     },
   };
 
-  return [plugin];
+  // `lazy`: the loader goes into each entry module (after its own imports, so Ionic-style global init modules run first), and an html entry
+  // preloads the tags its markup uses. The component imports of the entry are cut where the bundle is written (`writeLazy`).
+  const lazyPlugin = {
+    name: 'stencilrs:lazy',
+    enforce: 'pre', // before the main plugin, which resolves the imports the html entry's script makes
+    // The scripts an html entry imports: the entries of the page.
+    async resolveId(source, importer, opts) {
+      if (!importer || !lazyActive() || !importer.split('?')[0].endsWith('.html')) return null;
+      const resolved = await this.resolve(source, importer, { ...opts, skipSelf: true });
+      if (resolved && !resolved.external) htmlScripts.add(resolved.id.split('?')[0].replaceAll('\\', '/'));
+      return resolved;
+    },
+    async transform(code, id) {
+      if (!lazyActive() || id.startsWith('\0') || id.includes('/node_modules/') || !SCRIPT_RE.test(id.split('?')[0]) || code.includes(MANIFEST_PLACEHOLDER)) return null;
+      const file = id.split('?')[0].replaceAll('\\', '/');
+      if (splitFiles.has(file) || fileToTag.has(file) || OWN_RUNTIME_FILES.has(file)) return null;
+      // `import './button'` of a component file no longer loads it (every tag loads when it appears): the import is dropped. A module that imports
+      // something from a component keeps the import, and the component loads with it.
+      let out = code;
+      for (const m of [...code.matchAll(SIDE_EFFECT_IMPORT_RE)]) {
+        const resolved = await this.resolve(m[2], id, { skipSelf: true });
+        if (!resolved || resolved.external || resolved.id.startsWith('\0') || resolved.id.includes('/node_modules/')) continue;
+        const target = resolved.id.split('?')[0].replaceAll('\\', '/');
+        if (!SCRIPT_RE.test(target) || !/@Component\s*\(/.test(readFileSync(target, 'utf8'))) continue;
+        await this.load({ id: resolved.id }); // its transform names the tag and emits its module
+        if (splitFiles.has(target)) out = out.replace(m[0], '');
+      }
+      // The entry: a build input, or the script an html entry loads (the html module itself is the entry then).
+      const info = this.getModuleInfo(id);
+      if (!info?.isEntry && !htmlScripts.has(file)) return out === code ? null : { code: out, map: null };
+      return { code: `${out}\nimport { boot as __rsLazyBoot } from ${JSON.stringify(LAZY_CLIENT_FILE)};\n__rsLazyBoot(${JSON.stringify(MANIFEST_PLACEHOLDER)});\n`, map: null };
+    },
+    transformIndexHtml: {
+      order: 'post',
+      handler(html) {
+        if (!lazyActive() || !lazy.preload || !lazyManifest) return undefined;
+        const tags = preloadLinks(html, lazyManifest, lazyBase.endsWith('/') || lazyBase === '' ? lazyBase : lazyBase + '/');
+        return tags.length ? tags : undefined;
+      },
+    },
+  };
+  return lazy ? [lazyPlugin, plugin] : [plugin];
 }
 
 /** @stencil/unplugin's `stencilSpecPage`, compiled by stencilrs: for `newSpecPage` in Vitest. */

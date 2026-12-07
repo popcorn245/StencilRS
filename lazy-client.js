@@ -1,0 +1,130 @@
+// The loader of `lazy` builds (docs/vite-plugin.md, "Loading components per tag"). The plugin adds `boot(manifest)` to the build's entry module;
+// the manifest is written into the entry when the bundle is written:
+//
+//   { t: { "ion-button": "components/ion-button.js" },      the module that defines each tag (paths relative to the entry)
+//     u: { "ion-select": ["ion-icon", ...] },              the tags a tag's templates use, transitively: they load with it, in one wave
+//     c: ["chunk-a1b2.js", ...], i: { "ion-select": [0] } } the shared chunks a tag's module imports, to preload (not the entry's own)
+//
+// A tag loads the first time it shows up: in the document at boot, in a node added later (one MutationObserver on the document), in a template or
+// element the runtime renders (`$rsLazy`, called by runtime.js with the template's html or the tag), in `customElements.whenDefined(tag)` (Ionic's
+// controllers wait for it before `document.createElement('ion-alert')`), or through `componentOnReady()` on an element whose tag is not defined yet.
+//
+// Every tag of a wave is imported with `customElements.define` held back, then defined in one synchronous pass once no import is in flight:
+// a parent that sets props on its children in `componentWillLoad` must find them defined (islands-client.js has the same rule). A tag is
+// requested once and defined once. `$rsLazy.load(...tags)` loads on purpose; it resolves when they are defined.
+
+export const boot = (manifest) => {
+  if (globalThis.$rsLazy) return globalThis.$rsLazy;
+  const { t: tags, u: uses = {}, c: chunks = [], i: needs = {} } = manifest;
+  const names = Object.keys(tags);
+  const selector = names.join(',');
+  const registry = customElements;
+  const define = registry.define.bind(registry);
+  const whenDefined = registry.whenDefined.bind(registry);
+  const requested = new Set();
+  const batch = new Set();
+  const preloaded = new Set();
+  let held = [];
+  let inflight = 0;
+  let scheduled = false;
+
+  // The manifest's order (the tags sorted, which is the order a single bundle defines them in), not the order the network delivered the modules in:
+  // defining a tag upgrades its elements, so which tag is defined first decides what an event emitted at connect time finds listening.
+  const order = new Map(names.map((tag, i) => [tag, i]));
+  const pass = () => {
+    const list = held.sort((a, b) => (order.get(a[0]) ?? names.length) - (order.get(b[0]) ?? names.length));
+    held = [];
+    for (const args of list) registry.get(args[0]) || define(...args);
+  };
+  registry.define = (...args) => (inflight ? held.push(args) : define(...args));
+
+  const preload = (file) => {
+    if (preloaded.has(file) || !document.head) return;
+    preloaded.add(file);
+    const link = document.createElement('link');
+    link.rel = 'modulepreload';
+    link.href = new URL(file, import.meta.url).href;
+    document.head.append(link);
+  };
+
+  const run = (list) => {
+    const need = new Set();
+    for (const tag of list) for (const t of [tag, ...(uses[tag] ?? [])]) if (tags[t] && !requested.has(t) && !registry.get(t)) need.add(t);
+    if (!need.size) return;
+    inflight++;
+    for (const t of need) {
+      requested.add(t);
+      for (const i of needs[t] ?? []) preload(chunks[i]);
+    }
+    Promise.all(
+      [...need].map((t) =>
+        import(/* @vite-ignore */ new URL(tags[t], import.meta.url).href).catch((error) => {
+          requested.delete(t); // a later sighting tries again
+          console.error(`[stencilrs] <${t}> did not load`, error);
+        })
+      )
+    ).finally(() => {
+      if (!--inflight) pass();
+    });
+  };
+
+  // What is seen in one task is one wave.
+  const add = (tag) => {
+    if (!tags[tag] || requested.has(tag)) return;
+    batch.add(tag);
+    if (scheduled) return;
+    scheduled = true;
+    queueMicrotask(() => {
+      scheduled = false;
+      const list = [...batch];
+      batch.clear();
+      run(list);
+    });
+  };
+  const scan = (node) => {
+    if (node.nodeType !== 1) return;
+    add(node.localName);
+    for (const el of node.querySelectorAll(selector)) add(el.localName);
+  };
+
+  const api = (what) => {
+    if (what[0] === '<') for (const m of what.matchAll(/<([a-z][a-z0-9]*-[a-z0-9-]*)/g)) add(m[1]);
+    else add(what);
+  };
+  api.load = (...list) => {
+    for (const t of list) add(t);
+    return Promise.all(list.map((t) => whenDefined(t)));
+  };
+  api.tags = tags;
+  api.requested = requested;
+  globalThis.$rsLazy = api;
+
+  registry.whenDefined = (tag) => (add(tag), whenDefined(tag));
+
+  // `el.componentOnReady()` on an element whose tag is not defined yet: load it, then ask the element.
+  const stub = function () {
+    const el = this;
+    const tag = el.localName;
+    add(tag);
+    return whenDefined(tag).then(() => {
+      registry.upgrade(el);
+      // A class that has no `componentOnReady` of its own (a component of another runtime, before it connects) is as ready as it gets.
+      return typeof el.componentOnReady === 'function' ? el.componentOnReady() : el;
+    });
+  };
+  Object.defineProperty(HTMLElement.prototype, 'componentOnReady', {
+    configurable: true,
+    get() {
+      return tags[this.localName] && !registry.get(this.localName) ? stub : undefined;
+    },
+    set(value) {
+      Object.defineProperty(this, 'componentOnReady', { value, writable: true, configurable: true, enumerable: true });
+    },
+  });
+
+  if (document.documentElement) scan(document.documentElement);
+  new MutationObserver((records) => {
+    for (const r of records) for (const n of r.addedNodes) scan(n);
+  }).observe(document, { childList: true, subtree: true });
+  return api;
+};

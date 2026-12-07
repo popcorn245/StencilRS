@@ -48,6 +48,9 @@ A component's first load follows Stencil's schedule, not the connect:
 - A light-DOM component (no shadow root) whose first render has no `<slot>` leaves its children as
   they were; slot relocation only applies to components that render a slot. (A slot that first
   appears in a later render does not receive the children.)
+- Per-tag loading (`lazy`, docs/vite-plugin.md): the first load of a tag whose module was fetched later still follows the rules above; the loader defines the tags
+  of one wave in a single pass, so the tags of a template (and of the document) are defined together. The runtime calls `globalThis.$rsLazy?.(html)` when it prepares a
+  template and `$rsLazy(tag)` when it creates an element for a dynamic tag, so a loader can fetch a tag it has not seen; without a loader it is one property read.
 
 ## Covered
 
