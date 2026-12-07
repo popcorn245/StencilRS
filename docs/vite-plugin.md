@@ -248,6 +248,19 @@ stencilrs({ deferWatch: { idle: 500, cap: 10_000 } }); // the two times, in ms
 The defaults give the CSS `stencil build` writes with `autoprefixCss: true` (the Ionic check compares 94 to 95 of
 96 stylesheets as identical text). @stencil/unplugin runs lightningcss with no targets and `minify: true`;
 `css: { targets: false, minify: true }` reproduces that byte for byte (the ui-kit's `compare:css` does).
+### One mode's stylesheets (`styleModes`)
+
+A component with `styleUrls: { ios, md }` imports both modes' CSS, and the runtime picks `style[mode]` at first render. A page that
+only ever renders one mode (Ionic: `md` on Android and desktop) can drop the other at build time:
+
+```ts
+stencilrs({ styleModes: ['md'] }); // ios stylesheets become empty modules: never read, compiled or shipped
+```
+
+Opt-in; the default (unset) ships every mode, unchanged. Only stylesheets declared per mode are affected (a plain `styleUrl` has no
+mode). An element that asks for a dropped mode (`<ion-button mode="ios">`) renders unstyled for that mode, and the dev server logs a
+console warning naming the component and the kept modes. This is the build-time ("phase one") design; loading the other mode on demand is not implemented.
+
 ### Sass: `sass-embedded` (optional, installed by the project)
 
 When `sass-embedded` resolves from the project, component Sass is compiled with it: one compiler process, with up to
