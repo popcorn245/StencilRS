@@ -115,15 +115,18 @@ const claim = (host, shape, make) => {
 };
 const adopting = (host) => F_HYDRATE && !!(host && host.__adoptMap);
 
-const instantiate = (tmpl, host) => {
+const instantiate = (orig, host) => {
+  const tmpl = rescope(orig, host);
   if (!tmpl.el) prepare(tmpl);
   if (F_HYDRATE && adopting(host)) {
     const inst = adoptInstance(tmpl, host);
     inst.h = host;
+    inst.tmpl = orig;
     return inst;
   }
   const inst = cloneInstance(tmpl, host);
   inst.h = host;
+  inst.tmpl = orig;
   if (SERVER && host) {
     for (const n of inst.top) if (n !== inst.start) claim(host, 0, () => n);
     for (const p of inst.marked) claim(host, 0, () => p);
@@ -133,6 +136,25 @@ const instantiate = (tmpl, host) => {
   }
   inst.marked = null;
   return inst;
+};
+
+/**
+ * Compiled templates carry `sc-<tag>` (and `-s`) on a scoped component's elements; one with style modes uses the mode's scope
+ * (`sc-<tag>-<mode>`, Stencil's getScopeId). Its templates are copied once per mode with the classes renamed.
+ */
+const scopeOf = (host) => {
+  const m = host.constructor?.__meta;
+  return (host.__sc ??= m?.scoped ? `sc-${m.style ? styleOf(host, m)[1] : m.tag}` : '');
+};
+const rescope = (tmpl, host) => {
+  const sc = host && scopeOf(host);
+  const old = sc && `sc-${host.constructor.__meta.tag}`;
+  if (!sc || sc === old) return tmpl;
+  return ((tmpl.$m ||= {})[sc] ||= {
+    ...tmpl,
+    el: null,
+    html: tmpl.html.replace(/ class="([^"]*)"/g, (_, c) => ` class="${c.split(' ').map((k) => (k === old ? sc : k === `${old}-s` ? `${sc}-s` : k)).join(' ')}"`),
+  });
 };
 
 const adoptInstance = (tmpl, host) => {
@@ -553,7 +575,8 @@ function setH(v) {
     if (!adopt) place(el, this.m);
   }
   this.hprops.set(v.props);
-  if (v.sc && !this.hel.classList.contains(v.sc)) this.hel.classList.add(v.sc);
+  const sc = v.sc && ((this.host && scopeOf(this.host)) || v.sc);
+  if (sc && !this.hel.classList.contains(sc)) this.hel.classList.add(sc);
   this.hkids.set(v.children);
 }
 
@@ -865,15 +888,9 @@ const styleOf = (el, meta) => {
   const m = getMode(el);
   return m && s[m] ? [s[m], `${meta.tag}-${m}`] : [s.$, meta.tag];
 };
-// A scoped mode's CSS uses `sc-<tag>-<mode>`, but the compiled templates carry `sc-<tag>`: rewritten to what the elements have.
-const cssOf = (Cstr, style, id) => {
-  const css = cssText(style);
-  const tag = Cstr.__meta.tag;
-  return id !== tag && Cstr.__meta.scoped ? css.split(`sc-${id}`).join(`sc-${tag}`) : css;
-};
 const sheetFor = (Cstr, style, id) => {
   const all = sheets.get(Cstr) || sheets.set(Cstr, {}).get(Cstr);
-  if (!all[id]) (all[id] = new CSSStyleSheet()).replaceSync(cssOf(Cstr, style, id));
+  if (!all[id]) (all[id] = new CSSStyleSheet()).replaceSync(cssText(style));
   return all[id];
 };
 
@@ -883,7 +900,7 @@ const shadowStyle = (root, Cstr, [style, id]) => {
   if (!style) return;
   if (canAdopt) root.adoptedStyleSheets = [sheetFor(Cstr, style, id)];
   else {
-    const el = Object.assign(document.createElement('style'), { textContent: cssOf(Cstr, style, id) });
+    const el = Object.assign(document.createElement('style'), { textContent: cssText(style) });
     el.setAttribute('sty-id', id);
     root.prepend(el);
   }
@@ -897,7 +914,7 @@ const injectStyle = (root, Cstr, [style, id]) => {
   done.add(id);
   const into = root.nodeType === 9 ? root.head : root;
   if (root.querySelector(`style[sty-id="${id}"]`)) return; // server-rendered
-  const el = Object.assign(document.createElement('style'), { textContent: cssOf(Cstr, style, id) });
+  const el = Object.assign(document.createElement('style'), { textContent: cssText(style) });
   el.setAttribute('sty-id', id);
   into.prepend(el);
 };
@@ -1532,7 +1549,7 @@ export class Base extends (F_LIGHT ? Light : HTMLElement) {
     } else {
       if (F_LIGHT) {
         if (meta.style) injectStyle(this.getRootNode(), this.constructor, styleOf(this, meta));
-        if (meta.scoped) this.classList.add(`sc-${meta.tag}-h`);
+        if (meta.scoped) this.classList.add(`${scopeOf(this)}-h`);
         // Slot relocation: the host's own children wait here until a <slot> part takes them.
         // A render without a <slot> leaves them be, as in Stencil.
         if (relocates(this.constructor)) {
@@ -1866,7 +1883,7 @@ let hot = null;
 /** For runtime-hot.js: installs `{ track(el), swap(Old, New, meta) }`. */
 export const __hot = (h) => {
   hot = h;
-  return { sheets, cssOf };
+  return { sheets, cssText };
 };
 
 /** Stencil's `createEvent`: `this.changed.emit(detail)`. */
