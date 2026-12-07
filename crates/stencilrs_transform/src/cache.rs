@@ -195,7 +195,11 @@ static TAG_INDEXES: OnceLock<Mutex<HashMap<PathBuf, TagIndex>>> = OnceLock::new(
 /// that is not found is believed for `TAG_MISS_TTL` before the project is walked again (files
 /// that did not change are not read again): for that long a component that was just created is
 /// not seen, which errs on the side of leaving its type to Stencil.
-pub fn component_with_tag(src: &Path, tag: &str, tags_of: fn(&str) -> Vec<String>) -> Option<PathBuf> {
+pub fn component_with_tag(
+    src: &Path,
+    tag: &str,
+    tags_of: fn(&str) -> Vec<String>,
+) -> Option<PathBuf> {
     let mut indexes = lock(&TAG_INDEXES);
     if let Some(index) = indexes.get(src) {
         match index.tags.get(tag) {

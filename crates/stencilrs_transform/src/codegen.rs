@@ -225,7 +225,9 @@ pub fn generate(
     if opts.component_metadata == ComponentMetadata::Result {
         // The code is the plain pass; the facts about its `h()` calls are read off it, and the getters made from them.
         let mut generated = generate_pass(program, source, components, opts, None)?;
-        for (name, has_modern_property_decls, has_heritage) in std::mem::take(&mut generated.meta_inputs) {
+        for (name, has_modern_property_decls, has_heritage) in
+            std::mem::take(&mut generated.meta_inputs)
+        {
             let Some(cmp) = components.iter().find(|c| c.component_class_name == name) else {
                 continue;
             };
@@ -288,7 +290,8 @@ fn generate_pass(
         .get("Component")
         .cloned()
         .unwrap_or_else(|| "Component".into());
-    let is_custom = |d: &Decorator| is_custom_decorator(d, &remove_decorators, &component_decorator);
+    let is_custom =
+        |d: &Decorator| is_custom_decorator(d, &remove_decorators, &component_decorator);
     let mut uses_decorate = false;
     let mut meta_inputs: Vec<(String, bool, bool)> = Vec::new();
 
@@ -474,7 +477,11 @@ fn generate_pass(
                 format!(
                     "{export}{} {name} = class{extends} ",
                     // A class decorator may replace the class.
-                    if class.decorators.iter().any(|d| is_custom(d)) { "let" } else { "const" }
+                    if class.decorators.iter().any(|d| is_custom(d)) {
+                        "let"
+                    } else {
+                        "const"
+                    }
                 ),
             );
             ed.insert(class.body.span.end, ";");
@@ -789,7 +796,11 @@ fn generate_pass(
         // `convertDecoratorsToStatic`; the lazy and native transforms then remove some of those
         // and write them again (below), after it.
         if opts.component_metadata == ComponentMetadata::Result {
-            meta_inputs.push((name.to_owned(), info.has_modern_property_decls, info.has_heritage));
+            meta_inputs.push((
+                name.to_owned(),
+                info.has_modern_property_decls,
+                info.has_heritage,
+            ));
         }
         if let Some(vdom) = vdom.and_then(|v| v.get(name)) {
             let input = MetaInput {
@@ -1030,9 +1041,14 @@ pub(crate) fn custom_member_calls(
     let mut seen: Vec<(String, bool)> = Vec::new();
     for el in &class.body.body {
         let (decorators, is_static, key, computed, method, declare) = match el {
-            ClassElement::PropertyDefinition(p) => {
-                (&p.decorators, p.r#static, &p.key, p.computed, false, p.declare)
-            }
+            ClassElement::PropertyDefinition(p) => (
+                &p.decorators,
+                p.r#static,
+                &p.key,
+                p.computed,
+                false,
+                p.declare,
+            ),
             ClassElement::MethodDefinition(m) if m.kind != MethodDefinitionKind::Constructor => {
                 (&m.decorators, m.r#static, &m.key, m.computed, true, false)
             }
@@ -1170,7 +1186,9 @@ impl<'a> Visit<'a> for BaseClasses<'_, '_, '_> {
                 // (`convertDecoratorsToStatic`'s `removeFields`).
                 ClassElement::PropertyDefinition(p)
                     if !p.r#static
-                        && p.decorators.iter().any(|d| decorator_name(d) == Some(self.element.as_str())) =>
+                        && p.decorators
+                            .iter()
+                            .any(|d| decorator_name(d) == Some(self.element.as_str())) =>
                 {
                     decorated = true;
                     has_stencil_decorator = true;
@@ -1976,8 +1994,8 @@ fn runtime_meta_items(
                 dedup
                     .iter()
                     // `objectToObjectLiteral` drops only the compiler's own `_astNode`; `_`-prefixed
-                // member names (`@State() _filters`) are kept.
-                .filter(|(k, _)| k.as_str() != "_astNode")
+                    // member names (`@State() _filters`) are kept.
+                    .filter(|(k, _)| k.as_str() != "_astNode")
                     .map(|(k, v)| format!("{}: {v}", json(k)))
                     .collect::<Vec<_>>()
                     .join(", ")

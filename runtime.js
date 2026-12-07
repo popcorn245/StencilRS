@@ -1340,6 +1340,28 @@ const HAS_LOADED = 1, QUEUED = 2, RENDERING = 4, CONNECTED_ONCE = 8, REFLECTING 
 /** Components loading now (not lazy, not loaded): when none, a parent has none to wait for. */
 let loading = 0;
 
+/**
+ * Stencil's `hasSlotRelocation`: whether a light-DOM component relocates its host's children (some
+ * class of its chain has a `<slot>` in its JSX; the compiler writes `static __slot`). Without it
+ * the children stay where they are. A class the compiler did not see (no `__slot` on it) counts as
+ * relocating, as before.
+ */
+const relocates = (Cstr) => {
+  let r = slotCache.get(Cstr);
+  if (r === undefined) {
+    r = false;
+    for (let c = Cstr; c && c !== Base; c = Object.getPrototypeOf(c)) {
+      if (!Object.prototype.hasOwnProperty.call(c, '__slot') || c.__slot) {
+        r = true;
+        break;
+      }
+    }
+    slotCache.set(Cstr, r);
+  }
+  return r;
+};
+const slotCache = new WeakMap();
+
 /** Slot relocation outside shadow DOM: the half of Base that routes children into `<slot>` parts (F_LIGHT). */
 class Light extends HTMLElement {
   /** A logical child, from another component's render or the page: into the slot it names. */
@@ -1512,12 +1534,15 @@ export class Base extends (F_LIGHT ? Light : HTMLElement) {
         if (meta.style) injectStyle(this.getRootNode(), this.constructor, styleOf(this, meta));
         if (meta.scoped) this.classList.add(`sc-${meta.tag}-h`);
         // Slot relocation: the host's own children wait here until a <slot> part takes them.
-        this.__slotted = new Set();
-        this.__slotParts = new Map();
-        for (const n of Array.from(this.childNodes)) {
-          n.__lp = this;
-          this.__slotted.add(n);
-          this.__stash(n);
+        // A render without a <slot> leaves them be, as in Stencil.
+        if (relocates(this.constructor)) {
+          this.__slotted = new Set();
+          this.__slotParts = new Map();
+          for (const n of Array.from(this.childNodes)) {
+            n.__lp = this;
+            this.__slotted.add(n);
+            this.__stash(n);
+          }
         }
       }
       this.__target = this;
@@ -1654,11 +1679,13 @@ function hydrateEl(id, meta) {
     }
   } else if (F_LIGHT) {
     if (meta.style) injectStyle(this.getRootNode(), this.constructor, styleOf(this, meta));
-    this.__slotted = new Set();
-    this.__slotParts = new Map();
-    for (const n of logical) {
-      n.__lp = this;
-      this.__slotted.add(n);
+    if (relocates(this.constructor)) {
+      this.__slotted = new Set();
+      this.__slotParts = new Map();
+      for (const n of logical) {
+        n.__lp = this;
+        this.__slotted.add(n);
+      }
     }
   }
   this.__target = root;

@@ -636,13 +636,19 @@ fn validate_computed_names(ctx: &mut Ctx, class: &Class, locals: &Locals) {
         if let Some(dec) = uses(&NO_COMPUTED_NAME) {
             ctx.push(
                 Level::Error,
-                format!("@{dec}() does not support a computed member name (`{text}`). Use a plain name."),
+                format!(
+                    "@{dec}() does not support a computed member name (`{text}`). Use a plain name."
+                ),
                 key.span(),
             );
             continue;
         }
         if let Some(dec) = uses(&RESOLVED_COMPUTED_NAME) {
-            if key.as_expression().and_then(|e| literal(e, locals)).is_none() {
+            if key
+                .as_expression()
+                .and_then(|e| literal(e, locals))
+                .is_none()
+            {
                 ctx.push(
                     Level::Error,
                     format!("The computed name `{text}` of this @{dec}() can't be resolved at compile time. Use a `const` string or enum member."),
@@ -1029,7 +1035,14 @@ fn class_members(ctx: &mut Ctx, class: &Class, locals: &Locals) -> Members {
                         let event = match ctx.arg(call, 0, locals) {
                             Some(Value::String(event)) => event,
                             Some(other) => {
-                                ctx.push(Level::Error, format!("@Listen() expects an event name as a string, received {}.", json_stringify(&other)), call.span);
+                                ctx.push(
+                                    Level::Error,
+                                    format!(
+                                        "@Listen() expects an event name as a string, received {}.",
+                                        json_stringify(&other)
+                                    ),
+                                    call.span,
+                                );
                                 continue;
                             }
                             None => continue,
@@ -1631,7 +1644,10 @@ fn docs_slots(class: &Class, docs: &Docs) -> Vec<SlotDoc> {
         let spaced = format!(" {text}");
         let mut parts = spaced.split(" - ");
         let name = parts.next().unwrap_or_default().trim().to_owned();
-        push(name, parts.collect::<Vec<_>>().join(" - ").trim().to_owned());
+        push(
+            name,
+            parts.collect::<Vec<_>>().join(" - ").trim().to_owned(),
+        );
     }
     for name in scan.0 {
         let docs = if name.is_empty() {
