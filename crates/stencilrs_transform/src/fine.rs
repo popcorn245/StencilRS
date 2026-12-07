@@ -164,7 +164,11 @@ pub fn generate(
         // Stencil's `hasSlotRelocation`: only a class whose own JSX has a `<slot>` relocates its
         // host's children (the runtime looks up the class chain). Others leave them alone.
         let slot = has_slot_jsx(class);
-        ed.insert(class.body.span.start + 1, format!(" static get __slot() {{ return {slot}; }} "));
+        // A component's flag rides in its `__rs_define` meta (`flags`, bit 8: no `<slot>`; a class the runtime
+        // finds no flag on relocates); only a base class that is never defined carries the getter.
+        if cmp.is_none() {
+            ed.insert(class.body.span.start + 1, format!(" static get __slot() {{ return {slot}; }} "));
+        }
         if class.heritage.is_none() {
             let at = class.id.as_ref().map_or(class.span.start + 5, |id| id.span.end);
             ed.insert(at, " extends __rs_Base");
@@ -244,6 +248,8 @@ pub fn generate(
                     ed.insert(body.span.start + 1, format!(" super(); {} ", assignments.join(" ")));
                 }
             }
+            // Nothing to assign: the implicit constructor forwards its arguments already.
+            None if assignments.is_empty() => {}
             None => ed.insert(
                 class.body.span.start + 1,
                 format!(" constructor(...__a) {{ super(...__a); {} }} ", assignments.join(" ")),
@@ -274,13 +280,16 @@ pub fn generate(
                 PropType::Any | PropType::Unknown => 512,
             };
             let flags: u32 = 1 | t | if p.mutable { 16 } else { 0 } | if p.reflect { 32 } else { 0 };
+            // A bare number means the attribute is the dashed member name (the runtime derives it).
             members.push(match &p.attribute {
+                // (The runtime's rule is Stencil's for a name that starts with a lowercase letter.)
+                Some(a) if p.name.starts_with(|c: char| c.is_ascii_lowercase()) && *a == crate::analyze::to_dash_case(&p.name) => format!("{}: {flags}", json(&p.name)),
                 Some(a) => format!("{}: [{flags}, {}]", json(&p.name), json(a)),
                 None => format!("{}: [{flags}]", json(&p.name)),
             });
         }
         for s in &cmp.states {
-            members.push(format!("{}: [2]", json(&s.name)));
+            members.push(format!("{}: 2", json(&s.name)));
         }
         let group = |list: &[crate::meta::WatcherMeta]| {
             let mut out: Vec<(String, Vec<String>)> = Vec::new();
@@ -341,23 +350,34 @@ pub fn generate(
             .or_else(|| cmp.options.get("delegatesFocus"))
             .and_then(|v| v.as_bool())
             .unwrap_or(false);
+        // Only what differs from the runtime's defaults is written (`define` fills in the rest).
+        let mut fields = vec![format!("tag: {}", json(&cmp.tag_name))];
+        let flags = (cmp.encapsulation == Encapsulation::Scoped) as u8
+            | ((cmp.encapsulation == Encapsulation::Shadow) as u8) << 1
+            | (delegates as u8) << 2
+            | (!slot as u8) << 3;
+        if flags != 0 {
+            fields.push(format!("flags: {flags}"));
+        }
+        if style != "null" {
+            fields.push(format!("style: {style}"));
+        }
+        if !members.is_empty() {
+            fields.push(format!("members: {{ {} }}", members.join(", ")));
+        }
+        for (key, list) in [("watchers", group(&cmp.watchers)), ("serializers", group(&cmp.serializers)), ("deserializers", group(&cmp.deserializers))] {
+            if !list.is_empty() {
+                fields.push(format!("{key}: {{ {list} }}"));
+            }
+        }
+        if !listeners.is_empty() {
+            fields.push(format!("listeners: [{}]", listeners.join(", ")));
+        }
         // `@Method`s by name, only when there are some: `lazyDefine` shims them on a tag it holds back.
-        let methods = if cmp.methods.is_empty() {
-            String::new()
-        } else {
-            format!(", methods: [{}]", cmp.methods.iter().map(|m| json(&m.name)).collect::<Vec<_>>().join(", "))
-        };
-        defines.push(format!(
-            "__rs_define({name}, {{ tag: {}, scoped: {}, shadow: {}, delegatesFocus: {delegates}, style: {style}, members: {{ {} }}, watchers: {{ {} }}, serializers: {{ {} }}, deserializers: {{ {} }}, listeners: [{}]{methods} }});",
-            json(&cmp.tag_name),
-            cmp.encapsulation == Encapsulation::Scoped,
-            cmp.encapsulation == Encapsulation::Shadow,
-            members.join(", "),
-            group(&cmp.watchers),
-            group(&cmp.serializers),
-            group(&cmp.deserializers),
-            listeners.join(", ")
-        ));
+        if !cmp.methods.is_empty() {
+            fields.push(format!("methods: [{}]", cmp.methods.iter().map(|m| json(&m.name)).collect::<Vec<_>>().join(", ")));
+        }
+        defines.push(format!("__rs_define({name}, {{ {} }});", fields.join(", ")));
     }
 
     // Every JSX tree, wherever it is (render, helper methods, functions in the module).
@@ -554,13 +574,22 @@ impl<'s> JsxCompiler<'s> {
     }
 
     fn finish(&mut self, b: Builder, svg: bool) -> String {
-        let host = if b.host.is_empty() {
-            "null".to_owned()
-        } else {
-            format!("[{}]", b.host.join(", "))
+        // The runtime's defaults (`svg` false, no host parts) are left off the call.
+        let tail = match (svg, b.host.is_empty()) {
+            (false, true) => String::new(),
+            (true, true) => ", true".to_owned(),
+            (_, false) => format!(", {svg}, [{}]", b.host.join(", ")),
         };
-        let index = self.templates.len();
-        self.templates.push(format!("{}, [{}], {svg}, {host}", json(&b.html), b.parts.join(", ")));
+        let parts = if b.parts.is_empty() && tail.is_empty() { String::new() } else { format!(", [{}]", b.parts.join(", ")) };
+        // A template identical to an earlier one in the module is that one.
+        let def = format!("{}{parts}{tail}", json(&b.html));
+        let index = match self.templates.iter().position(|t| *t == def) {
+            Some(i) => i,
+            None => {
+                self.templates.push(def);
+                self.templates.len() - 1
+            }
+        };
         let mut values = b.host_values;
         values.extend(b.values);
         match b.key {
