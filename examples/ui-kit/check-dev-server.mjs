@@ -5,8 +5,8 @@
 // Starts the dev server programmatically, then checks that
 //   - a component module and its stylesheet are served without errors,
 //   - TypeScript (and @stencil/core's compiler, @stencil/unplugin) was not loaded for it,
-//   - changing the component's stylesheet runs the plugin's handleHotUpdate (a `stencil:hmr`
-//     message for the component's tag), and changing the component itself does too,
+//   - changing the component's stylesheet runs the plugin's handleHotUpdate (a `stencil:hmr-style`
+//     message for the component's tag: swapped in place), and changing the component sends `stencil:hmr`,
 //   - a stylesheet that imports a virtual global stylesheet (`@import "stencil-hydrate"`) is
 //     served: that is the path that loads @stencil/unplugin (the ui-kit uses none itself, so a
 //     temporary stylesheet stands in; it is removed afterwards).
@@ -53,9 +53,11 @@ const server = await createServer({
   optimizeDeps: { noDiscovery: true, include: [] },
 });
 const hmr = [];
+const restyled = [];
 const send = server.ws.send.bind(server.ws);
 server.ws.send = (...args) => {
   if (args[0]?.event === 'stencil:hmr') hmr.push(args[0].data.tagName);
+  if (args[0]?.event === 'stencil:hmr-style') restyled.push(args[0].data.tagName);
   return send(...args);
 };
 try {
@@ -85,7 +87,8 @@ try {
   // Editing the stylesheet and the component reaches handleHotUpdate.
   await new Promise((r) => setTimeout(r, 500));
   writeFileSync(cssFile, originals.get(cssFile) + '\n/* check-dev-server */\n');
-  check(await until(() => hmr.includes('pop-feedback-button') || hmr.length > 0), `css edit sent stencil:hmr (${hmr.join(',') || 'nothing'})`);
+  check(await until(() => restyled.includes('pop-feedback-button')), `css edit sent stencil:hmr-style, the in-place swap (${restyled.join(',') || 'nothing'}; stencil:hmr: ${hmr.join(',') || 'none'})`);
+  check(hmr.length === 0, `css edit did not re-import the component (stencil:hmr: ${hmr.join(',') || 'none'})`);
   hmr.length = 0;
   writeFileSync(componentFile, originals.get(componentFile) + '\n// check-dev-server\n');
   check(await until(() => hmr.length > 0), `component edit sent stencil:hmr (${hmr.join(',') || 'nothing'})`);
