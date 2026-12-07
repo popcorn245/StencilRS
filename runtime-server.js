@@ -398,7 +398,9 @@ function serialize(node, ids, nextId, ctx) {
     const m = marks(node, ids, ctx);
     const pre = m ? `<!--${markData(node, m)}-->` : '';
     const parent = node.parentNode;
-    return pre + (parent && RAW.has(parent.localName) ? node.data : escText(node.data));
+    if (parent && RAW.has(parent.localName)) return pre + node.data;
+    // The parser drops a newline right after `<textarea>`: one more keeps the text's own.
+    return pre + (node.data.charCodeAt(0) === 10 && parent && parent.localName === 'textarea' ? '\n' : '') + escText(node.data);
   }
   if (node.nodeType === 8) {
     const m = marks(node, ids, ctx);
