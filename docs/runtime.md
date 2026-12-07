@@ -75,11 +75,16 @@ component that is rendering, and the plugin keeps the store out of Vite's pre-bu
 
 **Check:** the ui-kit's 874 specs pass on this runtime (`COMPILER=runtime npx vitest run` in
 `examples/ui-kit`, 107 files), and the starter's 27 browser tests pass unchanged on both
-runtimes (`npx vitest run --config vitest.rs.config.ts`).
+runtimes (`npx vitest run --config vitest.rs.config.ts`). Ionic's 95 components build and render like the default runtime: see
+[Ionic: before and after](#ionic-before-and-after).
+
+**Boolean attributes:** `"false"` is true. `<ion-toggle checked="false">` is checked, as in Stencil 5 (`parsePropertyValue`
+maps any string but a missing attribute to `true` for a boolean member); Stencil 4 read the string `"false"` as `false`. Leave the
+attribute out, or set the property (`checked={false}`), for false.
 
 ## Not yet
 
-- the lazy loader (not needed: Vite splits code)
+- Stencil's lazy loader (per-tag loading is the plugin's `lazy` option instead: [vite-plugin.md](./vite-plugin.md#loading-components-per-tag-lazy))
 - on the host of a non-shadow component, `innerHTML`, `textContent` and `replaceChildren` are not
   routed to slots (`appendChild`, `insertBefore`, `append`, `prepend`, `removeChild` are)
 
@@ -474,6 +479,42 @@ npx vite build --config bench/vite.stencilrs.config.ts
 (cd bench/qwik && npm install && npx vite build)   # optional; skipped if dist-qwik is missing
 node bench/run.mjs 15
 ```
+
+## Ionic: before and after
+
+Ionic (`examples/ionic`, 95 components, Stencil 5) is the test bed for large libraries. Three builds of the same source: Stencil's runtime
+through this plugin (`build:stencilrs`, the default), this runtime (`build:stencilrs-rt`), and this runtime with per-tag loading (`build:stencilrs-rt-lazy`).
+
+**Before** (2026-12-07, first attempt): the build failed on `textarea.tsx` (expressions inside `<textarea>`); without it, the first parity run
+had 64 of 192 tag/mode pages over 1% pixel diff, 110 structural differences and 19 new console errors, and `ion-toggle` was invisible. Missing were
+style modes (ios/md), scoped mode classes, Stencil's load order (methods callable before the upgrade, children waiting for parents), slotless
+light-DOM components keeping their children, host attribute parsing, and events emitted before a listener existed.
+
+**After** (issues #249–#287): every component builds and renders like the default runtime.
+
+| Check | Before | After |
+|---|---|---|
+| Build | fails (`textarea`) | 95 components |
+| `check:rt-parity`, 96 tags x 2 modes | 64 over 1% pixels, 110 DOM diffs, 19 new errors | 0, 0, 0 (single bundle and `lazy`) |
+| `npm run screens`, 5 app screens x 57 steps x 2 modes | n/a | identical to the default runtime, but for one known difference (below) |
+| Ionic interactions (`bench-interactions.mjs`) | n/a | at parity or faster ([table](#ionic-interactions-on-this-runtime-issue-267)) |
+
+Page load, gzip KB of JS and CSS / ms until the page is ready, Chromium at 4x CPU:
+
+| Page | Default runtime | This runtime | This runtime + `lazy` |
+|---|---:|---:|---:|
+| 1 tag | 228.1 / 222 | 228.8 / 214 | 24.0 / 172 |
+| 10 tags | 228.1 / 350 | 228.8 / 292 | 67.8 / 303 |
+| 34 tags | 228.1 / 466 | 228.8 / 431 | 127.9 / 434 |
+
+The runtime alone is about as large (Ionic's own code dominates) and boots 4-17% faster; `lazy` is what cuts the bytes, by 44-89%.
+
+The screens (`examples/ionic/screens/`: tabs with nav, sign-in form, settings with selects / datetime / range, overlays, a feed with search,
+sliding items, reorder, refresher and infinite scroll) found three bugs the tag gallery could not: nodes rendered by helpers in other modules
+missed the scope class (#284), an `ion-select` popover kept a focus ring after a mouse click in the lazy build (#285, Ionic's race, closed by
+`lazy.warm`), and properties read before a lazy tag loads are `undefined` (documented in vite-plugin.md). The one difference left is a bug of
+the default runtime build, not this one: in ios its `ion-toolbar` misses `toolbar-searchbar` (the searchbar's first event is lost); this runtime and
+stock Ionic set it.
 
 ## Ionic interactions on this runtime (issue #267)
 
