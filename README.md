@@ -289,7 +289,9 @@ quiet Windows desktop (i9-10850K, 10 cores, Node 26; medians of 200 renders; Exp
 
 The 2026-12-07 rerun of `next` ([docs/bench-2026-12-07.md](docs/bench-2026-12-07.md), a 4 vCPU cloud container) reproduces the render
 times (372 / 31.4 / 25.5 ms) and byte-identical output, but not the Express lead: at 4 connections, single process, Stencil 5 and stencilrs
-tied on dsd (28.2 and 28.0 req/s); stencilrs led on scoped (21.8 against 18.2).
+tied on dsd (28.2 and 28.0 req/s); stencilrs led on scoped (21.8 against 18.2). What does move dsd throughput is the deployment: there,
+`workers: 3` took stencilrs from 28.6 to 53.9 req/s, and with `shadowStyleLinks: true` as well to 58.0, each response 108 KB instead of 991 KB
+(means of two runs, same doc, section 3a).
 
 Most of the gap to Ionic's published hydrate app is Stencil 5 itself; stencilrs's part is the Stencil 5 column against its own.
 Guide: [Server-side rendering](https://popcorn245.github.io/StencilRS/guide/ssr.html); all pages, cold start and memory on the

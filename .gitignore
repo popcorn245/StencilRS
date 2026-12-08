@@ -1,5 +1,5 @@
 /target
-node_modules/
+node_modules
 *.node
 dist/
 .DS_Store

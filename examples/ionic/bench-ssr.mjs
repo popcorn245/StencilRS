@@ -36,6 +36,8 @@
 //   --workers N           also measure each row through the stencilEngine worker pool (issue #140), as extra express rows
 //                         `<row>+workers` (N worker_threads, or 'auto'); the single-process rows are unchanged. Use
 //                         --connections of at least N: fewer connections than workers leaves workers idle
+//   --links               also measure each row with the engine's shadowStyleLinks on (dsd only: shared sheets linked, not
+//                         repeated), as extra express rows `<row>+links`, and `<row>+workers+links` with --workers
 //   --cache               also measure each row with the engine's renderCache on, as extra express rows `<row>+cache` (100% hit rate: an upper bound; issue #181)
 //   --connections N       autocannon connections (4)        --duration S  seconds per run (5)
 //   --out <file>          JSON path (../../site/data/benchmarks-ionic-ssr.json)
@@ -76,6 +78,7 @@ const EXPRESS = !flag('--no-express');
 const WORKERS = opt('--workers', null);
 if (WORKERS != null && WORKERS !== 'auto' && !(Number(WORKERS) >= 1)) throw new Error("--workers must be a number of at least 1, or 'auto'");
 const CACHE = flag('--cache');
+const LINKS = flag('--links');
 const EXPRESS_PAGE = opt('--express-page', 'list-50');
 const OUT = resolve(opt('--out', join(root, '../../site/data/benchmarks-ionic-ssr.json')));
 const pickList = (name, all) => {
@@ -118,9 +121,9 @@ const freePort = () =>
     });
   });
 
-const express = async (file, mode, workers, cache) => {
+const express = async (file, mode, workers, cache, links) => {
   const port = await freePort();
-  const server = spawn(process.execPath, [join(root, 'ssr-bench', 'server.mjs'), file, EXPRESS_PAGE, mode, String(port), ...(workers || cache ? [workers || '0'] : []), ...(cache ? ['cache'] : [])], { stdio: ['ignore', 'pipe', 'inherit'] });
+  const server = spawn(process.execPath, [join(root, 'ssr-bench', 'server.mjs'), file, EXPRESS_PAGE, mode, String(port), ...(workers || cache || links ? [workers || '0'] : []), ...(cache ? ['cache'] : []), ...(links ? ['links'] : [])], { stdio: ['ignore', 'pipe', 'inherit'] });
   try {
     await new Promise((ok, fail) => {
       server.stdout.on('data', (d) => String(d).includes('listening') && ok());
@@ -239,6 +242,17 @@ if (EXPRESS) {
         throughput[`${r.id}+workers`][mode] = await express(r.file, mode, WORKERS);
       }
     }
+    if (LINKS) {
+      // shadowStyleLinks rewrites declarative shadow DOM output only: scoped pages have no shadow roots to link.
+      const dsd = modes.filter((m) => m === 'declarative-shadow-dom');
+      for (const [id, w] of [[`${r.id}+links`, null], ...(WORKERS ? [[`${r.id}+workers+links`, WORKERS]] : [])]) {
+        throughput[id] = {};
+        for (const mode of dsd) {
+          log(`express + autocannon: ${id}, ${EXPRESS_PAGE}, ${mode} (${CONNECTIONS} connections, ${DURATION} s)`);
+          throughput[id][mode] = await express(r.file, mode, w, false, true);
+        }
+      }
+    }
     if (CACHE) {
       // renderCache on, every request but the first a hit: an upper bound, not what real traffic gets (issue #181)
       throughput[`${r.id}+cache`] = {};
@@ -274,9 +288,9 @@ if (EXPRESS) {
   table(
     `Express + autocannon (${EXPRESS_PAGE}, ${CONNECTIONS} connections, ${DURATION} s): req/s, p99 ms`,
     ['mode', ...Object.keys(throughput)],
-    modes.map((mode) => [mode === 'declarative-shadow-dom' ? 'dsd' : mode, ...Object.values(throughput).map((t) => `${f(t[mode].reqPerSec)} req/s, p99 ${f(t[mode].p99Ms, 0)}`)])
+    modes.map((mode) => [mode === 'declarative-shadow-dom' ? 'dsd' : mode, ...Object.values(throughput).map((t) => (t[mode] ? `${f(t[mode].reqPerSec)} req/s, p99 ${f(t[mode].p99Ms, 0)}, ${f(t[mode].htmlChars / 1024, 0)} KB` : '-'))])
   );
-  for (const [id, byMode] of Object.entries(throughput)) for (const mode of modes) { const r = { id }; const t = byMode[mode]; if (t.errors || t.non2xx || t.timeouts) lines.push(`WARNING ${r.id} ${mode}: ${t.errors} errors, ${t.non2xx} non-2xx, ${t.timeouts} timeouts`); }
+  for (const [id, byMode] of Object.entries(throughput)) for (const mode of modes) { const r = { id }; const t = byMode[mode]; if (t && (t.errors || t.non2xx || t.timeouts)) lines.push(`WARNING ${r.id} ${mode}: ${t.errors} errors, ${t.non2xx} non-2xx, ${t.timeouts} timeouts`); }
 }
 if (equality.publishedVsStencil5.length) {
   table('ionic-published vs stencil5 (reported, not failed)', ['page / mode', 'published B', 'stencil5 B', 'first difference at'], equality.publishedVsStencil5.map((c) => [`${c.page} / ${c.mode === 'declarative-shadow-dom' ? 'dsd' : c.mode}`, c.bytes['ionic-published'], c.bytes.stencil5, c.identical ? 'identical' : c.firstDifferenceAt]));
@@ -304,7 +318,7 @@ const doc = {
     loadavgAtStart: os.loadavg().map((x) => Number(x.toFixed(2))),
   },
   versions: { ionicCore: pkgVersion('@ionic/core'), stencil5: pkgVersion('@stencil/core'), express: pkgVersion('express'), autocannon: pkgVersion('autocannon'), git: git('rev-parse', 'HEAD') },
-  config: { pages, modes, renders: RENDERS, warmup: WARMUP, coldRuns: COLD_RUNS, renderOptions: { prettyHtml: false, serializeShadowRoot: '<mode>', buildId: 'ionic-ssr-bench' }, express: EXPRESS ? { page: EXPRESS_PAGE, connections: CONNECTIONS, durationSeconds: DURATION, workers: WORKERS ? (WORKERS === 'auto' ? 'auto' : Number(WORKERS)) : null } : null },
+  config: { pages, modes, renders: RENDERS, warmup: WARMUP, coldRuns: COLD_RUNS, renderOptions: { prettyHtml: false, serializeShadowRoot: '<mode>', buildId: 'ionic-ssr-bench' }, express: EXPRESS ? { page: EXPRESS_PAGE, connections: CONNECTIONS, durationSeconds: DURATION, workers: WORKERS ? (WORKERS === 'auto' ? 'auto' : Number(WORKERS)) : null, links: LINKS } : null },
   rows: Object.fromEntries(rows.map((r) => [r.id, { label: r.label, hydrateApp: r.file && relative(root, r.file).replace(/\\/g, '/'), skipped: r.file ? undefined : r.missing }])),
   equality,
   diagnostics,
