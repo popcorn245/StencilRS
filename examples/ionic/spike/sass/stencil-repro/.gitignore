@@ -1,0 +1,8 @@
+node_modules/
+src/components/
+src/theme/
+dist/
+components/
+docs.json
+www/
+.stencil/

@@ -1,0 +1,78 @@
+diff --git a/vite-css.js b/vite-css.js
+index 5982857..284fb59 100644
+--- a/vite-css.js
++++ b/vite-css.js
+@@ -298,7 +298,7 @@ export function createCssPipeline(options = {}) {
+   // sass-embedded: one compiler process, shared; at most `availableParallelism()` compilations in flight. It is started on
+   // the first compilation and stopped by `dispose` (a running one keeps the process alive); a compilation after `dispose` starts a new one.
+   let asyncCompiler = null;
+-  const maxConcurrent = Math.max(1, availableParallelism());
++  const maxConcurrent = Number(process.env.STENCILRS_SASS_CONC) || Math.max(1, availableParallelism()); // SPIKE knob
+   let running = 0;
+   const waiting = [];
+   const slot = async () => {
+@@ -329,7 +329,19 @@ export function createCssPipeline(options = {}) {
+     return { css: result.css, deps };
+   };
+   let sassVersion;
++  const inflight = new Map(); // SPIKE: key -> promise, so a prewarmed sheet and its `load` share one compile
+   const compileSass = async (source, filePath, indented) => {
++    if (process.env.STENCILRS_SASS_PREWARM !== '1' || !memCache || sassOptionsKey === null) return compileSassOnce(source, filePath, indented);
++    const k = `${indented}\0${filePath}\0${source}`;
++    let p = inflight.get(k);
++    if (!p) {
++      p = compileSassOnce(source, filePath, indented);
++      inflight.set(k, p);
++      p.finally(() => inflight.delete(k)).catch(() => {});
++    }
++    return p;
++  };
++  const compileSassOnce = async (source, filePath, indented) => {
+     if (!memCache || sassOptionsKey === null) return await compileSassUncached(source, filePath, indented);
+     sassVersion ??= String(mods.sass.info).split('\t')[1] ?? String(mods.sass.info); // 'dart-sass\t1.99.0\t...' and 'sass-embedded\t1.99.0\t...' alike: the cache does not depend on which package compiled
+     // The key: the file, its content, the syntax, Sass' version and options. The entry also holds the hash of each file Sass loaded.
+@@ -462,6 +474,12 @@ export function createCssPipeline(options = {}) {
+    * Starts importing the Sass package without waiting for it (the plugin calls this once the project is known to have Sass
+    * stylesheets). Only the module is loaded: no compiler process starts, nothing keeps the process alive.
+    */
++  /** SPIKE: start compiling these stylesheets now (fills the memo); errors surface later in `load`. */
++  load.prewarmSass = async (files) => {
++    if (!has.sass) return;
++    await need('scss');
++    for (const f of files) compileSass(readSource(f), f, f.endsWith('.sass')).catch(() => {});
++  };
+   load.preloadSass = () => {
+     if (has.sass) loadSassModule().catch(() => {}); // a failure surfaces in `need`, as without the preload
+   };
+diff --git a/vite.js b/vite.js
+index 18bdea1..8668291 100644
+--- a/vite.js
++++ b/vite.js
+@@ -30,7 +30,7 @@
+ // Inheritance works as in @stencil/unplugin: a component's ancestors (`extends Base`,
+ // `extends Mixin(a, b)`) are read for their members, and the files they live in are served as
+ // virtual modules compiled with `transformAsBaseClass`, so a base class extends `HTMLElement`.
+-import { existsSync, readFileSync, statSync } from 'node:fs';
++import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+ import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
+ import { fileURLToPath } from 'node:url';
+ 
+@@ -775,6 +775,18 @@ export function stencilrs(options = {}) {
+       }
+       if (!needsUnplugin) styleScan ??= scanStyleFiles(root);
+       preloadSass();
++      if (process.env.STENCILRS_SASS_PREWARM === '1' && styleScan && loadCss?.prewarmSass) {
++        // SPIKE: every stylesheet a component file names (a quoted .scss/.sass path in a .tsx beside the stylesheets).
++        const t0 = performance.now();
++        const dirs = new Set([...styleScan.keys()].map((k) => dirname(k)));
++        const sheets = new Set();
++        for (const d of dirs) for (const n of readdirSync(d)) if (/\.tsx$/.test(n)) {
++          const src = readFileSync(join(d, n), 'utf8');
++          for (const m of src.matchAll(/['"`]([^'"`\s]+\.s[ac]ss)['"`]/g)) { const f = resolve(d, m[1]).replaceAll('\\', '/'); if (styleScan.has(f)) sheets.add(f); }
++        }
++        void loadCss.prewarmSass([...sheets]);
++        if (verbose) logger?.info(`[stencilrs] SPIKE prewarm: ${sheets.size} stylesheets queued in ${Math.round(performance.now() - t0)} ms`);
++      }
+       if (needsUnplugin || [...styleScan.values()].some(Boolean)) await fallbackPlugin.ensure(this);
+     },
+ 
