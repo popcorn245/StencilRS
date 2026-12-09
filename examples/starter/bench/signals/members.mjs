@@ -2,7 +2,7 @@
 // Stencil's runtime and on the stencilrs runtime. 1,000 cells, each showing its own number.
 //   npx vite build --config bench/signals/vite.stencil.config.ts
 //   npx vite build --config bench/signals/vite.stencilrs.config.ts
-//   node bench/signals/members.mjs [runs]
+//   node bench/signals/members.mjs [runs] [--out file.json] [--preview] [--machine "text"]
 // Per case, a fresh page; the change is made 6 times and the 6th is timed.
 //   shown: ms from the write until the DOM shows it (includes waiting for a frame on a runtime
 //          that renders in requestAnimationFrame, as Stencil's does).
@@ -13,7 +13,9 @@ import { readFileSync } from 'node:fs';
 import { extname, join } from 'node:path';
 import { chromium } from 'playwright';
 
-const RUNS = Number(process.argv[2] ?? 15);
+import { meta, runs, summary, write } from './out.mjs';
+
+const RUNS = runs(15);
 const here = import.meta.dirname;
 const serve = (dir) =>
   new Promise((resolve) => {
@@ -112,12 +114,26 @@ for (const [scope, which] of SCOPES) {
         } catch (e) { acc[rt].error = e.message.split('\n')[0]; }
       }
     }
-    for (const rt of rts) r[rt] = acc[rt].error ? { error: acc[rt].error } : { shown: median(acc[rt].shown), work: median(acc[rt].work) };
+    for (const rt of rts) r[rt] = acc[rt].error ? { error: acc[rt].error } : { shown: median(acc[rt].shown), work: median(acc[rt].work), raw: acc[rt] };
     rows.push(r);
   }
 }
+const browserVersion = browser.version();
 for (const { page, server } of Object.values(pages)) { await page.close(); server.close(); }
 await browser.close();
+write('signals-members', {
+  runs: RUNS,
+  ...meta(browserVersion),
+  units: 'ms for 1,000 cells; work = from the start of the frame (or microtask) that applied the change to the last DOM change; shown = from the write until the DOM shows it, including any wait for a frame',
+  rows: rows.map((r) => ({
+    scope: r.scope,
+    kind: r.kind,
+    ...Object.fromEntries(['stencil', 'stencilrs'].filter((rt) => r[rt]).map((rt) => [rt, r[rt].error ? { error: r[rt].error } : {
+      work: { summary: summary(r[rt].raw.work), samples: r[rt].raw.work.map((x) => Number(x.toFixed(3))) },
+      shown: { summary: summary(r[rt].raw.shown), samples: r[rt].raw.shown.map((x) => Number(x.toFixed(3))) },
+    }])),
+  })),
+});
 
 const f = (c) => (!c ? 'n/a' : c.error ? `fails (${c.error})` : `${c.work.toFixed(2)} (${c.shown.toFixed(1)})`);
 console.log(`| 1,000 cells, median of ${RUNS}: work ms (shown ms) | Stencil runtime | stencilrs runtime |\n|---|---:|---:|`);

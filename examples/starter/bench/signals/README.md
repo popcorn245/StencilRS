@@ -39,3 +39,23 @@ Reading it:
   `leak-probe.mjs` refills 1,000 cells 12 times: Stencil's signal ends with 12,000 subscribers and a
   write slows from about 1.3 ms to about 4 ms; on stencilrs it stays at 1,000 and about 0.8 ms. That is
   why `run.mjs` uses a fresh page each run.
+
+## `members.mjs`: `@Prop` vs `@State` vs `@Signal()` vs a signal in the template
+
+```sh
+node bench/signals/members.mjs 21
+```
+
+1,000 cells each showing its own number, one cell or every cell changing, on both runtimes. Results
+and guidance are in `docs/signals.md` ("Which one to use").
+
+## JSON for the site
+
+Both `run.mjs` and `members.mjs` take `--out <file>` (raw samples plus median, min and max per row and
+runtime, machine and versions), `--preview` (marks a run from a shared or noisy machine) and
+`--machine "<text>"`. Chromium comes from `CHROME`, else `/opt/pw-browsers/chromium`.
+
+```sh
+node bench/signals/run.mjs 21 --out ../../site/data/benchmarks-signals.json
+node bench/signals/members.mjs 21 --out ../../site/data/benchmarks-signals-members.json
+```

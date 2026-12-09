@@ -56,6 +56,39 @@ export class MyCounter {
 | Disconnect | The watcher stops watching, so a long-lived store doesn't keep a removed element alive. On reconnect it watches again and re-renders once. |
 | SSR | `render()` runs plainly on the server (`Build.isBrowser` is false), with no watcher. A store defined at module level is shared across requests, so keep per-request data out of it. |
 
+## Which one to use: `@Prop`, `@State`, `@Signal()` or a signal in the template
+
+| Use | When | What a change costs |
+|---|---|---|
+| `@Prop` | The value comes from outside: an attribute, a parent, a framework binding. It's part of the element's public API (typed, documented, reflectable, `@Watch`able). | The component re-renders. |
+| `@State` | Private state that only this component changes and only its own `render()` shows. | The component re-renders. |
+| `@Signal()` field | Private state you also want to read outside `render()` and keep exact: it can feed `@Computed()` getters, be read with `signalOf()` by other code or frameworks, and re-render only when `render()` actually read it. | The component re-renders, plus signal bookkeeping (about 0.7 µs per component). |
+| A signal in the template (`{count}`) | A value many components show, or one that changes often (a ticker, a live count, a selection). | No component renders. Only the text or attribute that shows it changes. |
+
+Rules of thumb:
+
+- Start with `@Prop` for inputs and `@State` for private state. They are the cheapest way to re-render one component, and other Stencil code understands them.
+- Use `@Signal()` when a value needs `@Computed()` caching or must be shared by reference. It costs a little more than `@State` per render, still less than `@State` on Stencil's runtime.
+- Put a signal straight in the template when the same value shows in many places or changes many times a second. It skips `render()` altogether.
+- Several writes to TC39 signals in a row make one update. Stencil's signals update on every write unless you wrap the writes in `batch()`.
+
+Measured with `examples/starter/bench/signals/members.mjs` (1,000 cells each showing its own number,
+median of 21, Chromium, 4 vCPU cloud container). `work` is the time spent applying the change.
+`shown` (in brackets) is the time from the write until the page shows it. Stencil's runtime waits
+for the next animation frame before it renders, which is most of its `shown` time.
+
+| 1,000 cells, ms: work (shown) | Stencil's runtime | stencilrs |
+|---|---:|---:|
+| One cell changes, any kind | 0.1 (about 9.5 for `@Prop`/`@State`, 0.1 for a signal) | 0.1 to 0.2 (0.1 to 0.2) |
+| Every cell changes: `@Prop` | 4.2 (18.6) | 2.8 (2.8) |
+| Every cell changes: `@State` | 5.2 (20.5) | 2.5 (2.4) |
+| Every cell changes: `@Signal()` field | n/a | 3.2 (3.1) |
+| Every cell changes: its own Stencil signal in the template | 1.0 (1.0) | 1.0 (1.0) |
+| Every cell changes: its own TC39 signal in the template | n/a | 1.4 (1.4) |
+
+When one signal is shown by all 1,000 cells, see the numbers in the next section: ten writes in a
+row cost 0.4 ms with a TC39 signal and 2.7 ms with Stencil's.
+
 ## A signal passed to the template
 
 On the stencilrs runtime (`runtime: 'stencilrs'`), a signal written into JSX as it is follows
