@@ -41,6 +41,7 @@
       "default": "./express.js"
     },
     "./islands": "./islands-client.js",
+    "./intl": "./intl-cache.js",
     "./vite": "./vite.js",
     "./ssr": {
       "types": "./ssr.d.ts",
@@ -82,6 +83,8 @@
     "vite-docs.js",
     "vite-project.js",
     "vite-fold.js",
+    "vite-intl.js",
+    "intl-cache.js",
     "vite-fallback.js",
     "vite-hint.js",
     "vite-lazy.js",
@@ -126,6 +129,7 @@
     ]
   },
   "dependencies": {
+    "magic-string": "^0.30.21",
     "signal-polyfill": "^0.2.3"
   },
   "peerDependencies": {
