@@ -253,7 +253,7 @@ const follow = (p) => {
 const put = (p, v, t) => {
   if (t !== null && p.text && !p.defer && (p instanceof NodePart || p instanceof TextPart)) {
     if (p instanceof NodePart) {
-      if (p.v !== v) (p.v = v), p.text.data !== t && (p.text.data = t);
+      if (p.v !== v) (p.v = v), (p.text.data = t);
     } else if (p.s !== t) (p.s = t), (p.text.data = t);
   } else p.set(v);
 };
@@ -261,15 +261,22 @@ const put = (p, v, t) => {
 // its parts, synchronously on each write (Stencil's own semantic; `batch()` groups them).
 // Preact makes an effect per `subscribe`, which was the cost of a thousand cells on one signal.
 const fan = new Map();
+// An entry holds one part in `p` (`parts` null: the common case, a signal of its own) until a
+// second joins, then an array (`parts`, with null holes while firing), and one part again once
+// it is back to one.
 const join = (s, p) => {
   let e = fan.get(s);
   if (!e) {
-    e = { parts: [], n: 0, firing: false, holes: false, off: null };
+    e = { p: null, parts: null, n: 0, firing: false, holes: false, off: null };
     const run = (v) => {
-      e.firing = true;
-      const a = e.parts;
       // Text is the common case: made once here, and written straight to each text node.
       const t = typeof v === 'string' || typeof v === 'number' ? String(v) : null;
+      const a = e.parts;
+      if (a === null) {
+        if (e.p !== null) put(e.p, v, t);
+        return;
+      }
+      e.firing = true;
       try {
         for (let i = 0; i < a.length; i++) {
           const p = a[i];
@@ -284,22 +291,27 @@ const join = (s, p) => {
         let j = 0;
         for (let i = 0; i < a.length; i++) if (a[i] !== null) (a[j] = a[i]).$i = j++;
         a.length = j;
+        if (j === 1) (e.p = a[0]), (e.parts = null), (a[0].$i = 0);
       }
     };
     fan.set(s, e);
     e.off = s.subscribe(run); // runs now, with no parts yet
   }
-  p.$i = e.parts.push(p) - 1;
+  if (e.n === 0) (e.p = p), (p.$i = 0);
+  else if (e.parts === null) (e.parts = [e.p, p]), (e.p = null), (p.$i = 1);
+  else p.$i = e.parts.push(p) - 1;
   e.n++;
   p.set(s.peek());
   return () => {
     if (p.$i < 0) return;
     const a = e.parts;
-    if (e.firing) (a[p.$i] = null), (e.holes = true);
+    if (a === null) e.p = null;
+    else if (e.firing) (a[p.$i] = null), (e.holes = true);
     else {
       // Swap with the last: order among a signal's parts doesn't matter.
       const last = a.pop();
       if (last !== p) (a[p.$i] = last).$i = p.$i;
+      if (a.length === 1) (e.p = a[0]), (e.parts = null), (e.p.$i = 0);
     }
     p.$i = -1;
     if (--e.n === 0) {

@@ -1,7 +1,7 @@
 // Signals benchmark: Stencil's runtime vs the stencilrs runtime, 1,000 components.
 //   npx vite build --config bench/signals/vite.stencil.config.ts
 //   npx vite build --config bench/signals/vite.stencilrs.config.ts
-//   node bench/signals/run.mjs [runs]
+//   node bench/signals/run.mjs [runs] [--out file.json] [--preview] [--machine "text"]
 // Each case: ms from the write until the last cell shows the new value (performance.now(), so
 // 0.1 ms resolution), on a fresh page: the first change, then after 5 warm-up changes.
 // Runtimes are interleaved run by run.
@@ -11,7 +11,9 @@ import { extname, join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { chromium } from 'playwright';
 
-const RUNS = Number(process.argv[2] ?? 15);
+import { meta, runs, summary, write } from './out.mjs';
+
+const RUNS = runs(15);
 const here = import.meta.dirname;
 const types = { '.html': 'text/html', '.js': 'text/javascript' };
 const serve = (dir) =>
@@ -110,8 +112,22 @@ for (const [name, tag, write, rts, times = 1] of CASES) {
     }
   }
 }
+const browserVersion = browser.version();
 for (const { page, server } of Object.values(pages)) { await page.close(); server.close(); }
 await browser.close();
+write('signals', {
+  runs: RUNS,
+  ...meta(browserVersion),
+  units: 'ms from the write until the first and last of 1,000 cells show it; warm = after 5 warm-up changes, first = first change on a fresh page; create = 1,000 cells to componentOnReady',
+  rows: Object.entries(results).map(([name, byRt]) => ({
+    name,
+    ...Object.fromEntries(Object.entries(byRt).map(([rt, r]) => [rt, r.error ? { error: r.error } : {
+      warm: { summary: summary(r.wall), samples: r.wall },
+      first: { summary: summary(r.cold), samples: r.cold },
+      create: { summary: summary(r.create), samples: r.create },
+    }])),
+  })),
+});
 
 const f = (x) => (x == null ? '–' : x.toFixed(2));
 const cell = (r) => (!r ? 'n/a' : r.error ? `fails (${r.error})` : `${f(median(r.wall))} (first: ${f(median(r.cold))})`);

@@ -80,6 +80,66 @@ test('track(proto) is idempotent', async () => {
   assert.equal(proto.render, patched);
 });
 
+test('one shared watcher: instances update together, one is paused on disconnect, writes batch', async () => {
+  const signals = await import(pathToFileURL(signalsFile).href);
+  const store = signals.signal('a');
+  const other = signals.signal(0);
+  let renders = 0;
+  class Cmp extends window.HTMLElement {
+    constructor() {
+      super();
+      this.attachShadow?.({ mode: 'open' });
+    }
+    __schedule() {
+      if (this.__q) return;
+      this.__q = true;
+      queueMicrotask(() => {
+        this.__q = false;
+        this.__render();
+      });
+    }
+    __render() {
+      renders++;
+      this.textContent = this.render();
+    }
+    render() {
+      return store.get() + this.extra;
+    }
+    connectedCallback() {
+      this.__render();
+    }
+    get extra() {
+      return this.n;
+    }
+  }
+  signals.track(Cmp.prototype);
+  customElements.define('shared-w-cmp', Cmp);
+  const mk = (n) => {
+    const el = document.createElement('shared-w-cmp');
+    el.n = n;
+    document.body.append(el);
+    return el;
+  };
+  const [x, y, z] = [mk(1), mk(2), mk(3)];
+  assert.deepEqual([x, y, z].map((e) => e.textContent), ['a1', 'a2', 'a3']);
+  y.remove(); // disconnect: paused
+  const before = renders;
+  store.set('b');
+  store.set('c'); // two writes, one render each
+  await tick();
+  assert.deepEqual([x.textContent, y.textContent, z.textContent], ['c1', 'a2', 'c3']);
+  assert.equal(renders - before, 2);
+  other.set(1); // never read by render()
+  await tick();
+  assert.equal(renders - before, 2);
+  document.body.append(y); // reconnect: catches up
+  await tick();
+  assert.equal(y.textContent, 'c2');
+  store.set('d');
+  await tick();
+  assert.deepEqual([x, y, z].map((e) => e.textContent), ['d1', 'd2', 'd3']);
+});
+
 let chromium;
 try {
   ({ chromium } = createRequire(import.meta.url)('playwright'));
