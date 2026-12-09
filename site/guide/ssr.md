@@ -111,10 +111,10 @@ app.get('/', (req, res) => res.render('home', { user: req.user }));
   `res.render('page', { stencilCache: false })` opts one render out; `engine.renderCache.stats()` and `.clear()` inspect and flush it.
   Outside Express, `createRenderCache(renderToString, options)` from `@popcorn245/stencilrs/ssr` wraps any `renderToString`.
   On the Ionic `list-50` page with a 100% hit rate (an upper bound), req/s went from about 20 to about 900 in our container; see the PR for the method.
-- **`shadowStyleLinks`** (opt-in, `true` or `{ minUses, base, max, dir, store, preload }`) replaces the `<style>` that each declarative shadow root repeats with a
+- **`shadowStyleLinks`** (on by default as `{ minUses: 3, guard: true }` once you mount the sheets, below; `false` turns it off; `true` or `{ minUses, base, max, dir, store, preload }`) replaces the `<style>` that each declarative shadow root repeats with a
   `<link rel="stylesheet" sty-id>` to one shared, content-hashed file the engine serves: Ionic's `list-50` goes from 1,014 KB to 110 KB (20.5 to 8.5 KB gzip), a warm
   load from 20.6 to 7.9 KB, for about 0.1 ms of server time. Mount `app.use(engine.shadowStyles.base, engine.shadowStyles.middleware())`.
-  `true` means `minUses: 3`: a sheet that starts fewer than 3 roots of the page stays inline, so it suits lists and tables of one component repeated, not pages of many one-off components
+  Until `engine.shadowStyles.middleware()` has been called, pages stay inline (one diagnostic says so). `true` means `minUses: 3` without the guard: a sheet that starts fewer than 3 roots of the page stays inline, so it suits lists and tables of one component repeated, not pages of many one-off components
   on a slow network. It works with `renderCache`, islands and `engine.stream`; hydration is unchanged (`sty-id` stays on the link). `style-src` must allow the sheets' origin; only Chromium is verified
   (Firefox and WebKit may paint a component before its sheet arrives); and a sheet must stay servable as long as any cached copy of a page links it (`dir` keeps sheets across evictions and restarts).
   See [shadow-style-links.md](https://github.com/popcorn245/StencilRS/blob/next/docs/shadow-style-links.md).

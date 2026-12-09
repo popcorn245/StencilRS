@@ -20,8 +20,9 @@ const options = { renderOptions: { buildId: 'b' } };
 const plain = stencilEngine({ hydrate: built.hydrate, ...options });
 const linked = stencilEngine({ hydrate: built.hydrate, shadowStyleLinks: { minUses: 1 }, ...options });
 const guarded = stencilEngine({ hydrate: built.hydrate, shadowStyleLinks: { minUses: 1, guard: true }, ...options });
+const byDefault = stencilEngine({ hydrate: built.hydrate, ...options }); // no `shadowStyleLinks`: the default, once its sheets are mounted
 const islands = stencilEngine({ hydrate: built.hydrate, islands: true, shadowStyleLinks: { minUses: 1 }, renderCache: true, ...options });
-after(() => Promise.all([plain.close(), linked.close(), guarded.close(), islands.close()]));
+after(() => Promise.all([plain.close(), linked.close(), guarded.close(), byDefault.close(), islands.close()]));
 
 const dir = mkdtempSync(join(tmpdir(), 'shadow-links-hydrate-'));
 const write = (name, html) => {
@@ -199,6 +200,25 @@ test('a streamed islands page (in order and out of order) links its sheets and h
       assert.deepEqual(r.clicked, ['A: 2', 'B: 6'], mode);
       assert.deepEqual(r.state.borders, ['1px', '1px'], mode);
     }
+  } finally {
+    await browser.close();
+  }
+});
+
+test('default (no option, sheets mounted): shared guarded sheets load and hydration matches the inline page', { skip }, async () => {
+  byDefault.shadowStyles.middleware(); // the app's `app.use(base, middleware())`
+  const file = write('default.html', page(SHELL(ISLAND_A, ISLAND_B) + ISLAND_B));
+  const [inline, html] = [await render(plain, file), await render(byDefault, file)];
+  assert.match(html, /<template shadowrootmode="open"[^>]*><style sty-id="sc-isl-counter">:host\{visibility:hidden\}<\/style><link rel="stylesheet" href="\/c\/sc-isl-counter\.[0-9a-f]+\.css" sty-id="sc-isl-counter">/, 'three isl-counter roots: linked and guarded');
+  const browser = await browserType.launch();
+  try {
+    const a = await visit(browser, inline, null);
+    const b = await visit(browser, html, byDefault.shadowStyles);
+    assert.deepEqual(b.errors, []);
+    assert.equal(b.state.lost, 0);
+    assert.equal(b.state.notHydrated, 0);
+    assert.equal(b.state.sig, a.state.sig);
+    assert.ok(b.state.visibility.every((v) => v === 'visible'));
   } finally {
     await browser.close();
   }

@@ -3,7 +3,7 @@
 A declarative-shadow-DOM page repeats each component's whole `<style>` inside every shadow root that uses it. Ionic's `list-50` has 151 roots
 and 4 distinct sheets, and 91% of its 1 MB of HTML is those copies. `shadowStyleLinks` replaces each root's leading
 `<style sty-id="x">...</style>` with `<link rel="stylesheet" href="/c/x.<hash>.css" sty-id="x">`, one cacheable file per distinct sheet that the
-engine serves itself. It is opt-in: without the option the output is byte for byte what it was. The measurements and the reasoning are in
+engine serves itself. **Default (0.9):** on as `{ minUses: 3, guard: true }` when `shadowStyleLinks` is not given, but only while the sheets can be served. Express hands a view engine no `app`, so the engine cannot mount its own sheets: the links start once `engine.shadowStyles.middleware()` has been called, and an app that never mounted it keeps today's inline pages (byte for byte; one diagnostic says why). `shadowStyleLinks: false` is off, as before (`engine.shadowStyles` is null). A page cached by `renderCache` before the mount is dropped when the middleware is created. The measurements and the reasoning are in
 [spike-dsd-styles.md](spike-dsd-styles.md).
 
 ```js
@@ -133,7 +133,7 @@ deployments' files for as long as pages that link them live. Only the styles tha
 
 ## The Firefox flash and `guard`
 
-`shadowStyleLinks: { guard: true }` (default `false`, output unchanged without it) closes the Firefox flash with standards-only CSS. Each linked root gets
+`shadowStyleLinks: { guard: true }` (on in the default, `false` when you pass an object without it) closes the Firefox flash with standards-only CSS. Each linked root gets
 `<style sty-id="x">:host{visibility:hidden}</style>` in front of its `<link>`, and the served sheet starts with `:host{visibility:inherit}`:
 
 ```html
@@ -157,8 +157,7 @@ deployments' files for as long as pages that link them live. Only the styles tha
   `test/shadow-style-links-hydrate.test.js` hydrates guarded pages (sheet served, and sheet 404). Chromium was run locally (the sandbox could not download Firefox or WebKit);
   Firefox and WebKit run in CI (`browsers` job).
 
-**Safe as a default?** Not yet: the guard needs the Firefox/WebKit CI result above, and the no-JS/failed-sheet case trades a flash for an invisible element. The option is
-still opt-in (`shadowStyleLinks` itself is off by default), and `guard` is off inside it until the CI evidence is in and that trade-off is accepted.
+**Safe as a default?** Yes, with the guard, and only once the sheets are mounted: the Firefox/WebKit probe stays in CI (`browsers` job), the no-JS/failed-sheet case trades a flash for an invisible element (accepted), and an app that never mounted the middleware is left inline rather than given links that 404.
 
 ## Preload header
 
