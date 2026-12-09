@@ -194,6 +194,12 @@ jobs:
           node-version: 24
           registry-url: https://registry.npmjs.org
 
+      # Fail loudly rather than fall back to NPM_TOKEN on an npm too old for trusted publishing.
+      - name: npm supports trusted publishing
+        run: |
+          npm --version
+          node -e 'const [a,b,c]=process.argv[1].split(".").map(Number);if(a<11||(a===11&&(b<5||(b===5&&c<1))))throw new Error("npm "+process.argv[1]+" is older than 11.5.1: no trusted publishing")' "$(npm --version)"
+
       - uses: actions/download-artifact@v4
         with:
           pattern: bindings-*
