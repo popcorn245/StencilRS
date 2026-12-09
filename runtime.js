@@ -260,17 +260,21 @@ const join = (s, p) => {
       const a = e.parts;
       // Text is the common case: made once here, and written straight to each text node.
       const t = typeof v === 'string' || typeof v === 'number' ? String(v) : null;
-      for (let i = 0; i < a.length; i++) {
-        const p = a[i];
-        if (p === null) continue;
-        if (t !== null && p.text && !p.defer && (p instanceof NodePart || p instanceof TextPart)) {
-          // A hole already showing text (NodePart), or a text-only element's (TextPart, no `defer`).
-          if (p instanceof NodePart) {
-            if (p.v !== v) (p.v = v), p.text.data !== t && (p.text.data = t);
-          } else if (p.s !== t) (p.s = t), (p.text.data = t);
-        } else p.set(v);
+      try {
+        for (let i = 0; i < a.length; i++) {
+          const p = a[i];
+          if (p === null) continue;
+          if (t !== null && p.text && !p.defer && (p instanceof NodePart || p instanceof TextPart)) {
+            // A hole already showing text (NodePart), or a text-only element's (TextPart, no `defer`).
+            if (p instanceof NodePart) {
+              if (p.v !== v) (p.v = v), p.text.data !== t && (p.text.data = t);
+            } else if (p.s !== t) (p.s = t), (p.text.data = t);
+          } else p.set(v);
+        }
+      } finally {
+        // A part that throws (as a subscriber's effect would) still leaves the list consistent.
+        e.firing = false;
       }
-      e.firing = false;
       if (e.holes) {
         e.holes = false;
         let j = 0;
