@@ -46,7 +46,7 @@ export declare function createRenderer(
     onFallback?: (reason: string, html: string) => void;
   },
 ): Promise<
-  ((html: string, options?: { resumable?: boolean; /** Per render, see `lazyDefine` above. */ lazyDefine?: 'wake' | 'idle' | null | false; /** Per render, see `compactIds` above. */ compactIds?: boolean | 'ids' }) => Promise<string>) & {
+  ((html: string, options?: { resumable?: boolean; /** Per render, see `lazyDefine` above. */ lazyDefine?: 'wake' | 'idle' | null | false; /** Per render, see `compactIds` above. */ compactIds?: boolean | 'ids'; /** A CSP nonce (base64 or base64url only, else a TypeError) for the inline event-queue script of a resumable render. The `rs/state` data block carries none (not executed, so CSP does not apply). Per render: fresh per response. */ nonce?: string }) => Promise<string>) & {
     /** `renderer: 'string'`: how many pages fell back to the happy-dom renderer, and why the last one did. */
     fallbacks?: number;
     lastFallback?: string | null;

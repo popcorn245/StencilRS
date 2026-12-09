@@ -298,6 +298,19 @@ This is Qwik's resumability, adapted: Qwik also skips running components on load
 events. Unlike Qwik, the component's code is already loaded (9.5 KB gzip for the whole runtime, less when `runtimeFeatures` leaves parts out),
 so waking it costs a render, not a network round trip.
 
+### CSP: a `nonce` for the bootstrap script
+
+```js
+render(html, { nonce: res.locals.cspNonce }); // createRenderer / createStringRenderer, per render
+app.use(engine.nonce((req, res) => res.locals.cspNonce)); // Express engine: a string or (req, res) => string, as streamView's `nonce`
+```
+
+A resumable page ends with the event-queue `<script>`. Under `script-src 'nonce-...'` it needs the page's nonce, which the `nonce` render
+option adds (`<script nonce="...">`). It takes base64 or base64url characters only; anything else is a `TypeError`. It is per render because a
+nonce must be fresh per response. The `<script type="rs/state">` data block carries none: a non-JavaScript block is never executed, so CSP does not
+apply to it. Without a nonce the output is byte-identical to before. `engine.nonce(...)` is middleware that sets `res.locals.stencil.nonce`
+(the same as `res.render(view, { stencil: { nonce } })`); a nonce per request is part of the render options, so it misses `renderCache`.
+
 ### Smaller resumable HTML: `compactIds` (opt-in)
 
 ```js

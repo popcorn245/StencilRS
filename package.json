@@ -74,6 +74,7 @@
     "lazy-client.js",
     "islands-manifest.js",
     "express-stream.js",
+    "nonce.js",
     "express-worker.js",
     "vite.js",
     "vite-css.js",

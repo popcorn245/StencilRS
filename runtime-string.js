@@ -22,6 +22,7 @@
 //
 // The data this file needs about the DOM (event names, which attributes are properties) is generated from
 // happy-dom: `node scripts/gen-string-dom.mjs`.
+import { nonceAttr } from './nonce.js';
 import { DOM_GLOBALS, ELEMENT_METHODS, ENTITIES, ELEMENT_ON, ELEMENT_PROPS, TAG_PROPS, WINDOW_ON } from './runtime-string-dom.js';
 
 /** Thrown for anything this renderer does not model; the page is then rendered by the happy-dom renderer. */
@@ -1345,7 +1346,7 @@ export async function createStringRenderer(load, { resumable = true, url = 'http
   await load();
   if (!tags.size) throw new Error('stencilrs: the string renderer found no components. The server bundle must import its runtime from @popcorn245/stencilrs/runtime/string (build it with `stringRenderer: true`), and from this copy of the package.');
 
-  const run = (html, resume, ld, cid) => {
+  const run = (html, resume, ld, cid, nonce) => {
     FELL = null;
     MARKS = 0;
     let tmpl = pageCache.get(html);
@@ -1359,7 +1360,7 @@ export async function createStringRenderer(load, { resumable = true, url = 'http
     try {
       compiled(tmpl, true);
       const f = build(tmpl, [], null, 0);
-      const out = number(emitFrame(f), page, resume, ld, cid);
+      const out = number(emitFrame(f), page, resume, ld, cid, nonce);
       if (ld && resume) warnDefined(out);
       if (FELL !== null) throw new Fallback(FELL);
       // What a component's `disconnectedCallback` does when the page is thrown away.
@@ -1378,14 +1379,14 @@ export async function createStringRenderer(load, { resumable = true, url = 'http
       disarm(st);
     }
   };
-  const render = async (html, { resumable: resume = resumable, lazyDefine: ld = lazyDefine, compactIds: cid = compactIds } = {}) => {
-    const { html: out, ctx } = run(html, resume, lazyMode(ld), cid);
+  const render = async (html, { resumable: resume = resumable, lazyDefine: ld = lazyDefine, compactIds: cid = compactIds, nonce } = {}) => {
+    const { html: out, ctx } = run(html, resume, lazyMode(ld), cid, nonceAttr(nonce));
     // Whatever a hook left for a microtask has happened by now; if it changed a component, the page is stale.
     await new Promise((r) => setImmediate(r));
     if (ctx.late) throw new Fallback(ctx.late);
     return out;
   };
-  render.sync = (html, opts = {}) => run(html, opts.resumable ?? resumable, lazyMode(opts.lazyDefine === undefined ? lazyDefine : opts.lazyDefine), opts.compactIds ?? compactIds).html;
+  render.sync = (html, opts = {}) => run(html, opts.resumable ?? resumable, lazyMode(opts.lazyDefine === undefined ? lazyDefine : opts.lazyDefine), opts.compactIds ?? compactIds, nonceAttr(opts.nonce)).html;
   return render;
 }
 
@@ -1398,7 +1399,7 @@ const positional = (state, n) => {
 
 /** The numbering pass: the markers of the markup become ids, `s-rs`, list skips and the state script. */
 const MARKER = /([\u0001-\u0005\u0007\u0008])(\d+)\u0006/;
-const number = (html, page, resume, ld, cid) => {
+const number = (html, page, resume, ld, cid, nonce = '') => {
   const state = resume ? {} : null;
   const types = new Set();
   const seen = new Set(), eager = new Set();
@@ -1472,7 +1473,7 @@ const number = (html, page, resume, ld, cid) => {
   if (state) {
     const e = [...types].join(',');
     out += `<script type="rs/state" e="${e}"${ld ? ` ld="${ld}" lt="${[...seen].filter((t) => !eager.has(t))}"` : ''}>${JSON.stringify(cid ? positional(state, next) : state).replace(/</g, '\\u003c')}</script>`;
-    if (e) out += `<script>(d=>{const q=[],t="${e}".split(","),f=e=>q.push([e,e.composedPath()]);for(const k of t)d.addEventListener(k,f,!0);d.__rsq={q,off(){for(const k of t)d.removeEventListener(k,f,!0)}};d.dispatchEvent(new Event("rsinit"))})(document)</script>`;
+    if (e) out += `<script${nonce}>(d=>{const q=[],t="${e}".split(","),f=e=>q.push([e,e.composedPath()]);for(const k of t)d.addEventListener(k,f,!0);d.__rsq={q,off(){for(const k of t)d.removeEventListener(k,f,!0)}};d.dispatchEvent(new Event("rsinit"))})(document)</script>`;
   }
   return out;
 };
