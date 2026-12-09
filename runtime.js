@@ -241,11 +241,21 @@ const subscribes = (v) => typeof v.peek === 'function' && typeof v.subscribe ===
 const isSignal = (v) => subscribes(v) || (sig !== null && sig.is(v));
 const follow = (p) => {
   const s = p.$s;
+  if (!subscribes(s)) return sig.watch(s, (v) => put(p, v, typeof v === 'string' || typeof v === 'number' ? String(v) : null));
   const apply = (v) => p.set(v);
-  if (!subscribes(s)) return sig.watch(s, apply);
   // On the server a render happens once: nothing to watch, nothing to leak per request.
   if (SERVER) return apply(s.peek()), null;
   return join(s, p);
+};
+// A signal's new value into a part. Text is the common case: `t` is the value as text (made once
+// per write by the caller, or null), written straight to a hole already showing text (NodePart) or
+// to a text-only element's text (TextPart, no `defer`). Anything else goes through `set`.
+const put = (p, v, t) => {
+  if (t !== null && p.text && !p.defer && (p instanceof NodePart || p instanceof TextPart)) {
+    if (p instanceof NodePart) {
+      if (p.v !== v) (p.v = v), p.text.data !== t && (p.text.data = t);
+    } else if (p.s !== t) (p.s = t), (p.text.data = t);
+  } else p.set(v);
 };
 // Stencil signals: one subscription per source signal, however many parts show it, fanned out to
 // its parts, synchronously on each write (Stencil's own semantic; `batch()` groups them).
@@ -263,13 +273,7 @@ const join = (s, p) => {
       try {
         for (let i = 0; i < a.length; i++) {
           const p = a[i];
-          if (p === null) continue;
-          if (t !== null && p.text && !p.defer && (p instanceof NodePart || p instanceof TextPart)) {
-            // A hole already showing text (NodePart), or a text-only element's (TextPart, no `defer`).
-            if (p instanceof NodePart) {
-              if (p.v !== v) (p.v = v), p.text.data !== t && (p.text.data = t);
-            } else if (p.s !== t) (p.s = t), (p.text.data = t);
-          } else p.set(v);
+          if (p !== null) put(p, v, t);
         }
       } finally {
         // A part that throws (as a subscriber's effect would) still leaves the list consistent.

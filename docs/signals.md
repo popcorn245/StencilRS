@@ -84,9 +84,22 @@ field for this: it reads nothing in `render()`.
 | SSR | The server writes the current value and watches nothing. On the client the component hydrates on load (`s-rh`), keeping the server's nodes, so the binding exists from the start. |
 | Stencil's runtime | Stencil 5 binds its own signals in JSX the same way (`vdomSignals`), so `{count}` with `@stencil/core/signals` is the same source on both runtimes. A TC39 signal in JSX is not bound there. |
 
-Numbers (`examples/starter/bench`, stencilrs, script time): 1,000 components show a new number in
-3.3 ms when a prop is set on each (each renders), and in 0.4 ms when one signal in their templates
-changes (none renders). The binding code adds about 0.4 KB gzip to the runtime.
+Numbers (`examples/starter/bench/signals`, 1,000 shadow components, median of 21, ms from the
+write until every cell shows it, warm; Stencil 5.0.0-rc.19):
+
+| | Stencil's runtime, Stencil signal | stencilrs, Stencil signal | stencilrs, TC39 signal |
+|---|---:|---:|---:|
+| 1 write | 0.31 | 0.28 | 0.34 |
+| 10 writes in a row | 2.7 | 2.7 | 0.4 |
+| First change on a fresh page | 1.1 | 0.6 | 0.9 |
+| Create 1,000 bound cells | 18.6 | 11.6 | 11.2 |
+| A store read in `render()`, each renders | 14.2 (`@stencil/store`) | 1.5 (`@stencil/store`) | 3.3 (tracked `render()`) |
+
+One write is the cost of writing 1,000 text nodes on any runtime. TC39 signals batch on a microtask,
+so ten writes cost what one does. Stencil's runtime (rc.19) keeps a subscriber for every removed
+cell, so its writes slow as a page adds and removes components (`bench/signals/leak-probe.mjs`:
+4.7 ms after 12 refills of 1,000 cells, against 0.4 ms on stencilrs). The binding code adds about
+0.4 KB gzip to the runtime.
 
 ## How it compiles
 
