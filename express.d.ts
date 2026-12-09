@@ -80,11 +80,12 @@ export interface StencilEngineOptions {
    */
   islands?: boolean | StencilIslandsOptions;
   /**
-   * Opt-in (docs/shadow-style-links.md): in declarative shadow DOM pages, replace the `<style>` that starts each shadow root by a
+   * On by default as `{ minUses: 3, guard: true }` (docs/shadow-style-links.md), once the sheets can be served: the links start when `engine.shadowStyles.middleware()` has been called (the app mounts it); until then pages stay inline, byte for byte as before, with one diagnostic. `false` turns it off (`engine.shadowStyles` is then null); `true` or an object links from the first render, as before.
+   * In declarative shadow DOM pages, replace the `<style>` that starts each shadow root by a
    * `<link rel=stylesheet sty-id>` to a shared file named by content hash. **Mount `engine.shadowStyles.middleware()` at `engine.shadowStyles.base`** (the engine writes the links, the app serves the files).
-   * `true` means `{ minUses: 3 }`: a sheet that starts fewer than 3 shadow roots of the page stays inline, so a page of one-off components does not turn into many requests.
+   * `true` means `{ minUses: 3 }` (without `guard`): a sheet that starts fewer than 3 shadow roots of the page stays inline, so a page of one-off components does not turn into many requests.
    * Good for lists and tables of one component repeated (Ionic list-50: 1,014 to 110 KB, 20.5 to 8.5 KB gzip); `style-src` must allow the sheets' origin;
-   * only verified in Chromium (a flash of unstyled content in Firefox or WebKit is possible).
+   * `guard` (on by default) hides each linked root until its sheet has loaded, which removes the Firefox flash of unstyled content.
    * Applies to whole-page renders (also through `renderCache`, which stores the rewritten page), to the assembled page of a view with islands, and to the chunks of `engine.stream`; scoped pages are left as they are.
    */
   shadowStyleLinks?: boolean | StencilShadowStyleLinksOptions;

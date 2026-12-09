@@ -76,7 +76,7 @@ test('stencilEngine({ shadowStyleLinks }): shadow root styles become links, shee
   const view = join(mkdtempSync(join(tmpdir(), 'shadow-links-')), 'page.html');
   writeFileSync(view, `<!doctype html><html><head><title>t</title></head><body>${ISLAND_A}</body></html>`);
   const render = (engine) => new Promise((resolve, reject) => engine(view, {}, (err, html) => (err ? reject(err) : resolve(html))));
-  const plain = stencilEngine({ hydrate: built.hydrate });
+  const plain = stencilEngine({ hydrate: built.hydrate, shadowStyleLinks: false });
   const linked = stencilEngine({ hydrate: built.hydrate, shadowStyleLinks: { minUses: 1, preload: true } });
   try {
     const before = await render(plain);
@@ -215,10 +215,9 @@ after(() => Promise.all(engines.map((e) => e.close())));
 
 test('option off: the page is the render, byte for byte, and there is no store', async () => {
   const html = doc(manyItems(5));
-  const off = make({});
+  const off = make({ shadowStyleLinks: false });
   assert.equal(await renderView(off, view(html)), html);
   assert.equal(off.shadowStyles, null);
-  assert.equal(make({ shadowStyleLinks: false }).shadowStyles, null);
 });
 
 test('`shadowStyleLinks: true` means minUses 3: a sheet used by fewer roots stays inline', async () => {
@@ -285,7 +284,7 @@ test('islands: the assembled page is rewritten as a whole, so uses are counted a
   assert.equal(styles(html), 1, 'my-once is inline');
   const fresh = make({ islands: true, shadowStyleLinks: true });
   assert.equal(links(await renderView(fresh, view(FAKE_ISLANDS(1)))), 0, 'two uses: inline');
-  assert.equal(links(await renderView(make({ islands: true }), view(FAKE_ISLANDS(2)))), 0, 'option off');
+  assert.equal(links(await renderView(make({ islands: true, shadowStyleLinks: false }), view(FAKE_ISLANDS(2)))), 0, 'option off');
 });
 
 test('streaming: each chunk is rewritten, with the uses counted over the chunks so far', async () => {
