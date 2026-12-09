@@ -41,8 +41,9 @@ const runtime = process.env.IONIC_RUNTIME === 'stencilrs' ? ({ runtime: 'stencil
 const lazy = process.env.IONIC_LAZY === '1';
 const components = walk(join(src, 'components'))
   .filter((f) => f.endsWith('.tsx') && /^\s*@Component\(/m.test(readFileSync(f, 'utf8')))
-  .filter((f) => !subset || subset.has(f.split('/components/')[1].split('/')[0]))
-  .filter((f) => !exclude.has(f.split('/components/')[1].split('/')[0]))
+  // walk() joins with the platform separator: compare on forward slashes, or every Windows build throws here.
+  .filter((f) => !subset || subset.has(f.replaceAll('\\', '/').split('/components/')[1].split('/')[0]))
+  .filter((f) => !exclude.has(f.replaceAll('\\', '/').split('/components/')[1].split('/')[0]))
   .sort();
 const libDir = join(here, '.lib');
 mkdirSync(libDir, { recursive: true });
