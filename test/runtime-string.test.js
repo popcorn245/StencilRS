@@ -273,3 +273,57 @@ test("lazyDefine is 'wake' by default (string renderer, hybrid, happy-dom); null
   assert.doesNotMatch(await hyOff('<x-async></x-async>'), / ld=/);
   assert.doesNotMatch(await hyOff(page), / ld=/);
 });
+
+test('nonce: the bootstrap script carries it, the rs/state data block does not, a bad one throws, and no nonce is byte-identical', async () => {
+  const page = '<x-click></x-click>';
+  const plain = await strRender(page);
+  assert.match(plain, /<script>\(d=>/);
+  const out = await strRender(page, { nonce: 'abc123+/_=-' });
+  assert.match(out, /<script nonce="abc123\+\/_=-">\(d=>/);
+  assert.match(out, /<script type="rs\/state" e="click">/);
+  assert.equal(out.replace(' nonce="abc123+/_=-"', ''), plain);
+  assert.equal(strRender.sync(page, { nonce: 'n1' }).replace(' nonce="n1"', ''), plain);
+  for (const nonce of [undefined, null, '']) assert.equal(await strRender(page, { nonce }), plain);
+  assert.doesNotMatch(await strRender(page, { resumable: false, nonce: 'n1' }), /nonce/);
+  for (const bad of ['a"b', 'a b', '<x>', 42, {}]) {
+    await assert.rejects(() => strRender(page, { nonce: bad }), { name: 'TypeError', message: /nonce/ });
+    assert.throws(() => strRender.sync(page, { nonce: bad }), TypeError);
+  }
+  // The hybrid (string first) and the happy-dom renderer write the same.
+  const viaHybrid = await hybrid();
+  assert.equal(await viaHybrid(page, { nonce: 'n1' }), strRender.sync(page, { nonce: 'n1' }));
+  const fb = '<x-click></x-click><x-async></x-async>'; // falls back to happy-dom
+  await assert.rejects(() => viaHybrid(fb, { nonce: 'a"b' }), TypeError);
+});
+
+test('nonce: the Express engine middleware sets stencil.nonce from a string or (req, res)', async () => {
+  const { stencilEngine } = await import('../express.js');
+  const engine = stencilEngine({ hydrate: { renderToString: async () => ({ html: '' }) } });
+  const run = (mw, req = {}, res = { locals: {} }) => new Promise((ok) => mw(req, res, (e) => ok({ e, res })));
+  assert.equal((await run(engine.nonce('abc'))).res.locals.stencil.nonce, 'abc');
+  const r = await run(engine.nonce((q, s) => q.n + s.locals.k), { n: 'x' }, { locals: { k: 'y', stencil: { fullDocument: true } } });
+  assert.deepEqual(r.res.locals.stencil, { fullDocument: true, nonce: 'xy' });
+  assert.ok((await run(engine.nonce('a"b'))).e instanceof TypeError);
+  await engine.close();
+});
+
+test('client: under a strict CSP (script-src nonce) the resumable bootstrap runs only with its nonce', chromiumOnly, async () => {
+  const browser = await chromium.launch();
+  try {
+    for (const [nonce, runs] of [['Zm9vYmFy', true], [undefined, false]]) {
+      const html = await strRender('<x-click></x-click>', { nonce });
+      const page = await browser.newPage();
+      const violations = [];
+      page.on('console', (m) => /Content Security Policy/.test(m.text()) && violations.push(m.text()));
+      await page.route('http://rs.test/**', (route) =>
+        route.fulfill({ contentType: 'text/html', headers: { 'content-security-policy': "script-src 'nonce-Zm9vYmFy'" }, body: `<!doctype html><html><body>${html}</body></html>` }),
+      );
+      await page.goto('http://rs.test/');
+      assert.equal(await page.evaluate(() => typeof document.__rsq?.off), runs ? 'function' : 'undefined', `nonce ${nonce}`);
+      assert.equal(violations.length > 0, !runs, `nonce ${nonce}: ${violations}`);
+      await page.close();
+    }
+  } finally {
+    await browser.close();
+  }
+});

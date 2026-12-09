@@ -37,6 +37,15 @@ export interface StringRenderOptions {
   compactIds?: boolean | 'ids';
 }
 
+/** Per-render only options of a resumable page. */
+export interface StringRenderCallOptions extends StringRenderOptions {
+  /**
+   * A CSP nonce for the inline event-queue `<script>` (base64 or base64url characters only; anything else throws a TypeError). It must be fresh per response, so it is a per-render option.
+   * The `<script type="rs/state">` data block carries none: a non-JavaScript block is not executed, so CSP does not apply to it. Without a nonce the output is unchanged. Ignored when `resumable` is false.
+   */
+  nonce?: string;
+}
+
 /**
  * Imports the server bundle (built for this runtime) and returns a function that renders an HTML fragment to a string,
  * or rejects with `Fallback`. `render.sync` is the same without waiting for the microtasks a hook left (benchmarks).
@@ -44,7 +53,7 @@ export interface StringRenderOptions {
 export declare function createStringRenderer(
   load: () => Promise<unknown>,
   options?: StringRenderOptions & { url?: string },
-): Promise<((html: string, options?: StringRenderOptions) => Promise<string>) & { sync(html: string, options?: StringRenderOptions): string }>;
+): Promise<((html: string, options?: StringRenderCallOptions) => Promise<string>) & { sync(html: string, options?: StringRenderCallOptions): string }>;
 
 /** What the compiled components import: the same surface as `@popcorn245/stencilrs/runtime`. */
 export declare const Base: new () => any;

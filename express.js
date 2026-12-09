@@ -25,6 +25,7 @@ import { enableCompileCache, fragmentResult, hydrateHref, pickRenderToString } f
 import { createIslandPage, earlyHeadParts, IslandError, probedHtmlTag, splitIslands, unwrap, withContext } from './express-islands.js';
 import { bootConfig, bootTag, preloadHrefs, insertBeforeBodyEnd, normalizeClient } from './islands-manifest.js';
 import { STREAM_MODES, streamPage, streamView } from './express-stream.js';
+import { nonceAttr } from './nonce.js';
 import { createRenderCache } from './render-cache.js';
 import { createShadowStyleStore, externalizeShadowStyles, SHADOW_STYLE_DEFAULTS } from './ssr-shadow-styles.js';
 
@@ -493,6 +494,7 @@ export const stencilEngine = ({ hydrate, engine, renderOptions = {}, onDiagnosti
   const prepare = async (path, locals) => {
     const html = engine ? await fill(path, locals) : await read(path, locals.cache);
     const options = { ...renderOptions, ...locals.stencil };
+    nonceAttr(options.nonce); // a bad CSP nonce fails here, whichever renderer the app uses
     options.fullDocument ??= isDocument(html);
     return { html, options };
   };
@@ -588,6 +590,17 @@ export const stencilEngine = ({ hydrate, engine, renderOptions = {}, onDiagnosti
   express.shadowStyles = shadowStyles; // the sheets store (`app.use(store.base, store.middleware())`), or null
   express.shadowStyleHeaders = () => shadowStyleHeaders(shadowStyles, links); // middleware: the `Link` header of `preload: 'header' | 'both'`
   express.earlyHints = (options) => earlyHintsMiddleware(earlyHints, shadowStyles, options); // middleware: `103 Early Hints` from what the last render of a view linked
+  // middleware: a per-request CSP nonce (a string or `(req, res) => string`) for the inline script of resumable renders, as the `stencil.nonce` of `res.render`
+  express.nonce = (nonce) => (req, res, next) => {
+    try {
+      const value = typeof nonce === 'function' ? nonce(req, res) : nonce;
+      nonceAttr(value); // throws on anything that is not base64 or base64url
+      res.locals.stencil = { ...res.locals.stencil, nonce: value };
+      next();
+    } catch (e) {
+      next(e);
+    }
+  };
   express.renderCache = cached; // `.clear()` and `.stats()`, or null
   express.islandCache = islandCache; // the per-island cache: `.clear()` and `.stats()`, or null
   express.close = async () => void (await pool?.close());

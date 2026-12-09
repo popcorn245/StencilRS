@@ -16,18 +16,13 @@ import { constants, createGzip } from 'node:zlib';
 
 import { createDeduper, pieceHtml } from './express-islands.js';
 import { insertBeforeBodyEnd } from './islands-manifest.js';
+import { nonceAttr } from './nonce.js';
 
 export const STREAM_MODES = ['in-order', 'out-of-order'];
 
-const NONCE = /^[A-Za-z0-9+/_=-]+$/;
 const attrEscape = (s) => String(s).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
 
-/** The `nonce="..."` attribute for the page's inline script and style (a CSP nonce), or ''. A nonce is injected into markup: only base64 and base64url characters are accepted. */
-export const nonceAttr = (nonce) => {
-  if (nonce == null || nonce === '') return '';
-  if (typeof nonce !== 'string' || !NONCE.test(nonce)) throw new TypeError('stencilEngine: a CSP `nonce` must be a base64 or base64url string');
-  return ` nonce="${nonce}"`;
-};
+export { nonceAttr };
 
 // The swap: anchors are `<template id="s-isl-N">`, an island's container is `<div hidden id="s-isl-c-N">`. Nothing the swap adds stays in the
 // document (the scripts and the noscript remove themselves), so the DOM after the last island is the DOM of the whole page. When the last

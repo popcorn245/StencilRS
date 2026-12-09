@@ -245,6 +245,8 @@ export interface StencilExpressEngine {
   shadowStyleHeaders(): (req: any, res: any, next: (err?: any) => void) => void;
   /** Express middleware for `earlyHints: true`: `res.render` of a view seen before first calls `res.writeEarlyHints({ link })` with the sheets (`rel=preload; as=style`) and component modules (`rel=modulepreload`) its last render linked (at most 16), if `writeEarlyHints` exists and headers are not sent. `key(req, view)` picks what views are remembered by (default the view name; return null to skip). A no-op without the option. */
   earlyHints(options?: { key?: (req: any, view: string) => string | null; max?: number }): (req: any, res: any, next: (err?: any) => void) => void;
+  /** Express middleware: a per-request CSP nonce, a string or `(req, res) => string` (as `streamView`'s `nonce`), for the inline event-queue script of resumable renders by this runtime's renderers. It sets `res.locals.stencil.nonce`; the same as `res.render(view, { stencil: { nonce } })`. Base64 or base64url characters only, anything else is a TypeError (passed to `next`). The nonce is part of the render options, so with `renderCache` a nonce per request makes each page a cache miss. */
+  nonce(nonce: string | ((req: any, res: any) => string)): (req: any, res: any, next: (err?: any) => void) => void;
   /** The per-island render cache (`islands.cache`), or null when the engine has no islands or `islands.cache` is false: `clear()` and `stats()`. */
   islandCache: RenderCache | null;
   /** Stops the workers; renders in flight or queued fail with `ESTENCIL_CLOSED`. */
