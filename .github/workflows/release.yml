@@ -181,15 +181,17 @@ jobs:
       contents: write # the tag and the GitHub Release
       issues: write # semantic-release opens an issue when a release fails
       pull-requests: write
-      id-token: write # npm provenance
+      id-token: write # npm trusted publishing (OIDC) and provenance
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
+      # Node 24 for its npm: trusted publishing needs npm 11.5.1 or later, and Node 22 ships
+      # npm 10, which would fall back to NPM_TOKEN.
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
           registry-url: https://registry.npmjs.org
 
       - uses: actions/download-artifact@v4
