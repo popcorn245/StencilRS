@@ -110,7 +110,8 @@ const warnDefined = (html) => {
 async function createDomRenderer(load, { url = 'http://localhost/', settleRounds = 20, resumable = true, lazyDefine, compactIds = false } = {}, isolate) {
   lazyDefine = lazyMode(lazyDefine);
   const { Window } = await import('happy-dom');
-  const window = new Window({ url });
+  // Script evaluation stays explicitly off (happy-dom's default today; pinned so a default change cannot enable it).
+  const window = new Window({ url, settings: { enableJavaScriptEvaluation: false } });
   const uninstallLoad = installGlobals(window);
   globalThis.__RS_SERVER__ = true;
   try {
