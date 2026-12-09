@@ -358,7 +358,8 @@ const outDir = (row) => join(BENCH, 'out', row);
 // report one error from Rolldown's .d.mts (lib is es2022 here), which is not the source's.
 const TYPECHECK_ARGS = ['--noEmit', '--skipLibCheck', '-p', 'tsconfig.json'];
 const nodeBin = (row, rel) => realpathSync(join(ROWS[row].tools, rel));
-const tsgoJs = () => nodeBin('stencilrs', '.bin/tsgo');
+// The package's own bin script, not node_modules/.bin/tsgo: on Windows that is npm's shell shim, which node cannot run.
+const tsgoJs = () => nodeBin('stencilrs', '@typescript/native-preview/bin/tsgo');
 const tscJs = () => nodeBin('stencilrs', 'typescript/bin/tsc');
 const cliPath = (row) => nodeBin(row, row === 'stencil4' ? '@stencil/core/bin/stencil' : ROWS[row].cli);
 const viteJs = () => nodeBin('stencilrs', 'vite/bin/vite.js');
@@ -696,7 +697,7 @@ const prepare = async () => {
   const migratedConfig = join(root, 'migrated/stencil.config.ts');
   if (!existsSync(migratedConfig) || !existsSync(join(root, 'migrated/stencil.standalone.config.ts')) || !readFileSync(migratedConfig, 'utf8').includes('IONIC_STENCIL_CACHE') || !readFileSync(migratedConfig, 'utf8').includes('devServer')) sh(process.execPath, ['scripts/migrate.mjs']);
   // the type-check row needs tsgo; the spike installed it the same way (not in package.json: a preview package)
-  if (ROW_IDS.some(isCheck) && !existsSync(join(root, 'node_modules/.bin/tsgo'))) sh('npm', ['i', '--no-save', '--ignore-scripts', '--no-audit', '--no-fund', '@typescript/native-preview']);
+  if (ROW_IDS.some(isCheck) && !existsSync(join(root, 'node_modules/@typescript/native-preview/bin/tsgo'))) sh('npm', ['i', '--no-save', '--ignore-scripts', '--no-audit', '--no-fund', '@typescript/native-preview']);
   if (ROW_IDS.includes('stencil4')) {
     const stockConfig = join(root, 'stencil4/stock/stencil.config.ts');
     if (!existsSync(stockConfig) || !readFileSync(stockConfig, 'utf8').includes('devServer')) {
