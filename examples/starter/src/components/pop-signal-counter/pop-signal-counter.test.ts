@@ -8,7 +8,7 @@ import './pop-signal-counter';
 type Counter = HTMLElement & { count: number; doubled: number; step: number };
 const text = (el: Element, sel: string) => el.shadowRoot!.querySelector(sel)!.textContent;
 
-describe('pop-signal-counter (@Signal, experimental)', () => {
+describe('pop-signal-counter (@Signal)', () => {
   it('renders its initial signal values', async () => {
     total.set(0);
     const el = await mount<Counter>('<pop-signal-counter></pop-signal-counter>');

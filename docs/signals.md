@@ -1,7 +1,15 @@
-# `@Signal()`: TC39 Signals in components (experimental spike)
+# `@Signal()`: TC39 Signals in components
 
-Not part of Stencil. [TC39 Signals](https://github.com/tc39/proposal-signals) are at Stage 1. This
-uses [`signal-polyfill`](https://www.npmjs.com/package/signal-polyfill), which ships with stencilrs, and may change or go away.
+This is stencilrs's supported signals path. The API follows the
+[TC39 Signals proposal](https://github.com/tc39/proposal-signals), which is at Stage 1, so it is not
+a standard yet. It uses [`signal-polyfill`](https://www.npmjs.com/package/signal-polyfill), the
+proposal authors' reference polyfill, which ships with stencilrs. If the proposal changes, stencilrs
+follows it.
+
+Stencil 5 has its own signals too (`@stencil/core/signals`, Preact-based). They also bind in
+templates on the stencilrs runtime, so both work. Use these for TC39 interop, microtask batching
+(10 writes make one DOM update) and `render()` tracking of shared stores, which Stencil's runtime
+does not do.
 
 ## Setup
 
@@ -90,7 +98,7 @@ after the class, which is what TypeScript's legacy decorators emit. `@Computed()
 same path as a getter decorator. Nothing about the import path is special. Components with no
 decorator of their own compile exactly as before (parity is unchanged).
 
-## Limits found in the spike
+## Limits
 
 - Only a component with a `@Signal()` or `@Computed()` member has its `render()` tracked. A component with neither that reads a store (`total.get()`) in `render()` does not re-render when the store changes. Pass the signal itself (`{total}`, above), give the component a decorated member, or call `track(proto)` from a decorator of your own (it is idempotent, so a library decorator can call it without importing anything else from here).
 - Don't write a signal inside `render()`. The polyfill (0.2.3) allows it, but the write happens inside the tracked render, so it is a render loop waiting to happen. Stencil warns about the same thing for `@State`.

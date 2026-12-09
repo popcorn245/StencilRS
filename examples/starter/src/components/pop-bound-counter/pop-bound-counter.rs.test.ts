@@ -10,7 +10,7 @@ import './pop-bound-counter';
 type Counter = HTMLElement & { renders: number; frozen: boolean };
 const q = (el: Element, sel: string) => el.shadowRoot!.querySelector(sel)!;
 
-describe('pop-bound-counter (signals bound to parts, experimental)', () => {
+describe('pop-bound-counter (signals bound to parts)', () => {
   beforeEach(() => {
     hits.set(0);
     rows.set([]);
