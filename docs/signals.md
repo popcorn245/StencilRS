@@ -77,7 +77,7 @@ field for this: it reads nothing in `render()`.
 | Stencil's runtime | Stencil 5 binds its own signals in JSX the same way (`vdomSignals`), so `{count}` with `@stencil/core/signals` is the same source on both runtimes. A TC39 signal in JSX is not bound there. |
 
 Numbers (`examples/starter/bench`, stencilrs, script time): 1,000 components show a new number in
-3.3 ms when a prop is set on each (each renders), and in 0.8 ms when one signal in their templates
+3.3 ms when a prop is set on each (each renders), and in 0.4 ms when one signal in their templates
 changes (none renders). The binding code adds about 0.4 KB gzip to the runtime.
 
 ## How it compiles
