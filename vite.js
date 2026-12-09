@@ -36,7 +36,6 @@ import { fileURLToPath } from 'node:url';
 
 import { lazyOptions, lazyCodeSplitting, scanTags, writeLazy, preloadLinks, MANIFEST_PLACEHOLDER } from './vite-lazy.js';
 import { buildId, foldBuildFlags, transpile, transpileAsync } from './index.js';
-import { generateTypes } from './vite-types.js';
 import { createTypecheck, formatFailure } from './vite-typecheck.js';
 import { STENCIL_CSS_PREFIX, createCssPipeline, parseStencilCssId, resolveStencilCss } from './vite-css.js';
 import { createUnionOrderHint } from './vite-hint.js';
@@ -796,7 +795,9 @@ export function stencilrs(options = {}) {
             try {
               const folded = await foldFlagsForBuild(ctx, foldScanner, {
                 appData,
-                serverRenders: await configServerRenders(root),
+                // Only `hydrateClientSide: 'auto'` reads it. Loading stencil.config runs its imports (a Sass plugin pulls in sass-embedded:
+                // about 0.45 s on Windows), so a build that does not ask does not pay.
+                serverRenders: overrides.hydrateClientSide === 'auto' ? await configServerRenders(root) : false,
                 root,
                 dirs: foldDirs.map((d) => resolve(root, d)).filter((d) => existsSync(d)),
                 signals,
@@ -1170,6 +1171,8 @@ export function stencilrs(options = {}) {
       const outDir = resolve(root, outputOptions.dir ?? dirname(outputOptions.file ?? 'dist/x.js'));
       const outFile = resolve(outDir, dtsFileName);
       const modules = [...dtsSources].map(([file, source]) => ({ file, source }));
+      // Imported here, not at the top: only `dts` builds need it (38 KB the other builds do not load).
+      const { generateTypes } = await import('./vite-types.js');
       const { code, components, diagnostics } = generateTypes(modules, { outFile, standalone: typeof dts === 'object' && !!dts.standalone });
       for (const d of diagnostics) this.warn(`[stencilrs] types: ${d.file}: ${d.message}`);
       if (!components.length) return;
