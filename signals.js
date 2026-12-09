@@ -110,73 +110,84 @@ const parts = {
 if (globalThis.__RS_BIND__) globalThis.__RS_BIND__(parts);
 else globalThis.__RS_SIGNALS__ = parts;
 
-/** instance → Map(field → Signal.State) */
-const states = new WeakMap();
-/** instance → Map(getter → Signal.Computed) */
-const computeds = new WeakMap();
-/** instance → render tracking (see `trackerOf`) */
-const trackers = new WeakMap();
-/** instance → Signal.State bumped by every render, so props and @State reach `@Computed()` too */
-const ticks = new WeakMap();
+/** Where a component's signal state lives on the instance: a tracker object (see `trackerOf`). */
+const TRK = Symbol('stencilrs.signals');
 const PATCHED = Symbol.for('stencilrs.signals.patched');
 // The stencilrs runtime's elements schedule themselves; Stencil's go through its forceUpdate.
 const rerender = (inst) => (inst.__schedule ? inst.__schedule() : forceUpdate(inst));
-
-const tickOf = (inst) => {
-  let t = ticks.get(inst);
-  if (!t) ticks.set(inst, (t = new TC39.State(0)));
-  return t;
+/** field / getter name → the instance slot holding its Signal.State / Signal.Computed */
+const stateKeys = new Map();
+const computedKeys = new Map();
+const keyOf = (names, name, prefix) => {
+  let k = names.get(name);
+  if (!k) names.set(name, (k = Symbol(prefix + String(name))));
+  return k;
 };
 
-const stateOf = (inst, key, options, init) => {
-  let map = states.get(inst);
-  if (!map) states.set(inst, (map = new Map()));
-  let s = map.get(key);
-  if (!s) map.set(key, (s = new TC39.State(init, options)));
-  return s;
+/**
+ * Per instance: its tick and, once rendered, `render()` inside a Computed. One Watcher serves all
+ * of them: a change flags the Computeds it dirties, and a single microtask re-renders each
+ * (several writes, one render per component).
+ */
+const trackerOf = (inst) => inst[TRK] || (inst[TRK] = {
+  inst,
+  // Bumped by a render so props and @State reach `@Computed()` getters and the render Computed.
+  tick: new TC39.State(0),
+  hasComputed: false,
+  rendering: false,
+  scheduled: false, // flagged dirty by the watcher, render not yet run
+  connected: true,
+  watched: false,
+  comp: null,
+});
+
+let flushQueued = false;
+const flushPending = () => {
+  flushQueued = false;
+  for (const c of shared.getPending()) {
+    const t = c[TRK];
+    if (!t || t.scheduled || t.rendering || !t.connected) continue;
+    t.scheduled = true;
+    try {
+      rerender(t.inst);
+    } catch (e) {
+      console.error(e);
+    }
+  }
+  shared.watch(); // re-arm the notification
 };
+const shared = new TC39.subtle.Watcher(() => {
+  // Called synchronously inside a write; reading or writing signals is not allowed here.
+  if (flushQueued) return;
+  flushQueued = true;
+  queueMicrotask(flushPending);
+});
+
+const renderOf = (t, render) =>
+  t.comp ||
+  (t.comp = Object.assign(
+    new TC39.Computed(() => {
+      t.tick.get(); // every render pulls a fresh vnode tree, whatever else changed (props, @State)
+      return render.call(t.inst);
+    }),
+    { [TRK]: t },
+  ));
 
 /**
  * The TC39 `Signal.State` behind a `@Signal()` field (or the `Signal.Computed` behind a
  * `@Computed()` getter) of a component instance or, in a custom-element build, its element.
  */
 export const signalOf = (inst, key) => {
-  const own = states.get(inst)?.get(key) ?? computeds.get(inst)?.get(key);
+  const sk = stateKeys.get(key);
+  const ck = computedKeys.get(key);
+  const own = (sk && inst[sk]) || (ck && inst[ck]);
   if (own) return own;
   // Touch the accessor once so a field never assigned still has its signal.
   if (key in inst) {
     void inst[key];
-    return states.get(inst)?.get(key) ?? computeds.get(inst)?.get(key) ?? null;
+    return (sk && inst[sk]) || (ck && inst[ck]) || null;
   }
   return null;
-};
-
-/** Per instance: `render()` inside a Computed, watched while connected. */
-const trackerOf = (inst, render) => {
-  let t = trackers.get(inst);
-  if (t) return t;
-  const tick = tickOf(inst);
-  t = {
-    tick,
-    rendering: false,
-    queued: false,
-    connected: true,
-    comp: new TC39.Computed(() => {
-      tick.get(); // every render pulls a fresh vnode tree, whatever else changed (props, @State)
-      return render.call(inst);
-    }),
-  };
-  t.watcher = new TC39.subtle.Watcher(() => {
-    // Called synchronously inside a write; reading or writing signals is not allowed here.
-    if (t.rendering || t.queued || !t.connected) return;
-    t.queued = true;
-    queueMicrotask(() => {
-      t.queued = false;
-      if (t.connected) rerender(inst);
-    });
-  });
-  trackers.set(inst, t);
-  return t;
 };
 
 /**
@@ -191,14 +202,21 @@ export function track(proto) {
     proto.render = function () {
       // On the server a render happens once: nothing to watch, nothing to leak per request.
       if (!Build.isBrowser) return render.call(this);
-      const t = trackerOf(this, render);
+      const t = trackerOf(this);
+      const comp = renderOf(t, render);
+      // A render the watcher asked for already finds the Computed dirty: it reruns without a
+      // tick, unless a @Computed getter needs the tick to see props and @State.
+      if (!t.scheduled || t.hasComputed) t.tick.set(t.tick.get() + 1);
+      t.scheduled = false;
       t.rendering = true;
       try {
-        t.tick.set(t.tick.get() + 1);
-        return t.comp.get();
+        return comp.get();
       } finally {
         t.rendering = false;
-        t.watcher.watch(t.comp); // first render: start; later: re-arm after the notification
+        if (!t.watched && t.connected) {
+          t.watched = true;
+          shared.watch(comp);
+        }
       }
     };
   }
@@ -206,21 +224,27 @@ export function track(proto) {
   const own = (k) => (Object.prototype.hasOwnProperty.call(proto, k) ? proto[k] : undefined);
   const connected = own('connectedCallback');
   proto.connectedCallback = function () {
-    const t = trackers.get(this);
+    const t = this[TRK];
     if (t && !t.connected) {
       t.connected = true;
-      t.watcher.watch(t.comp);
+      if (t.comp && !t.watched) {
+        t.watched = true;
+        shared.watch(t.comp);
+      }
       rerender(this); // something may have changed while it was away
     }
     return connected?.call(this);
   };
   const disconnected = own('disconnectedCallback');
   proto.disconnectedCallback = function () {
-    const t = trackers.get(this);
+    const t = this[TRK];
     if (t) {
       t.connected = false;
       // Unwatched, a shared store no longer holds this element through the signal graph.
-      t.watcher.unwatch(t.comp);
+      if (t.watched) {
+        t.watched = false;
+        shared.unwatch(t.comp);
+      }
     }
     return disconnected?.call(this);
   };
@@ -233,16 +257,17 @@ export function track(proto) {
 export function Signal(options) {
   return (proto, key) => {
     track(proto);
+    const slot = keyOf(stateKeys, key, 'signal:');
     Object.defineProperty(proto, key, {
       configurable: true,
       enumerable: true,
       get() {
-        return stateOf(this, key, options, undefined).get();
+        return (this[slot] || (this[slot] = new TC39.State(undefined, options))).get();
       },
       set(value) {
-        const map = states.get(this);
-        if (map?.has(key)) map.get(key).set(value);
-        else stateOf(this, key, options, value);
+        const s = this[slot];
+        if (s) s.set(value);
+        else this[slot] = new TC39.State(value, options);
       },
     });
   };
@@ -257,16 +282,17 @@ export function Computed(options) {
     const get = descriptor?.get;
     if (typeof get !== 'function') throw new Error(`@Computed() goes on a getter; "${String(key)}" is not one.`);
     track(proto);
+    const slot = keyOf(computedKeys, key, 'computed:');
     return {
       ...descriptor,
       get() {
-        let map = computeds.get(this);
-        if (!map) computeds.set(this, (map = new Map()));
-        let c = map.get(key);
+        let c = this[slot];
         if (!c) {
-          const tick = tickOf(this);
+          const t = trackerOf(this);
+          t.hasComputed = true; // renders bump the tick for this instance from now on
+          const tick = t.tick;
           // A getter may read @Prop/@State, which are not signals: recompute after each render too.
-          map.set(key, (c = new TC39.Computed(() => (tick.get(), get.call(this)), options)));
+          this[slot] = c = new TC39.Computed(() => (tick.get(), get.call(this)), options);
         }
         return c.get();
       },
