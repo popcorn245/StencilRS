@@ -26,7 +26,7 @@ cold `vite build` of the ui-kit loads `typescript`, `@stencil/core`'s compiler o
 | `buildStart` | loads `stencil.config.*` (`signalBacking`, `compat`, `hydratedFlag`); with `docs` / `types`, scans the project; writes the virtual global stylesheets, if a stylesheet imports one; `components.d.ts` with `types` | stencilrs for the project scan and `components.d.ts` (it reads `srcDir` and `signalBacking` from `stencil.config.*` with jiti); unplugin, loaded when a stylesheet imports a virtual global stylesheet (a text scan, as unplugin does) |
 | `configResolved` | `isDev`, whether to fold flags, the root | both |
 | `configureServer` | watches added / deleted files for docs, virtual stylesheets, `types` | stencilrs for docs and `types`; unplugin for the virtual stylesheets, when loaded |
-| `handleHotUpdate` | `stencil:hmr` for a changed component or stylesheet; virtual stylesheets; docs; `types` | stencilrs for its components, stylesheets, docs (`stencil:docs-update`) and `types`; then unplugin's, when loaded |
+| `handleHotUpdate` | `stencil:hmr` for a changed component, `stencil:hmr-style` (the new CSS text, swapped in place: no component re-request, state kept; `stencil:hmr` when it cannot be had) for a changed stylesheet; virtual stylesheets; docs; `types` | stencilrs for its components, stylesheets, docs (`stencil:docs-update`) and `types`; then unplugin's, when loaded |
 | `transform` (rebuilds) | a watch rebuild runs `transform` for every module again; a component's result is kept by module id and reused while its exact source and every file the compile read (imports followed by `resolveImports`, tsconfigs, reported by `transpile` as `deps`) are unchanged | n/a |
 | `watchChange` | nothing under Vite | n/a |
 | `optimizeDeps`, `define`, `ssr`, core / runtime aliases, app-data | not set by unplugin | n/a (the app-data module is the runtime's) |
@@ -49,13 +49,15 @@ page by page (`docs/runtime.md`). The default output is unchanged.
 `renderToString` / `hydrateDocument` of the hydrate app (`buildHydrate`, `@popcorn245/stencilrs/ssr`) write html the browser can show before any
 script runs: `s-id` / `c-id` markers on the elements, `<!--r.N-->` and `<!--o.N-->` comments, `s-sn` on slotted nodes, `sty-id` styles. The client
 runtime adopts those nodes instead of rendering again only when it was built with `BUILD.hydrateClientSide`. `stencil build` turns that on when the
-project has a hydrate (`ssr`) output target, and a Vite build leaves the runtime's default (on); a client-only library turns it off with
-`buildFlags: { hydrateClientSide: false }`, which is what the Ionic harness's `vite.config.ts` does for its single module.
+project has a hydrate (`ssr`) output target; a Vite build leaves the runtime's default (on), or decides it that way with `buildFlags: { hydrateClientSide: 'auto' }`
+(folded builds, see the fold section below). A client-only library can turn it off with `buildFlags: { hydrateClientSide: false }`, which is what the Ionic harness's `vite.config.ts` does for its single module.
 
 ```ts
 stencilrs({ hydrateClient: true });
 stencilrs({ hydrateClient: { split: true, manifest: 'components.json', dir: 'components', tags: {}, collections: ['ionicons'], islands: true } });
 ```
+
+`hydrateClient` is for pages rendered by Stencil's hydrate app. The stencilrs runtime's own renderer (`createRenderer`) defaults to `lazyDefine: 'wake'` and resumes through `runtime.js`, not through this option (docs/runtime.md, "Lazy define").
 
 | Option | Default | Meaning |
 |---|---|---|
@@ -63,6 +65,7 @@ stencilrs({ hydrateClient: { split: true, manifest: 'components.json', dir: 'com
 | `split` | `true` | every component file is also an entry of its own, `<dir>/<tag>.js`, which defines the tag when it is evaluated. The shared code (runtime, helpers) becomes chunks the modules import. `false`: the flag only, one bundle |
 | `manifest` | `'components.json'` | the asset that lists the modules: `{ version: 1, tags: { "ion-button": "components/ion-button.js" }, imports: { "components/ion-button.js": ["runtime-AbC123.js", ...] } }`. `imports` is the static closure of chunks of this build (for `modulepreload`), paths relative to the output directory. `false`: none |
 | `dir` | `'components'` | the folder of the modules, under the output directory |
+| `group` | `false` | group the small chunks that tags share (Rolldown, Vite 8): a size in bytes of source under which a chunk is merged into its closest neighbour (`true` is 16000); `false`: the chunks as split (fewest bytes). Not applied when the project sets `output.codeSplitting`, `advancedChunks`, `manualChunks` or `preserveModules` itself |
 | `tags` | `{}` | `{ tag: file }`: a custom element the project does not compile, whose module (a file that defines it) is emitted and listed like a component |
 | `islands` | `false` | also emits the islands client (`islands-client.js`, `@popcorn245/stencilrs/islands`, about 1.5 KB gzipped) as `islands.js`: it reads the page's `<script type="application/json" id="stencil-islands">` (`stencilEngine`'s `islands.client`) and loads and hydrates the islands by their `client` directive, from this build's modules and manifest ([docs/islands.md](https://github.com/popcorn245/StencilRS/blob/next/docs/islands.md#client-directives-islandsclient)) |
 | `collections` | `[]` | packages built by `stencil build` whose components are compiled by stencilrs as the project's own (the same `readCollections` as `buildHydrate`'s `collections`), emitted and listed like the others. Needed for `ionicons`: its `ion-icon` ships compiled with a runtime of its own (`ionicons/components/index.js`, hydration compiled out), so server-rendered icons would be rendered again |
@@ -91,6 +94,74 @@ and `components.json`; `npm run build:hydrate` renders `list-50` and `kitchen-si
 the modules the page uses and reports adoption (every server node still connected), clicks (`ion-toggle`, `ion-checkbox`, `ion-button`), console errors, and whether the DOM after hydration equals
 the one Stencil's own client (`stencil build --dev` with an `ssr` target, the spike's) produces. Known and not ours: @stencil/core 5.0.0-beta.25's client
 runtime throws `Cannot read properties of undefined (reading 'length')` (and once `'nodeType'`) in `patch` while hydrating childless elements, on Stencil's own client too; hydration continues.
+
+## Loading components per tag (`lazy`)
+
+A client-rendered app of the stencilrs runtime (`runtime: 'stencilrs'`) normally ships one bundle that defines every component. With `lazy` a production
+build writes one module per tag and a loader of about 1 KB gzipped, and a page downloads, parses and defines only the tags it uses. Measured on Ionic
+(95 tags; `examples/ionic`, `npm run build:stencilrs-rt-lazy`): see "Measured" below.
+
+```ts
+stencilrs({ runtime: 'stencilrs', lazy: true });
+stencilrs({ runtime: 'stencilrs', lazy: { manifest: 'components.json', dir: 'components', preload: true, group: 16000, tags: { 'ion-icon': './src/ion-icon.ts' }, warm: { 'ion-select': ['ion-popover'] } } });
+```
+
+It is its own option, not `hydrateClient.split`: that one emits the same per-tag modules for pages a Stencil hydrate app rendered, and leaves loading them to
+you (`islands-client.js`, or your own script). `lazy` also loads them, and it is for the stencilrs runtime only (`lazy` with the default runtime, with
+`componentExport: 'ssr'` or with `hydrateClient` is an error). The dev server and `vite build --ssr` are unchanged (every component is imported, as before).
+
+| Option | Default | Meaning |
+|---|---|---|
+| `dir` | `'components'` | the folder of the per-tag modules (`<dir>/<tag>.js`, each defines its tag when it is evaluated); shared code becomes chunks |
+| `manifest` | `'components.json'` | the manifest as an asset, for tooling: `hydrateClient`'s (`tags`, `imports`) plus `uses`. `false`: none (the loader has its own copy, below) |
+| `preload` | `true` | the loader and an html entry preload the shared chunks of the tags they load; `false`: no `modulepreload` links |
+| `group` | `false` | group the small chunks that tags share (Rolldown, Vite 8): a size in bytes of source under which a chunk is merged into its closest neighbour (`true` is 16000); `false`: the chunks as split (fewest bytes). Not applied when the project sets `output.codeSplitting`, `advancedChunks`, `manualChunks` or `preserveModules` itself |
+| `tags` | `{}` | `{ tag: file }`: a custom element the project does not compile (`ion-icon`, which `ionicons` ships compiled), whose module is emitted and listed. The file has to define the tag when it is evaluated |
+| `warm` | `{}` | `{ tag: [tags] }`: the tags a tag creates at runtime, which no template writes (an overlay a controller builds in a click handler). They load, with their `uses`, when the browser is idle after the tag is defined. See "Warm tags" below |
+
+What the build does:
+
+- **Entries.** A side-effect import of a component file (`import './button.tsx'`) in a module that is not a component no longer loads it: the import is dropped, the
+  component stays a module of its own. An import that takes a binding from a component file keeps the component statically in that module.
+  Each entry (a `build.input` / `lib.entry` module, or the script an html entry loads) gets `boot(manifest)` at the end of its code, after its own imports, so a
+  global init module that is imported first (Ionic's `setMode`) has run before the first tag loads. Include the entry as `ionic.js` and nothing else changes for the page.
+- **One wave per tag set.** The compiler knows which tags a file's templates write (`<ion-icon` in a template, `h("ion-x")`; also in functional components
+  and helpers a component imports), so the manifest lists for each tag the tags it uses, transitively (`uses`). When a tag is wanted, its `uses` are loaded with it,
+  all requested at once (no waterfall down the tree), with `modulepreload` links for their shared chunks.
+- **A batch of defines.** The modules of a wave are imported with `customElements.define` held back, and every tag is defined in one synchronous pass once no
+  import is in flight, in the manifest's order (the tags sorted: the order a single bundle defines them in). A parent that sets props on children in `componentWillLoad`
+  (`ion-tabs` on `ion-tab`) finds them defined (`islands-client.js` does the same). A tag is requested once, and defined once.
+- **Where a tag is noticed.** In the document at boot (the entry runs when the page has been parsed); in a node added later (one `MutationObserver` on the
+  document); in a template or a tag the runtime renders (`runtime.js` calls `$rsLazy` once per template, with its html, and when it creates an element for a dynamic tag), which
+  covers shadow roots without observing them; in `customElements.whenDefined(tag)` (Ionic's overlay controllers wait for it before `document.createElement('ion-alert')`, so
+  `alertController.create()` loads the alert); and in `el.componentOnReady()` on an element whose tag is not defined yet (the loader answers it, then asks the element).
+  `customElements.whenDefined` and `componentOnReady` mean what they did: they resolve when the tag is defined and the element is ready.
+- **An html entry.** `index.html` gets `<link rel="modulepreload">` for the tags its markup uses, with their `uses` and shared chunks, so a page's first tags start
+  downloading with the html (`base` is respected).
+- **Fewer requests.** The code that several tags share (the runtime's helpers, the theme, `overlays`, ...) would be one chunk per set of tags that import it. With
+  Rolldown, `lazy.group` has the plugin set `output.codeSplitting` to one `entriesAware` group (`minShareCount: 2`): modules stay split by the tags that use them, and a
+  set smaller than the threshold is merged into its closest neighbour. On Ionic's 34-tag page that is 46 requests, not 62, for 10 KB gzip more than the unmerged chunks (1.7 KB more on a one-tag page). Off by default, since bytes cost more than requests over HTTP/2; turn it on (`group: true`) for a page of many tags. A higher threshold saves a few more requests and costs bytes: set `group` to tune it, or `codeSplitting` yourself.
+- **The loader** is `lazy-client.js`: `globalThis.$rsLazy.load('ion-button', ...)` loads tags on purpose and resolves when they are defined; `$rsLazy.requested` is
+  the set asked for. A module that fails to load is logged (`console.error`) and tried again when the tag is next seen.
+
+**Warm tags (`warm`).** A single bundle has every tag defined before the first click, so an event handler that builds a component runs to its first real `await` in one task, microtasks
+included. With a lazy build the first `await` on a tag that is not defined yet is a module import: the handler stops there, and whatever the browser does after the click's listeners
+returns happens before the rest of the handler. `ion-select` shows it: a click on its label makes the browser focus the select (a label's activation behaviour) right after the click
+listeners; in a single bundle the popover is already presented by then and Ionic's focus trap moves focus to the checked radio, in a lazy build the focus lands before the popover exists, the trap
+has nothing to act on, and the checked item keeps the `ion-focused` class its `setFocus` added (a focus background after a mouse click; issue #285). Stencil's own lazy loader has the same
+order of events (its implementation chunks load on first use too), so this is Ionic's race, not an ordering of the loader. `warm` closes it for the tags you list: after `ion-select` is defined, the
+loader loads `ion-popover` and `ion-select-popover` (and what they use) in an idle callback, so a click that comes after finds them defined. A click before the idle callback, or on a tag that
+is not warmed, behaves as without the option.
+
+**Properties before the tag loads.** Until a tag's module has loaded, its elements are plain `HTMLElement`s: reading `toggle.checked` or `select.value`
+in the page's first script gives `undefined` (a single bundle defines every tag first and gives the real value; Stencil's lazy loader registers a proxy for every tag
+up front, so it gives the default). Wait first: `await customElements.whenDefined('ion-toggle')` (which also loads the tag) or `await el.componentOnReady()`.
+A property *set* before the upgrade is kept and applied, as in a single bundle.
+
+What it does not do: a tag that no template, markup or `whenDefined` mentions is not loaded (`document.createElement('x-foo')` that is never connected, or an
+`innerHTML` inside a shadow root that no template writes: load it with `$rsLazy.load`). `document.createElement('ion-alert')` before it is connected (`ion-select`
+does it to warm the tag) is a hint: the loader adds `modulepreload` links for the tag's module, its `uses` and their chunks, and defines nothing; the tag loads when
+an element connects, when something waits on `whenDefined` or when `componentOnReady` is called, as before. A source map of an entry does not know the loader's lines.
 
 ## Which parts of the stencilrs runtime ship (`runtimeFeatures`)
 
@@ -154,9 +225,11 @@ Flags you pass win: `buildFlags` (`{ hydrateClientSide: false }`, `{ slotRelocat
 `slotRelocation: true` brings the light-DOM patches) and `hydrateClient` (`hydrateClientSide` on) apply on top of the computed ones. `signals: true`, or
 any scanned file importing `@stencil/core/signals`, turns `vdomSignals` on.
 
-`hydrateClientSide` is **not** turned off by the fold: it stays what it is without folding (on), because Stencil turns it off only when the project has
-an SSR output target, which the plugin cannot know. It is the biggest single flag (2.5 KB gzip of the starter's 10): a client that does not hydrate
-server html should set `buildFlags: { hydrateClientSide: false }`.
+`buildFlags: { hydrateClientSide: 'auto' }` (opt-in; the default stays on, because a client built apart from its server shows none of the signs below) makes a folded build decide it: **on** when the project shows it server-renders (the `hydrateClient` option; a `stencil.config` output
+target of type `dist-hydrate-script` or `ssr`; a scanned source importing `@popcorn245/stencilrs/ssr` or `/express`), **off** otherwise, as `stencil build`
+does. It is the biggest single flag (the starter's production bundle is 2.7 KB gzip smaller with it off). `true` / `false` set it outright. When 'auto' turned it off, the bundle carries a one-line check (about 190 B gzip): if the page has `[s-id]` or `[sty-id]` markers, it
+`console.error`s once, naming `hydrateClient: true` / `buildFlags: { hydrateClientSide: true }`. An explicit `buildFlags` value carries no check. Unfolded
+builds and the dev server keep it on.
 
 `vite build --watch` rescans on every rebuild (the cache makes that ~10 ms of file stamps for Ionic's 95 components, and what the bundler resolved for an alias or a workspace package is remembered until a file appears in or disappears from the scanned folders; a rebuild after one edit is 6% slower than unfolded) and watches every scanned file, so adding a `<slot>` or a
 `formAssociated` component changes the flags of the next bundle (a new file that nothing imports yet does not start a rebuild; the one that imports it does). The config flags `stencil.config` can change (`compat.lightDomPatches`, `taskQueue`,
@@ -238,11 +311,24 @@ stencilrs({ deferWatch: { idle: 500, cap: 10_000 } }); // the two times, in ms
 | `targets` | Stencil's `autoprefixCss` targets (`last 2 Chrome versions`, ..., `iOS >= 16`, `> 0.5%`, `not dead`), resolved with `browserslist` when it is installed | the browsers lightningcss prefixes and lowers for: a browserslist query (string or array), lightningcss' targets object, or `false` for none |
 | `minify` | `'whitespace'` in a build, `false` in dev | `true` is lightningcss' own minify (shortens values: `bold` to `700`, `none` to `0 0`, `translate3d(x, 0, 0)` to `translate(x)`); `'whitespace'` keeps the values and drops the whitespace, as `stencil build` ships them |
 | `sass` | `{}` | options for Sass' `compileString` / `compileStringAsync` (`silenceDeprecations`, `loadPaths`, `quietDeps`, `logger`, ...); `url` and `syntax` are the plugin's. With `sass-embedded`, `functions` and `importers` may be async |
-| `cache` | `true` | a stylesheet's output is reused while it and every file Sass loaded for it (`loadedUrls`) have the same content hash, so `vite build --watch` recompiles only what an edit touched (Ionic: 3.0 s to 0.4 s per rebuild). `true` also keeps the Sass step in `node_modules/.cache/stencilrs/sass`, keyed by file content, Sass version and options, and checked against its dependencies' hashes on every read (a file's hash is remembered by mtime and size, and looked at once per build); `'memory'` skips the disk; `false` turns it off. Sass options with `functions`, `importers` or `logger` bypass the cache. A new file that would shadow an already-resolved import is not noticed until the stylesheet itself changes |
+| `cache` | `true` | a stylesheet's output is reused while it and every file Sass loaded for it (`loadedUrls`) have the same content hash, so `vite build --watch` recompiles only what an edit touched (Ionic: 3.0 s to 0.4 s per rebuild). `true` also keeps the finished output of every stylesheet (Sass/Less, Lightning CSS, `scopeCss`) in `node_modules/.cache/stencilrs/css`, and the Sass step in `.../sass`. Keys are the sheet's text, tag, encapsulation, mode, dev/build, `targets`/`minify`, and the version (from `package.json`) of Sass, Less, Lightning CSS, browserslist and caniuse-lite, with file paths relative to the Vite root, so a CI cache restored to another checkout path still hits. Entries are checked against their dependencies' content hashes on every read (a file's hash is remembered by mtime and size, and looked at once per build). A build in which every stylesheet hits imports neither `sass-embedded` nor `lightningcss` (the Sass preload at build start / dev start is skipped when the cache holds entries; a miss imports at that point). Not cached: a `transform` function, PostCSS (its config is code), unknown package versions; `'memory'` skips the disk; `false` turns it off. Sass options with `functions`, `importers` or `logger` bypass the cache. A new file that would shadow an already-resolved import is not noticed until the stylesheet itself changes |
 
 The defaults give the CSS `stencil build` writes with `autoprefixCss: true` (the Ionic check compares 94 to 95 of
 96 stylesheets as identical text). @stencil/unplugin runs lightningcss with no targets and `minify: true`;
 `css: { targets: false, minify: true }` reproduces that byte for byte (the ui-kit's `compare:css` does).
+### One mode's stylesheets (`styleModes`)
+
+A component with `styleUrls: { ios, md }` imports both modes' CSS, and the runtime picks `style[mode]` at first render. A page that
+only ever renders one mode (Ionic: `md` on Android and desktop) can drop the other at build time:
+
+```ts
+stencilrs({ styleModes: ['md'] }); // ios stylesheets become empty modules: never read, compiled or shipped
+```
+
+Opt-in; the default (unset) ships every mode, unchanged. Only stylesheets declared per mode are affected (a plain `styleUrl` has no
+mode). An element that asks for a dropped mode (`<ion-button mode="ios">`) renders unstyled for that mode, and the dev server logs a
+console warning naming the component and the kept modes. This is the build-time ("phase one") design; loading the other mode on demand is not implemented.
+
 ### Sass: `sass-embedded` (optional, installed by the project)
 
 When `sass-embedded` resolves from the project, component Sass is compiled with it: one compiler process, with up to

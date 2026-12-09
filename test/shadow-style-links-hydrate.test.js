@@ -19,8 +19,10 @@ const clientJs = readFileSync(`${built.client}/components.js`, 'utf8');
 const options = { renderOptions: { buildId: 'b' } };
 const plain = stencilEngine({ hydrate: built.hydrate, ...options });
 const linked = stencilEngine({ hydrate: built.hydrate, shadowStyleLinks: { minUses: 1 }, ...options });
+const guarded = stencilEngine({ hydrate: built.hydrate, shadowStyleLinks: { minUses: 1, guard: true }, ...options });
+const byDefault = stencilEngine({ hydrate: built.hydrate, ...options }); // no `shadowStyleLinks`: the default, once its sheets are mounted
 const islands = stencilEngine({ hydrate: built.hydrate, islands: true, shadowStyleLinks: { minUses: 1 }, renderCache: true, ...options });
-after(() => Promise.all([plain.close(), linked.close(), islands.close()]));
+after(() => Promise.all([plain.close(), linked.close(), guarded.close(), byDefault.close(), islands.close()]));
 
 const dir = mkdtempSync(join(tmpdir(), 'shadow-links-hydrate-'));
 const write = (name, html) => {
@@ -59,6 +61,8 @@ function report(doc) {
     notHydrated: [...doc.querySelectorAll('isl-counter, isl-tag')].filter((h) => !h.classList.contains('hydrated')).length,
     leftover: doc.querySelectorAll('[s-id],[c-id]').length,
     links: roots.map((r) => [...r.querySelectorAll('link[rel=stylesheet][sty-id]')].map((l) => l.getAttribute('sty-id')).join()),
+    guards: roots.map((r) => [...r.querySelectorAll('style[sty-id]')].filter((e) => e.textContent.includes('visibility:hidden')).length),
+    visibility: roots.map((r) => getComputedStyle(r.querySelector('.box')).visibility),
     borders: roots.map((r) => getComputedStyle(r.querySelector('.box')).borderTopWidth),
   };
 }
@@ -71,7 +75,7 @@ async function click(doc) {
   return texts();
 }
 
-const visit = async (browser, html, store) => {
+const visit = async (browser, html, store, { sheetStatus = 200 } = {}) => {
   const ctx = await browser.newContext();
   const tab = await ctx.newPage();
   const errors = [];
@@ -84,6 +88,7 @@ const visit = async (browser, html, store) => {
     const css = store?.get(path.replace(store.base, ''));
     if (css !== undefined) {
       sheets.push(path);
+      if (sheetStatus !== 200) return route.fulfill({ status: sheetStatus, body: '' });
       return route.fulfill({ contentType: 'text/css', body: css });
     }
     return route.fulfill({ status: 404, body: '' });
@@ -132,6 +137,34 @@ test('linked shadow styles style the page, and it hydrates like the inline one',
   }
 });
 
+test('guard: the root is hidden until its sheet applies, and nothing stays hidden after hydration', { skip }, async () => {
+  const file = write('guard.html', page(SHELL(ISLAND_A, ISLAND_B)));
+  const [inline, html] = [await render(plain, file), await render(guarded, file)];
+  assert.match(html, /<template shadowrootmode="open"[^>]*><style sty-id="sc-isl-counter">:host\{visibility:hidden\}<\/style><link rel="stylesheet" href="\/c\/sc-isl-counter\.[0-9a-f]+\.css" sty-id="sc-isl-counter">/);
+  assert.match(guarded.shadowStyles.get(html.match(/href="\/c\/([^"]+)"/)[1]), /^:host\{visibility:inherit\}/);
+  const browser = await browserType.launch();
+  try {
+    const a = await visit(browser, inline, null);
+    const b = await visit(browser, html, guarded.shadowStyles);
+    assert.deepEqual(b.errors, []);
+    assert.deepEqual(b.styled.visibility, ['visible', 'visible'], 'the sheet undid the guard before any script ran');
+    assert.deepEqual(b.styled.borders, ['1px', '1px']);
+    assert.equal(b.state.lost, 0);
+    assert.equal(b.state.notHydrated, 0);
+    assert.deepEqual(b.clicked, ['A: 2', 'B: 6']);
+    assert.equal(b.state.sig, a.state.sig, 'the hydrated DOM is the same as the inline page');
+    assert.deepEqual(b.state.guards, [0, 0], 'the client removed the guard with its own sheet');
+    assert.deepEqual(b.state.visibility, ['visible', 'visible']);
+    // the sheet never arrives: the client adopts its own and drops the guard, so hydration still shows the page
+    const c = await visit(browser, html, guarded.shadowStyles, { sheetStatus: 404 });
+    assert.deepEqual(c.state.visibility, ['visible', 'visible'], 'hydration shows the page even if the sheet failed');
+    assert.deepEqual(c.state.guards, [0, 0]);
+    assert.deepEqual(c.state.borders, ['1px', '1px']);
+  } finally {
+    await browser.close();
+  }
+});
+
 test('an islands view with the render cache: the page of a cache hit hydrates the same', { skip }, async () => {
   const file = write('islands.html', page(SHELL(`<stencil-island name="a" client="visible">${ISLAND_A}</stencil-island>`, `<stencil-island name="b">${ISLAND_B}</stencil-island>`)));
   const first = await render(islands, file);
@@ -167,6 +200,25 @@ test('a streamed islands page (in order and out of order) links its sheets and h
       assert.deepEqual(r.clicked, ['A: 2', 'B: 6'], mode);
       assert.deepEqual(r.state.borders, ['1px', '1px'], mode);
     }
+  } finally {
+    await browser.close();
+  }
+});
+
+test('default (no option, sheets mounted): shared guarded sheets load and hydration matches the inline page', { skip }, async () => {
+  byDefault.shadowStyles.middleware(); // the app's `app.use(base, middleware())`
+  const file = write('default.html', page(SHELL(ISLAND_A, ISLAND_B) + ISLAND_B));
+  const [inline, html] = [await render(plain, file), await render(byDefault, file)];
+  assert.match(html, /<template shadowrootmode="open"[^>]*><style sty-id="sc-isl-counter">:host\{visibility:hidden\}<\/style><link rel="stylesheet" href="\/c\/sc-isl-counter\.[0-9a-f]+\.css" sty-id="sc-isl-counter">/, 'three isl-counter roots: linked and guarded');
+  const browser = await browserType.launch();
+  try {
+    const a = await visit(browser, inline, null);
+    const b = await visit(browser, html, byDefault.shadowStyles);
+    assert.deepEqual(b.errors, []);
+    assert.equal(b.state.lost, 0);
+    assert.equal(b.state.notHydrated, 0);
+    assert.equal(b.state.sig, a.state.sig);
+    assert.ok(b.state.visibility.every((v) => v === 'visible'));
   } finally {
     await browser.close();
   }

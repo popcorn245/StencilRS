@@ -12,7 +12,10 @@ Rust port on [oxc](https://oxc.rs), runs as a Vite 8 plugin, and produces **the 
 Stencil v5**: about **22× faster per file** and **2.9× faster** for a production Vite build. From a
 fresh process, with module load counted, a build is about **4.8× faster** and the dev server answers
 its first request about **2.9× sooner** than Stencil v5's (measured on the reference Windows machine,
-[details](https://popcorn245.github.io/StencilRS/benchmarks.html#cold-start-a-fresh-process)).
+[details](https://popcorn245.github.io/StencilRS/benchmarks.html#cold-start-a-fresh-process)). Those figures are from 2026-11-21.
+A rerun of `next` on 2026-12-07, after the warm-build CSS cache and the other recent speed work, put the production build at **8.4×**
+(warm) and the fresh-process build at **6.2×**; on Ionic, stencilrs builds **18.5×** (cold) and **31×** (warm) faster than Stencil 5.
+That run was a 4 vCPU cloud container, so compare its ratios, not its milliseconds: [docs/bench-2026-12-07.md](docs/bench-2026-12-07.md).
 
 You write components exactly as you would for Stencil v5. stencilrs compiles them, and Stencil's
 own runtime (`@stencil/core`) runs them in the browser.
@@ -88,10 +91,11 @@ DOM-free renderer; `createRenderer(entry, { renderer: 'string' })` (`@popcorn245
 a 500-card page in about 3 to 5 ms instead of 90 to 130, byte-identical, and renders any page it cannot reproduce with
 happy-dom ([docs/runtime.md](docs/runtime.md)). Off by default.
 
-`createRenderer(entry, { lazyDefine: 'wake' })` (both renderers) holds back `customElements.define` for resumed tags whose
-instances all wait: mobile load JS on the 500-card page goes from 23 to 11 ms, and the first click costs 8 ms more. It deviates
-from the web platform (`:defined`, `whenDefined`, methods before the first wake): the list is in
-[docs/runtime.md](docs/runtime.md#lazy-define-lazydefine-wake-opt-in-deviates-from-the-web-platform). Off by default.
+`createRenderer` (both renderers) holds back `customElements.define` for resumed tags whose
+instances all wait: mobile load JS on the 500-card page goes from 23 to 11 ms, and the first click costs 8 ms more. This is `lazyDefine: 'wake'`, the
+default; it deviates from the web platform (`:defined`, `whenDefined`, methods before the first wake): the list is in
+[docs/runtime.md](docs/runtime.md#lazy-define-lazydefine-wake-the-default-deviates-from-the-web-platform). Opt out with
+`createRenderer(entry, { lazyDefine: null })`, or per render.
 
 ### Type declarations for a library
 
@@ -103,13 +107,33 @@ the tag in `HTMLElementTagNameMap`, typed custom events, and JSX `IntrinsicEleme
 is called. It is off by default. `dts: { fileName: 'types/components.d.ts' }` picks the path inside the output directory.
 `generateTypes([{ file, source }], { outFile })` does the same without Vite.
 
-Types a component imports from its own relative modules are imported again relative to the `.d.ts`,
-so ship declarations at those paths too, or call `generateTypes` with `outFile` next to the sources.
-A type that cannot be resolved (a local type that isn't exported, for example) becomes `any`, with a
-build warning. Differences from `stencil build`'s file that remain: a prop whose type the source never
-writes (`@Prop() mode = getIonMode(this)`) and a `@Method` without a return annotation are `any` /
+A library is published as `dist/`, so the declarations must not point at the sources. The types a
+component uses are written into `components.d.ts`: those it declares in its own file (exported or
+not) and those it imports from another module of the library by a relative path (`./types`), with
+what they themselves name, once even when several components use the same declaration (two
+different ones with the same name become `Detail` and `Detail1`). Types from packages stay imports.
+A type that cannot be written in (a class, a name the module only re-exports, `keyof typeof SOME_CONST`,
+which needs a value) is imported from where it came from, relative to the `.d.ts`: ship declarations at
+that path too, or call `generateTypes` with `outFile` next to the sources. A type that cannot be
+resolved at all becomes `any`, with a build warning. An object literal type may have method signatures
+(`{ check(items: unknown[]): unknown }`); they are members, not types to import. Differences from
+`stencil build`'s file that remain: a prop whose type the source never writes
+(`@Prop() mode = getIonMode(this)`) and a `@Method` without a return annotation are `any` /
 `Promise<any>` (there is no checker to infer them), and import aliases for same-named types from
 different files may be numbered differently.
+
+The default output suits a Stencil app that consumes its own components: it imports
+`HTMLStencilElement` and `JSXBase` from `@stencil/core/runtime` and augments `@stencil/core`'s
+`JSX`. For a library used by apps that are not Stencil apps (plain TypeScript, React, Vue), where
+`@stencil/core` is not installed, write standalone declarations:
+
+```ts
+stencilrs({ dts: { standalone: true } }); // generateTypes(modules, { outFile, standalone: true })
+```
+
+Elements then extend `HTMLElement` directly (with the typed `addEventListener` overloads), there is
+no `declare module "@stencil/core"`, and `LocalJSX` is exported (also as `JSX`) for the consumer to
+merge into its own framework's JSX, for example `declare module 'react' { namespace JSX { interface IntrinsicElements extends LocalJSX.IntrinsicElements {} } }`.
 
 ### Type-check the build
 
@@ -179,6 +203,9 @@ and library builds) copy [`examples/starter`](examples/starter/README.md).
 | That library's spec suite (874 tests) | **874/874** with either compiler |
 | Per-file compile, 222 files, source maps on ([chart](site/public/img/chart-uikit-transpile.png)) | **108 ms** vs 2.4 s (22×) |
 | Production `vite build` of the library ([chart](site/public/img/chart-uikit-vite-build.png)) | **1.0 s** vs 3.0 s (2.9×) |
+
+The two timing rows are the 2026-11-21 reference-machine run. The 2026-12-07 rerun of `next` ([docs/bench-2026-12-07.md](docs/bench-2026-12-07.md),
+a cloud container: read the ratios) has per-file compile still at 22× and the warm `vite build` at 8.4×.
 
 Supported: every Stencil decorator (`@Component`, `@Prop`, `@State`, `@Event`, `@Method`,
 `@Watch`, `@Element`, `@Listen`, `@AttachInternals`, `@PropSerialize`, `@AttrDeserialize`),
@@ -260,6 +287,12 @@ quiet Windows desktop (i9-10850K, 10 cores, Node 26; medians of 200 renders; Exp
 | Express req/s | 2.7 | 25.0 | **32.6** |
 | Express req/s, 8 workers | 11.1 | 104.8 | **122.0** |
 
+The 2026-12-07 rerun of `next` ([docs/bench-2026-12-07.md](docs/bench-2026-12-07.md), a 4 vCPU cloud container) reproduces the render
+times (372 / 31.4 / 25.5 ms) and byte-identical output, but not the Express lead: at 4 connections, single process, Stencil 5 and stencilrs
+tied on dsd (28.2 and 28.0 req/s); stencilrs led on scoped (21.8 against 18.2). What does move dsd throughput is the deployment: there,
+`workers: 3` took stencilrs from 28.6 to 53.9 req/s, and with `shadowStyleLinks: true` as well to 58.0, each response 108 KB instead of 991 KB
+(means of two runs, same doc, section 3a).
+
 Most of the gap to Ionic's published hydrate app is Stencil 5 itself; stencilrs's part is the Stencil 5 column against its own.
 Guide: [Server-side rendering](https://popcorn245.github.io/StencilRS/guide/ssr.html); all pages, cold start and memory on the
 [benchmarks page](https://popcorn245.github.io/StencilRS/benchmarks.html#server-side-rendering-ionic).
@@ -314,11 +347,11 @@ app.get('/', (req, res) => res.render('home', { user }));
   frozen into the cached page, and a per-user page inlined by the inner engine is a different key per user (it only fills the
   cache). Opt one render out with the `stencilCache: false` local. `engine.renderCache.stats()` and `.clear()` are there to
   watch and flush it. Outside Express: `createRenderCache(renderToString, opts)` from `@popcorn245/stencilrs/ssr`.
-- `shadowStyleLinks` (opt-in; `true` or `{ minUses, base, max, dir, store, preload }`): in declarative-shadow-DOM pages each shadow root repeats its
+- `shadowStyleLinks` (**on by default** as `{ minUses: 3, guard: true }` once `engine.shadowStyles.middleware()` is mounted; until then pages stay inline; `false` turns it off; `true` or `{ minUses, base, max, dir, store, preload }`): in declarative-shadow-DOM pages each shadow root repeats its
   component's whole `<style>` (Ionic's list-50: 151 roots, 4 distinct sheets, 91% of its 1 MB page). With this option each root links a shared,
   content-hashed file instead (`<link rel=stylesheet href=/c/x.<hash>.css sty-id=x>`; `sty-id` stays, so hydration is unchanged): list-50 goes from
   1,014 KB to 110 KB (20.5 to 8.5 KB gzip) and the warm transfer from 20.6 to 7.9 KB, for about 0.1 ms of server time. Mount the sheets with
-  `app.use(engine.shadowStyles.base, engine.shadowStyles.middleware())`. `true` means `minUses: 3` (a sheet that starts fewer than 3 roots of the page stays inline),
+  `app.use(engine.shadowStyles.base, engine.shadowStyles.middleware())`. `true` means `minUses: 3` without `guard` (a sheet that starts fewer than 3 roots of the page stays inline),
   so use it for lists and tables of one component repeated, and keep the threshold (or leave it off) for pages of many one-off components on slow networks.
   It works through `renderCache`, islands and `engine.stream`. `style-src` must allow the sheets' origin; it is verified in Chromium only (Firefox and WebKit may
   paint a component before its sheet arrives); and **a sheet must stay servable as long as any cached copy of a page links it** (`dir` keeps them across

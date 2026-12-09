@@ -1,0 +1,141 @@
+// `lazy` (docs/vite-plugin.md, "Loading components per tag"): the build side of `lazy-client.js`. Option parsing, the tags a file's templates use,
+// and what a production build does with its bundle: the manifest (inlined into each entry chunk, and a file for tooling) and the `modulepreload` links of an html entry.
+// (The transform half, which drops the side-effect imports of component files and adds the loader to the entry, is in vite.js: it needs the plugin's state.)
+import { posix } from 'node:path';
+
+/** The placeholder `boot(...)` is called with in the entry; replaced by the manifest when the bundle is written. */
+export const MANIFEST_PLACEHOLDER = '__STENCILRS_LAZY_MANIFEST__';
+const PLACEHOLDER_RE = new RegExp(`(["'\`])${MANIFEST_PLACEHOLDER}\\1`);
+
+/** The default `lazy.group` threshold: bytes of source (before minification) under which a chunk shared by a few tags is merged into the closest chunk. */
+export const DEFAULT_GROUP_SIZE = 16000;
+
+/** `lazy`, normalised: `false`, or `{ manifest, dir, preload, group, tags, warm }`. */
+export function lazyOptions(option) {
+  if (!option) return false;
+  const o = option === true ? {} : option;
+  if (typeof o !== 'object') throw new Error(`[stencilrs] lazy must be a boolean or an object, got ${JSON.stringify(option)}`);
+  const { manifest = 'components.json', dir = 'components', preload = true, group = false, tags = {}, warm = {}, ...rest } = o;
+  const unknown = Object.keys(rest);
+  if (unknown.length) throw new Error(`[stencilrs] lazy: unknown option ${unknown.map((k) => JSON.stringify(k)).join(', ')} (manifest, dir, preload, group, tags, warm)`);
+  if (!warm || typeof warm !== 'object' || Array.isArray(warm) || Object.values(warm).some((l) => !Array.isArray(l) || l.some((t) => typeof t !== 'string'))) throw new Error(`[stencilrs] lazy.warm must be { tag: [tag, ...] }, got ${JSON.stringify(warm)}`);
+  if (typeof group !== 'boolean' && !(typeof group === 'number' && group >= 0)) throw new Error(`[stencilrs] lazy.group must be a boolean or a size in bytes, got ${JSON.stringify(group)}`);
+  return { manifest: manifest === false ? false : String(manifest), dir: String(dir).replace(/^\/+|\/+$/g, ''), preload: !!preload, group: group === true ? DEFAULT_GROUP_SIZE : group === false ? false : group, tags: { ...tags }, warm: Object.fromEntries(Object.entries(warm).map(([t, l]) => [t, [...l]])) };
+}
+
+const NAME = '[a-z][a-z0-9]*(?:-[a-z0-9]+)+';
+const TAGS_RE = new RegExp(`<(${NAME})(?=[\\s/>\\\\])|\\bh\\(\\s*"(${NAME})"`, 'g');
+
+/** The custom element names a compiled file's templates (`<ion-button ...` in a template string) and `h("tag")` calls write. A candidate list: the build keeps the ones that are components. */
+export function scanTags(code) {
+  const found = new Set();
+  for (const m of code.matchAll(TAGS_RE)) found.add(m[1] ?? m[2]);
+  return found;
+}
+
+/**
+ * Each tag's closure: the other tags its module graph writes, transitively (a parent loads with its children, in one wave).
+ * `files` is file -> tag, `scanned` file -> candidate names, `ctx` the plugin context (`getModuleInfo`).
+ */
+export function tagUses(ctx, files, scanned) {
+  const known = new Set(files.values());
+  const direct = new Map();
+  for (const [file, tag] of files) {
+    const uses = new Set();
+    const seen = new Set([file]);
+    const queue = [file];
+    while (queue.length) {
+      const id = queue.shift();
+      for (const name of scanned.get(id) ?? []) if (known.has(name)) uses.add(name);
+      for (const next of ctx.getModuleInfo(id)?.importedIds ?? []) {
+        if (seen.has(next) || next.includes('/node_modules/') || next.startsWith('\0')) continue;
+        seen.add(next);
+        // Another component's file: it is a use, and its own uses come with it.
+        if (files.has(next)) uses.add(files.get(next));
+        else queue.push(next);
+      }
+    }
+    uses.delete(tag);
+    direct.set(tag, uses);
+  }
+  const closure = {};
+  for (const tag of direct.keys()) {
+    const all = new Set();
+    const queue = [...direct.get(tag)];
+    while (queue.length) {
+      const t = queue.pop();
+      if (t === tag || all.has(t)) continue;
+      all.add(t);
+      queue.push(...(direct.get(t) ?? []));
+    }
+    if (all.size) closure[tag] = [...all].sort();
+  }
+  return closure;
+}
+
+/**
+ * Writes the bundle's lazy parts: the manifest asset, and for each entry chunk that carries the loader the manifest in place of the placeholder. Returns the manifest the html plugin preloads from.
+ * `ctx` is the plugin context of `generateBundle`.
+ */
+export function writeLazy(ctx, bundle, { files, scanned, options, componentManifest }) {
+  const uses = tagUses(ctx, files, scanned);
+  const full = JSON.parse(componentManifest(bundle, files, uses));
+  const tagChunks = new Set(Object.values(full.tags));
+  if (options.manifest) ctx.emitFile({ type: 'asset', fileName: options.manifest, source: JSON.stringify(full, null, 2) + '\n' });
+  const closureOf = (name, seen = new Set()) => {
+    for (const i of bundle[name]?.imports ?? []) if (bundle[i] && !seen.has(i)) closureOf(i, seen.add(i));
+    return seen;
+  };
+  for (const chunk of Object.values(bundle)) {
+    if (chunk.type !== 'chunk' || !chunk.isEntry || tagChunks.has(chunk.fileName) || !PLACEHOLDER_RE.test(chunk.code)) continue;
+    const dir = posix.dirname(chunk.fileName);
+    const rel = (f) => posix.relative(dir, f);
+    // What the entry loads anyway is not worth a preload link.
+    const base = closureOf(chunk.fileName);
+    const chunks = [];
+    const index = new Map();
+    const needs = {};
+    for (const [tag, file] of Object.entries(full.tags)) {
+      const list = full.imports[file].filter((c) => !base.has(c) && !tagChunks.has(c) && !bundle[c]?.isEntry);
+      if (!list.length) continue;
+      needs[tag] = list.map((c) => {
+        if (!index.has(c)) (index.set(c, chunks.length), chunks.push(rel(c)));
+        return index.get(c);
+      });
+    }
+    // `lazy.warm`, restricted to the tags this build has (a subset build of a library lacks some).
+    const warm = {};
+    for (const [tag, list] of Object.entries(options.warm ?? {})) {
+      const known = list.filter((t) => full.tags[t] && t !== tag);
+      if (full.tags[tag] && known.length) warm[tag] = known;
+    }
+    const manifest = { t: Object.fromEntries(Object.entries(full.tags).map(([t, f]) => [t, rel(f)])), ...(Object.keys(uses).length ? { u: uses } : {}), ...(Object.keys(warm).length ? { w: warm } : {}), ...(options.preload && chunks.length ? { c: chunks, i: needs } : {}) };
+    chunk.code = chunk.code.replace(PLACEHOLDER_RE, () => JSON.stringify(manifest));
+  }
+  return full;
+}
+
+/** `<link rel="modulepreload">` tags for the custom elements an html entry's markup uses, from the manifest: the tags' modules and their shared chunks, with the tags they use. */
+export function preloadLinks(html, full, base = '/') {
+  const names = new Set();
+  for (const m of html.matchAll(new RegExp(`<(${NAME})(?=[\\s/>])`, 'g'))) if (full.tags[m[1]]) names.add(m[1]);
+  const files = new Set();
+  for (const tag of [...names].flatMap((t) => [t, ...(full.uses?.[t] ?? [])])) {
+    files.add(full.tags[tag]);
+    for (const c of full.imports[full.tags[tag]] ?? []) files.add(c);
+  }
+  return [...files].map((f) => ({ tag: 'link', attrs: { rel: 'modulepreload', crossorigin: true, href: base + f }, injectTo: 'head' }));
+}
+
+/**
+ * Rolldown's `output.codeSplitting` for a lazy build, or `null` to leave the chunking alone (the user's own, `lazy.group: false`, a bundler that is not Rolldown).
+ * A chunk is the code a set of tags shares, so a page of 34 tags asked for 40 shared chunks next to its 34 modules. `entriesAware` groups the shared modules
+ * by the set of tags that import them, as the default does, and `entriesAwareMergeThreshold` merges a group smaller than the threshold into its closest
+ * neighbour: fewer requests, a few KB of code a tag does not need. Component files are left to their own entries (`test`), the loader and the runtime go with the rest.
+ */
+export function lazyCodeSplitting(options, outputOptions, meta) {
+  if (!options || !options.group || !meta?.rolldownVersion) return null;
+  const o = outputOptions ?? {};
+  if (o.codeSplitting !== undefined || o.advancedChunks || o.manualChunks || o.preserveModules) return null;
+  return { groups: [{ name: 'shared', minShareCount: 2, entriesAware: true, entriesAwareMergeThreshold: options.group }] };
+}

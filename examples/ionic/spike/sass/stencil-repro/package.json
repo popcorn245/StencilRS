@@ -1,0 +1,22 @@
+{
+  "name": "stencil-sass-process-repro",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "repro": "node gen.mjs && node --import ./count.mjs node_modules/@stencil/cli/bin/stencil.mjs build --ci",
+    "repro:shared": "node gen.mjs && SHARED=1 node --import ./count.mjs node_modules/@stencil/cli/bin/stencil.mjs build --ci"
+  },
+  "devDependencies": {
+    "@stencil/cli": "5.0.0-rc.19",
+    "@stencil/core": "5.0.0-rc.19",
+    "@stencil/sass": "3.3.3",
+    "sass-embedded": "1.99.0",
+    "typescript": "6.0.3"
+  },
+  "overrides": {
+    "@stencil/sass": {
+      "@stencil/core": "$@stencil/core"
+    }
+  }
+}

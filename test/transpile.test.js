@@ -183,7 +183,9 @@ export class CmpF {
   assert.match(code, /__rs_template\("<p rs><!--rs-->!<\/p><!--rs-->"/);
   assert.match(code, /__rs_template\("<li><!--rs--><\/li>"/);
   assert.match(code, /__rs_t\(__rs_tmpl\d, \[i\], i\)/);
-  assert.match(code, /__rs_define\(CmpF, \{\s*tag: "cmp-f",\s*scoped: false,\s*shadow: true/);
+  // Only what differs from the defaults: shadow (2) with a slot-less render (8), a bare number for the dashed attribute, no empty fields.
+  assert.match(code, /__rs_define\(CmpF, \{\s*tag: "cmp-f",\s*flags: 10,\s*members: \{\s*"label": 65,\s*"items": 2\s*\}\s*\}\);/);
+  assert.doesNotMatch(code, /constructor\(\.\.\.__a\) \{ super\(\.\.\.__a\); \}|__slot|watchers:|listeners:|serializers:/);
 });
 
 test("componentExport 'stencilrs' names the @Methods for lazyDefine's shim, and only when there are some", () => {
@@ -197,8 +199,26 @@ export class CmpM {
 }`;
   const { code, diagnostics } = transpile(src, { file: 'cmp-m.tsx', componentExport: 'stencilrs' });
   assert.deepEqual(diagnostics, []);
-  assert.match(code, /listeners: \[\],\s*methods: \["open", "close"\]\s*\}\);/);
+  assert.match(code, /flags: 10,\s*methods: \["open", "close"\]\s*\}\);/);
   assert.doesNotMatch(code, /"helper"\]/);
   const plain = transpile(src.replace(/@Method\(\) /g, ''), { file: 'cmp-m.tsx', componentExport: 'stencilrs' }).code;
   assert.doesNotMatch(plain, /methods:/);
+});
+
+test("componentExport 'stencilrs' writes an attribute only when it is not the dashed member name", () => {
+  const src = `import { Component, Prop, h } from '@stencil/core';
+@Component({ tag: 'cmp-a' })
+export class CmpA {
+  @Prop() fooBar = 1;
+  @Prop() value2 = 1;
+  @Prop({ attribute: 'x-y' }) other = 1;
+  @Prop() Upper = 1;
+  render() { return <p />; }
+}`;
+  const { code } = transpile(src, { file: 'cmp-a.tsx', componentExport: 'stencilrs' });
+  const members = code.slice(code.indexOf('members:'));
+  assert.match(members, /"fooBar": 1\d\d,/);
+  assert.match(members, /"value2": \d+,/);
+  assert.match(members, /"other": \[\d+, "x-y"\]/);
+  assert.match(members, /"Upper": \[\d+, "upper"\]/);
 });

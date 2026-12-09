@@ -80,19 +80,24 @@ export interface StencilEngineOptions {
    */
   islands?: boolean | StencilIslandsOptions;
   /**
-   * Opt-in (docs/shadow-style-links.md): in declarative shadow DOM pages, replace the `<style>` that starts each shadow root by a
+   * On by default as `{ minUses: 3, guard: true }` (docs/shadow-style-links.md), once the sheets can be served: the links start when `engine.shadowStyles.middleware()` has been called (the app mounts it); until then pages stay inline, byte for byte as before, with one diagnostic. `false` turns it off (`engine.shadowStyles` is then null); `true` or an object links from the first render, as before.
+   * In declarative shadow DOM pages, replace the `<style>` that starts each shadow root by a
    * `<link rel=stylesheet sty-id>` to a shared file named by content hash. **Mount `engine.shadowStyles.middleware()` at `engine.shadowStyles.base`** (the engine writes the links, the app serves the files).
-   * `true` means `{ minUses: 3 }`: a sheet that starts fewer than 3 shadow roots of the page stays inline, so a page of one-off components does not turn into many requests.
+   * `true` means `{ minUses: 3 }` (without `guard`): a sheet that starts fewer than 3 shadow roots of the page stays inline, so a page of one-off components does not turn into many requests.
    * Good for lists and tables of one component repeated (Ionic list-50: 1,014 to 110 KB, 20.5 to 8.5 KB gzip); `style-src` must allow the sheets' origin;
-   * only verified in Chromium (a flash of unstyled content in Firefox or WebKit is possible).
+   * `guard` (on by default) hides each linked root until its sheet has loaded, which removes the Firefox flash of unstyled content.
    * Applies to whole-page renders (also through `renderCache`, which stores the rewritten page), to the assembled page of a view with islands, and to the chunks of `engine.stream`; scoped pages are left as they are.
    */
   shadowStyleLinks?: boolean | StencilShadowStyleLinksOptions;
+  /** Opt-in: remember, per view, the sheets (`shadowStyleLinks`) and island modules (`islands.client`) its last render linked, and send them as `103 Early Hints` before later renders of it. Mount `engine.earlyHints()`. Default false. */
+  earlyHints?: boolean;
 }
 
 export interface StencilShadowStyleLinksOptions {
   /** A sheet becomes a link only if it starts at least this many shadow roots of the page (default 3). `1` links every sheet. */
   minUses?: number;
+  /** Default false. Hides each linked root's host until its sheet applies (an inline `:host{visibility:hidden}` before the link, undone by the sheet's first rule), which removes Firefox's flash of unstyled shadow content. Costs about 60 bytes per linked root. See docs/shadow-style-links.md. */
+  guard?: boolean;
   /** URL prefix of the sheets (default `/c/`); starts and ends with `/`. */
   base?: string;
   /** Sheets kept in memory (default 5000), least recently used first out. `engine.shadowStyles.stats().evictions` above zero in steady state means it is too small. */
@@ -239,6 +244,10 @@ export interface StencilExpressEngine {
   shadowStyles: import('./ssr.js').ShadowStyleStore | null;
   /** Express middleware for `shadowStyleLinks: { preload: 'header' | 'both' }`: pages rendered by `res.render` are sent with a `Link: <...>; rel=preload; as=style` header listing their sheets (at most 16). A no-op for other settings. */
   shadowStyleHeaders(): (req: any, res: any, next: (err?: any) => void) => void;
+  /** Express middleware for `earlyHints: true`: `res.render` of a view seen before first calls `res.writeEarlyHints({ link })` with the sheets (`rel=preload; as=style`) and component modules (`rel=modulepreload`) its last render linked (at most 16), if `writeEarlyHints` exists and headers are not sent. `key(req, view)` picks what views are remembered by (default the view name; return null to skip). A no-op without the option. */
+  earlyHints(options?: { key?: (req: any, view: string) => string | null; max?: number }): (req: any, res: any, next: (err?: any) => void) => void;
+  /** Express middleware: a per-request CSP nonce, a string or `(req, res) => string` (as `streamView`'s `nonce`), for the inline event-queue script of resumable renders by this runtime's renderers. It sets `res.locals.stencil.nonce`; the same as `res.render(view, { stencil: { nonce } })`. Base64 or base64url characters only, anything else is a TypeError (passed to `next`). The nonce is part of the render options, so with `renderCache` a nonce per request makes each page a cache miss. */
+  nonce(nonce: string | ((req: any, res: any) => string)): (req: any, res: any, next: (err?: any) => void) => void;
   /** The per-island render cache (`islands.cache`), or null when the engine has no islands or `islands.cache` is false: `clear()` and `stats()`. */
   islandCache: RenderCache | null;
   /** Stops the workers; renders in flight or queued fail with `ESTENCIL_CLOSED`. */

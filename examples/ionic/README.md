@@ -17,6 +17,10 @@ npm run smoke                # load dist-stencil in headless Chrome, ios + md, s
 npm run build:stencil4       # the stock Ionic 9 / Stencil 4.45.4 build -> dist-stencil4/ (reference row)
 npm run build:stencilrs      # the same migrated/ source through @popcorn245/stencilrs/vite -> dist-stencilrs/
 npm run check                # both builds in headless Chrome: smoke, screenshots, all 94 components, no fallbacks
+npm run build:stencilrs-rt   # the plugin's own runtime (runtime: 'stencilrs') -> dist-stencilrs-rt/
+npm run build:stencilrs-rt-lazy  # the same with per-tag loading (lazy) -> dist-stencilrs-rt-lazy/
+npm run check:rt-parity      # every tag, ios + md: dist-stencilrs-rt against dist-stencilrs (--rt dist-stencilrs-rt-lazy for lazy)
+npm run screens              # five app screens driven step by step on all three builds (screens/README.md)
 npm run all                  # fetch, migrate, build:stencil, smoke
 npm run build:ssr            # stencil build with only { type: 'ssr' } -> dist/hydrate-stencil/index.js (hydrate app, for bench:ssr)
 npm run bench:ssr            # server-side rendering benchmark (below)
@@ -51,6 +55,12 @@ loader, standalone custom elements, `docs-json`) and write to the same layout, s
 side. `build:stencil` writes `logs/stencil.log`, `build:stencil4` writes `logs/stencil4.log`; the Sass
 deprecation warnings Ionic's `@import`-based Sass triggers (about 80,000 lines per build) are kept in the log
 and filtered from the console.
+
+The v5 builds (`build:stencil`, `build:ssr`) compile Sass with `config/stencil-sass.ts`, not `@stencil/sass`: the same
+dart-sass, but one sass-embedded compiler process for the whole build instead of one per stylesheet, and Ionic's Sass
+deprecations silenced as in the stencilrs build. The output is byte-identical; `build:stencil` takes about 14 s instead of
+21 s, `build:ssr` about 11 s instead of 13 s (docs/spike-sass.md, round 2). `IONIC_STENCIL_SASS=stock` uses
+`@stencil/sass` as upstream does; `npm run bench` sets it, so its Stencil rows measure the stock toolchain.
 
 ## What was changed in Ionic, and why
 
@@ -169,6 +179,45 @@ pixel for pixel, and all but two stylesheets are identical CSS text. The two (`C
 twice, which Stencil's own minifier deduplicates). The Sass deprecations are silenced with the plugin's
 `css.sass.silenceDeprecations` (`vite.config.ts`); `scripts/build.mjs` still filters them for the two
 `stencil build` targets, whose Sass plugin cannot be configured from here.
+
+## Ionic on the plugin's own runtime (`build:stencilrs-rt`, `check:rt-parity`)
+
+The before and after of this work (bugs fixed, parity, sizes and boot times, the screens) is in
+[docs/runtime.md, "Ionic: before and after"](../../docs/runtime.md#ionic-before-and-after).
+
+`IONIC_RUNTIME=stencilrs` makes `vite.config.ts` pass `runtime: 'stencilrs'` to the plugin; `npm run build:stencilrs-rt`
+sets it and builds into `dist-stencilrs-rt/` (git-ignored). `IONIC_EXCLUDE=textarea,select` drops component folders from
+the entry, so the build runs while one fails to compile (`IONIC_EXCLUDE=textarea npm run build:stencilrs-rt`).
+`node smoke/run.mjs stencilrs-rt` smoke-tests it.
+
+`npm run check:rt-parity` (`check/rt-parity.mjs`, fixtures in `check/rt-fixtures.mjs`) renders a gallery page per tag
+(96 tags, a few states each: disabled, color, fill, checked, open overlays) in ios and md from `dist-stencilrs`
+(reference) and `dist-stencilrs-rt`, in Chromium (`CHROME_PATH`, default `/opt/pw-browsers/chromium`; 800x600, scale 1,
+animations off), about 2 minutes. Per tag and mode: pixel diff (computed in Chromium, no image library), console / page
+errors the rt build has and the reference does not, tags not defined or not `hydrated`, and a diff of the composed tree
+(shadow roots included, attributes sorted, ids normalised, `sc-*` scope classes dropped). Output in `check/out/rt-parity/`
+(git-ignored): `report.md` (table sorted by diff %), `results.json`, `diff/<tag>-<mode>.png` (reference | rt | diff),
+`trees/`. Exit code 1 when a tag is over `--max-diff` percent (default 1) or `--max-struct` lines (default 0), or has new
+errors / undefined tags; the report is written either way. Options: `--only button,toggle`, `--mode md`, `--jobs 4`,
+`--out`, `--ref`, `--rt`. Array props (`buttons`, ...) are set from `data-props` JSON, since Stencil reads no JSON attributes.
+Styles still missing on the rt runtime make most pixel diffs large; the structural and error columns are the signal.
+
+Errors are compared by message and script name, not by build directory (`/ref/` or `/rt/`), so a message both builds log
+(`<ion-header> must be used inside ion-content.`, `[ion-router] - The path does not match any route.`: both come from the
+fixtures, which have no `ion-page` / no matching route) is not new.
+
+**Known differences** (reported under "Known differences" in `report.md`, not counted as failures; the check matches the exact line shape):
+
+- `toolbar-child-style`: `<ion-toolbar>` has the classes its children ask for (`toolbar-title-default` / `-large` / `-small`
+  from `ion-title`, `toolbar-searchbar` from `ion-searchbar`) on this runtime and not on the default one. The children emit
+  `ionStyle` from their `connectedCallback`; the default custom-elements build runs that on connect, when the children
+  (defined first) have no listener above them yet (ion-toolbar is defined later), so the event is lost. This runtime
+  delivers an event emitted from a component's first `connectedCallback` when it loads (after every tag of the wave is
+  defined), which is what stock Ionic on Stencil's lazy loader (`dist-stencil`) does: there the class is set, bare
+  `<ion-toolbar><ion-title>` included (checked: `toolbar-title-default`, `-small` and `toolbar-searchbar` match
+  `dist-stencil` exactly). The class is what Ionic users see, so ours is the right result. Slotted children already in
+  place are no longer moved and reconnected by a relocating parent's first render (Stencil's `relocateSlotContent`), so
+  none of this depends on a parent such as `ion-header`.
 
 ## Ionic's hydrate app from stencilrs (`build:hydrate`, `check:ssr`)
 

@@ -20,7 +20,7 @@ const root = fileURLToPath(new URL('..', import.meta.url));
 const domBundle = writeBundle(RUNTIME_URL);
 const strBundle = writeBundle(STRING_URL);
 const oracle = JSON.parse(execFileSync(process.execPath, ['test/string-oracle.mjs', JSON.stringify(domBundle.urls)], { cwd: root, maxBuffer: 1 << 28 }));
-const strRender = await createStringRenderer(strBundle.load);
+const strRender = await createStringRenderer(strBundle.load, { lazyDefine: null }); // the eager path; the default has its own test below
 
 test('string renderer: every fixture page is byte-identical to happy-dom, or falls back for its reason', async () => {
   let identical = 0;
@@ -51,7 +51,7 @@ test('string renderer: a page renders the same after a fallback', async () => {
   assert.equal(await strRender(html), a);
 });
 
-const hybrid = (opts = {}) => createRenderer(({ renderer }) => (renderer === 'string' ? strBundle : domBundle).load(), { renderer: 'string', ...opts });
+const hybrid = (opts = {}) => createRenderer(({ renderer }) => (renderer === 'string' ? strBundle : domBundle).load(), { renderer: 'string', lazyDefine: null, ...opts });
 
 test('hybrid: a page that falls back is rendered by happy-dom, and reported', async () => {
   const seen = [];
@@ -108,7 +108,7 @@ test('hybrid: renders interleaved with a slow load and fallbacks do not mix', as
       if (renderer === 'dom' && ++loads === 1) await gate; // the isolated DOM renderer's first load is slow
       return (renderer === 'string' ? strBundle : domBundle).load();
     },
-    { renderer: 'string' },
+    { renderer: 'string', lazyDefine: null },
   );
   const pages = ['<x-async></x-async>', '<x-text></x-text>', '<x-timer></x-timer>', '<x-attrs></x-attrs>', '<x-async></x-async>'];
   const sequential = [];
@@ -165,7 +165,29 @@ try {
 }
 const chromiumOnly = { skip: !chromium && 'playwright not installed' };
 
-test('string renderer: lazyDefine writes ld/lt (byte-identical to happy-dom: see the fixture pages), leaves the default output alone, and warns once about :defined', async () => {
+test('string renderer: compactIds is byte-identical to happy-dom, and only changes the ids and the state', async () => {
+  let n = 0;
+  for (const [i, [name, html, opts, reason]] of PAGES.entries()) {
+    if (reason) continue;
+    const o = { ...opts, compactIds: true };
+    let out = await strRender(html, o);
+    // A few fixtures read a counter that runs on across renders: those compare with the digits blanked.
+    const want = oracle[PAGES.length + i];
+    if (out !== want) assert.equal(out.replace(/\d+/g, '#'), want.replace(/\d+/g, '#'), name);
+    const ids = await strRender(html, { ...opts, compactIds: 'ids' });
+    const wantIds = oracle[2 * PAGES.length + i];
+    if (ids !== wantIds) assert.equal(ids.replace(/\d+/g, '#'), wantIds.replace(/\d+/g, '#'), `${name} (ids)`);
+    const plain = await strRender(html, opts);
+    out = ids;
+    const norm = (h) => h.replace(/ s-rs(="\d+")?/g, ' s-rs').replace(/<script type="rs\/state"([^>]*)>.*?<\/script>/, '<script type="rs/state"$1></script>');
+    if (norm(out) !== norm(plain)) assert.equal(norm(out).replace(/\d+/g, '#'), norm(plain).replace(/\d+/g, '#'), name);
+    if (/ s-rs/.test(out)) assert.doesNotMatch(out, / s-rs="/, name);
+    n++;
+  }
+  assert.ok(n > 10, `only ${n} pages rendered`);
+});
+
+test('string renderer: lazyDefine writes ld/lt (byte-identical to happy-dom: see the fixture pages), null leaves the eager output alone, and warns once about :defined', async () => {
   const page = '<style>x-click:not(:defined){visibility:hidden}</style><x-click></x-click>';
   const plain = await strRender(page);
   assert.doesNotMatch(plain, / ld=/);
@@ -181,11 +203,14 @@ test('string renderer: lazyDefine writes ld/lt (byte-identical to happy-dom: see
   try {
     delete globalThis[key];
     await strRender(page);
+    await strRender(page, { lazyDefine: false });
+    await strRender(page, { resumable: false, lazyDefine: 'wake' }); // nothing is held back: no warning
     await strRender('<x-click></x-click>', { lazyDefine: 'wake' });
     assert.equal(warnings.length, 0);
     await strRender(page, { lazyDefine: 'wake' });
     strRender.sync(page, { lazyDefine: 'wake' });
     assert.equal(warnings.length, 1);
+    assert.match(warnings[0], /lazyDefine: null/);
   } finally {
     console.warn = orig;
     delete globalThis[key];
@@ -219,6 +244,86 @@ test('client: the string output hydrates keeping every server node, resumes, and
     await page.evaluate(() => new Promise((r) => setTimeout(r, 20)));
     assert.equal(await page.evaluate(() => document.querySelector('x-click .n').textContent), '2', `resumable ${resumable}`);
     assert.deepEqual(errors, []);
+    await browser.close();
+  }
+});
+
+test("lazyDefine is 'wake' by default (string renderer, hybrid, happy-dom); null and false opt out, per renderer and per render", async () => {
+  const page = '<x-click></x-click>';
+  const wake = /<script type="rs\/state" e="click" ld="wake" lt="x-click">/;
+  const [byDefault, off, offFalse] = await Promise.all([createStringRenderer(strBundle.load), createStringRenderer(strBundle.load, { lazyDefine: null }), createStringRenderer(strBundle.load, { lazyDefine: false })]);
+  assert.match(await byDefault(page), wake);
+  assert.match(byDefault.sync(page), wake);
+  for (const r of [off, offFalse]) assert.doesNotMatch(await r(page), / ld=/);
+  assert.doesNotMatch(await byDefault(page, { lazyDefine: null }), / ld=/);
+  assert.doesNotMatch(await byDefault(page, { lazyDefine: false }), / ld=/);
+  assert.doesNotMatch(byDefault.sync(page, { lazyDefine: null }), / ld=/);
+  assert.match(await off(page, { lazyDefine: 'wake' }), wake);
+  assert.match(await off(page, { lazyDefine: undefined }) + 'x', /^(?![^]* ld=)/);
+  assert.doesNotMatch(await byDefault(page, { resumable: false }), / ld=/);
+  await assert.rejects(byDefault(page, { lazyDefine: 'later' }), TypeError);
+  // The hybrid renderer, for a page the string renderer takes and one it hands to happy-dom.
+  const hy = await createRenderer(({ renderer }) => (renderer === 'string' ? strBundle : domBundle).load(), { renderer: 'string' });
+  assert.match(await hy(page), wake);
+  assert.match(await hy('<x-async></x-async>'), / ld="wake"/);
+  assert.equal(hy.fallbacks, 1);
+  assert.doesNotMatch(await hy('<x-async></x-async>', { lazyDefine: null }), / ld=/);
+  assert.doesNotMatch(await hy(page, { lazyDefine: false }), / ld=/);
+  const hyOff = await createRenderer(({ renderer }) => (renderer === 'string' ? strBundle : domBundle).load(), { renderer: 'string', lazyDefine: false });
+  assert.doesNotMatch(await hyOff('<x-async></x-async>'), / ld=/);
+  assert.doesNotMatch(await hyOff(page), / ld=/);
+});
+
+test('nonce: the bootstrap script carries it, the rs/state data block does not, a bad one throws, and no nonce is byte-identical', async () => {
+  const page = '<x-click></x-click>';
+  const plain = await strRender(page);
+  assert.match(plain, /<script>\(d=>/);
+  const out = await strRender(page, { nonce: 'abc123+/_=-' });
+  assert.match(out, /<script nonce="abc123\+\/_=-">\(d=>/);
+  assert.match(out, /<script type="rs\/state" e="click">/);
+  assert.equal(out.replace(' nonce="abc123+/_=-"', ''), plain);
+  assert.equal(strRender.sync(page, { nonce: 'n1' }).replace(' nonce="n1"', ''), plain);
+  for (const nonce of [undefined, null, '']) assert.equal(await strRender(page, { nonce }), plain);
+  assert.doesNotMatch(await strRender(page, { resumable: false, nonce: 'n1' }), /nonce/);
+  for (const bad of ['a"b', 'a b', '<x>', 42, {}]) {
+    await assert.rejects(() => strRender(page, { nonce: bad }), { name: 'TypeError', message: /nonce/ });
+    assert.throws(() => strRender.sync(page, { nonce: bad }), TypeError);
+  }
+  // The hybrid (string first) and the happy-dom renderer write the same.
+  const viaHybrid = await hybrid();
+  assert.equal(await viaHybrid(page, { nonce: 'n1' }), strRender.sync(page, { nonce: 'n1' }));
+  const fb = '<x-click></x-click><x-async></x-async>'; // falls back to happy-dom
+  await assert.rejects(() => viaHybrid(fb, { nonce: 'a"b' }), TypeError);
+});
+
+test('nonce: the Express engine middleware sets stencil.nonce from a string or (req, res)', async () => {
+  const { stencilEngine } = await import('../express.js');
+  const engine = stencilEngine({ hydrate: { renderToString: async () => ({ html: '' }) } });
+  const run = (mw, req = {}, res = { locals: {} }) => new Promise((ok) => mw(req, res, (e) => ok({ e, res })));
+  assert.equal((await run(engine.nonce('abc'))).res.locals.stencil.nonce, 'abc');
+  const r = await run(engine.nonce((q, s) => q.n + s.locals.k), { n: 'x' }, { locals: { k: 'y', stencil: { fullDocument: true } } });
+  assert.deepEqual(r.res.locals.stencil, { fullDocument: true, nonce: 'xy' });
+  assert.ok((await run(engine.nonce('a"b'))).e instanceof TypeError);
+  await engine.close();
+});
+
+test('client: under a strict CSP (script-src nonce) the resumable bootstrap runs only with its nonce', chromiumOnly, async () => {
+  const browser = await chromium.launch();
+  try {
+    for (const [nonce, runs] of [['Zm9vYmFy', true], [undefined, false]]) {
+      const html = await strRender('<x-click></x-click>', { nonce });
+      const page = await browser.newPage();
+      const violations = [];
+      page.on('console', (m) => /Content Security Policy/.test(m.text()) && violations.push(m.text()));
+      await page.route('http://rs.test/**', (route) =>
+        route.fulfill({ contentType: 'text/html', headers: { 'content-security-policy': "script-src 'nonce-Zm9vYmFy'" }, body: `<!doctype html><html><body>${html}</body></html>` }),
+      );
+      await page.goto('http://rs.test/');
+      assert.equal(await page.evaluate(() => typeof document.__rsq?.off), runs ? 'function' : 'undefined', `nonce ${nonce}`);
+      assert.equal(violations.length > 0, !runs, `nonce ${nonce}: ${violations}`);
+      await page.close();
+    }
+  } finally {
     await browser.close();
   }
 });

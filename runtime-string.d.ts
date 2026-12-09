@@ -14,15 +14,36 @@ export interface StringRenderOptions {
   /** Write each component's state so components resume without rendering on load (default true). */
   resumable?: boolean;
   /**
-   * Opt-in, deviates from the web platform: do not define (`customElements.define`) the tags whose instances all wait
-   * on a resumed page until an event, a render, a method call (`componentOnReady`, `forceUpdate`, a public method) or
-   * app code connecting a new element needs them. `'wake'` is the recommended mode: mobile load JS on the 500-card page
-   * 23 to 11 ms, the first click +8 ms. `'idle'` defines one held-back tag per idle task: it moves the work and removes
-   * none, so prefer `'wake'`. `:defined` stays false, and `whenDefined` pending, until a tag wakes; a `<style>` in the page
-   * that uses `:defined` makes the server warn once (stylesheets loaded by `<link>` are not checked). Needs `resumable`.
-   * See docs/runtime.md, "Lazy define".
+   * Default `'wake'`: do not define (`customElements.define`) the tags whose instances all wait on a resumed page until an
+     * event, a render, a method call (`componentOnReady`, `forceUpdate`, a public method) or app code connecting a new element
+     * needs them. Deviates from the web platform: mobile load JS on the 500-card page 23 to 11 ms, the first click +8 ms.
+     * `'idle'` defines one held-back tag per idle task: it moves the work and removes none, so prefer `'wake'`. `null` (or
+     * `false`) turns it off: every tag is defined on load, as before 'wake' became the default. While a tag is held back
+     * `:defined` is false and `whenDefined` stays pending; a `<style>` in the page that uses `:defined` makes the server warn once
+     * (stylesheets loaded by `<link>` are not checked). Only affects resumable renders (`resumable: false` writes no `ld`).
+     * Applies to this runtime's renderers only, not to Stencil's hydrate app. See docs/runtime.md, "Lazy define".
    */
-  lazyDefine?: 'wake' | 'idle' | null;
+  lazyDefine?: 'wake' | 'idle' | null | false;
+  /**
+   * Opt-in, off by default: a resumable page writes each host's `s-rs` bare and the state script as an array by host
+   * id, instead of numbering every host and keying the state. The client numbers the hosts in document order itself.
+   * 500-card page: 15.9 to 13.0 KB gzip (-19%). Needs the whole page to be one render, in document order (not for
+   * fragments the client sees out of order, or pages that are split and stitched). See docs/spike-html-weight.md.
+   *
+   * `true` also leaves out the marks of a regular list's entries after the first (a list whose entries are each one element, with
+   * claim numbers that are arithmetic; the client computes them when the list changes): 13.0 to about 8 KB gzip on the 500-card page.
+   * `'ids'` is the ids and the state only. A list that is not regular keeps all its marks.
+   */
+  compactIds?: boolean | 'ids';
+}
+
+/** Per-render only options of a resumable page. */
+export interface StringRenderCallOptions extends StringRenderOptions {
+  /**
+   * A CSP nonce for the inline event-queue `<script>` (base64 or base64url characters only; anything else throws a TypeError). It must be fresh per response, so it is a per-render option.
+   * The `<script type="rs/state">` data block carries none: a non-JavaScript block is not executed, so CSP does not apply to it. Without a nonce the output is unchanged. Ignored when `resumable` is false.
+   */
+  nonce?: string;
 }
 
 /**
@@ -32,7 +53,7 @@ export interface StringRenderOptions {
 export declare function createStringRenderer(
   load: () => Promise<unknown>,
   options?: StringRenderOptions & { url?: string },
-): Promise<((html: string, options?: StringRenderOptions) => Promise<string>) & { sync(html: string, options?: StringRenderOptions): string }>;
+): Promise<((html: string, options?: StringRenderCallOptions) => Promise<string>) & { sync(html: string, options?: StringRenderCallOptions): string }>;
 
 /** What the compiled components import: the same surface as `@popcorn245/stencilrs/runtime`. */
 export declare const Base: new () => any;

@@ -26,6 +26,38 @@ const __rs_tmpl0 = __rs_template("<p rs><!--rs-->!</p>", [[0, 1, "title"], [1, 0
 render() { return __rs_t(__rs_tmpl0, [this.label, this.label]); }
 ```
 
+## Load order
+
+A component's first load follows Stencil's schedule, not the connect:
+
+- `connectedCallback` runs when the element first connects (the shadow root already exists, as in
+  Stencil, so it can listen on it). `componentWillLoad`, the first `render()`, `componentDidRender`
+  and `componentDidLoad` do not run inside it: they start on a microtask. Every tag the page
+  defines in the same task is therefore defined, and its `@Method`s exist, when any of them loads
+  (`ion-radio-group` calls `setButtonTabindex` on its `ion-radio`s, `ion-menu` calls `isVisible` on
+  `ion-split-pane`).
+- A component inside another that has not rendered yet (the nearest component up the light or shadow
+  tree, Stencil's `s-rc`) waits for that render before it starts, so the parent's `componentWillLoad`
+  and render come first and the child's refs and the parent's children exist when it loads.
+- A component's `componentDidLoad` (and `componentOnReady()`) waits for the components that were
+  waiting on it (`s-p`): a parent finishes after its children. Components that connect after the
+  parent has rendered are not waited for.
+- An event a component emits from its first `connectedCallback` is dispatched when it loads (before `componentWillLoad`), not
+  on the spot: stock Stencil on the lazy loader connects the instance once every host of the wave exists, so an ancestor
+  defined later (`ion-toolbar` after `ion-title`) has its listeners by then. `emit()` still returns the event; it has not
+  been dispatched yet when called there.
+- Slot relocation (light DOM) leaves a child that is already where its slot is (only the render's own markers between)
+  where it is, as Stencil does: it is not disconnected and connected again by the parent's first render.
+- Updates are unchanged: a state or prop change renders on a microtask.
+- The server renderer (`__RS_SERVER__`) still loads synchronously, and a resumable component that waits
+  for an event loads when woken (see Resuming).
+- A light-DOM component (no shadow root) whose first render has no `<slot>` leaves its children as
+  they were; slot relocation only applies to components that render a slot. (A slot that first
+  appears in a later render does not receive the children.)
+- Per-tag loading (`lazy`, docs/vite-plugin.md): the first load of a tag whose module was fetched later still follows the rules above; the loader defines the tags
+  of one wave in a single pass, so the tags of a template (and of the document) are defined together. The runtime calls `globalThis.$rsLazy?.(html)` when it prepares a
+  template and `$rsLazy(tag)` when it creates an element for a dynamic tag, so a loader can fetch a tag it has not seen; without a loader it is one property read.
+
 ## Covered
 
 `@Prop` (attribute parsing, `reflect`, `mutable`), `@State`, `@Event`, `@Element`, `@Method`,
@@ -43,11 +75,16 @@ component that is rendering, and the plugin keeps the store out of Vite's pre-bu
 
 **Check:** the ui-kit's 874 specs pass on this runtime (`COMPILER=runtime npx vitest run` in
 `examples/ui-kit`, 107 files), and the starter's 27 browser tests pass unchanged on both
-runtimes (`npx vitest run --config vitest.rs.config.ts`).
+runtimes (`npx vitest run --config vitest.rs.config.ts`). Ionic's 95 components build and render like the default runtime: see
+[Ionic: before and after](#ionic-before-and-after).
+
+**Boolean attributes:** `"false"` is true. `<ion-toggle checked="false">` is checked, as in Stencil 5 (`parsePropertyValue`
+maps any string but a missing attribute to `true` for a boolean member); Stencil 4 read the string `"false"` as `false`. Leave the
+attribute out, or set the property (`checked={false}`), for false.
 
 ## Not yet
 
-- the lazy loader (not needed: Vite splits code)
+- Stencil's lazy loader (per-tag loading is the plugin's `lazy` option instead: [vite-plugin.md](./vite-plugin.md#loading-components-per-tag-lazy))
 - on the host of a non-shadow component, `innerHTML`, `textContent` and `replaceChildren` are not
   routed to slots (`appendChild`, `insertBefore`, `append`, `prepend`, `removeChild` are)
 
@@ -261,12 +298,45 @@ This is Qwik's resumability, adapted: Qwik also skips running components on load
 events. Unlike Qwik, the component's code is already loaded (9.5 KB gzip for the whole runtime, less when `runtimeFeatures` leaves parts out),
 so waking it costs a render, not a network round trip.
 
-### Lazy define: `lazyDefine: 'wake'` (opt-in, deviates from the web platform)
+### CSP: a `nonce` for the bootstrap script
+
+```js
+render(html, { nonce: res.locals.cspNonce }); // createRenderer / createStringRenderer, per render
+app.use(engine.nonce((req, res) => res.locals.cspNonce)); // Express engine: a string or (req, res) => string, as streamView's `nonce`
+```
+
+A resumable page ends with the event-queue `<script>`. Under `script-src 'nonce-...'` it needs the page's nonce, which the `nonce` render
+option adds (`<script nonce="...">`). It takes base64 or base64url characters only; anything else is a `TypeError`. It is per render because a
+nonce must be fresh per response. The `<script type="rs/state">` data block carries none: a non-JavaScript block is never executed, so CSP does not
+apply to it. Without a nonce the output is byte-identical to before. `engine.nonce(...)` is middleware that sets `res.locals.stencil.nonce`
+(the same as `res.render(view, { stencil: { nonce } })`); a nonce per request is part of the render options, so it misses `renderCache`.
+
+### Smaller resumable HTML: `compactIds` (opt-in)
+
+```js
+const render = await createRenderer(load, { compactIds: true }); // or per render: render(html, { compactIds: true })
+```
+
+Most of a resumable page's gzipped weight is marks and state, not content. `compactIds` trims both:
+
+- `s-rs` is written bare and the state script becomes an array; the client numbers hosts in document order.
+- A regular list (two or more entries, each one element of the same host, claim numbers in step) keeps only its first
+  entry's marks; the list mark carries the count (`~2005:502*500`) and the client writes the rest back before it reads them.
+  Any other list keeps every mark.
+
+The 500-card benchmark page: 15,918 → 6,884 B gzip (-57%), 6,751 → 3,567 B brotli. Client load and first click
+unchanged in Chromium; the client runtime grows about 200 B gzip; the string renderer takes about 20% longer
+(+0.45 ms for 500 entries). `compactIds: 'ids'` keeps only the first part.
+
+Limits: ids rely on document order, so do not use it on pages that are stitched, reordered or streamed out of order.
+The streaming and islands responders do not pass it through yet (they render default pages). A third party that
+reorders a list's entries before the runtime reads them is not detected. Details: [spike-html-weight.md](spike-html-weight.md).
+
+### Lazy define: `lazyDefine: 'wake'` (the default, deviates from the web platform)
 
 On a resumed page, most of the load-time JavaScript is the browser upgrading every server-rendered card when
 `customElements.define` runs (500 cards: define plus constructors plus `connectedCallback`, about two thirds of the load
-script). `createRenderer(load, { lazyDefine: 'wake' })` (or per render: `render(html, { lazyDefine: 'wake' })`; both
-renderers) writes `ld="wake"` and `lt="tag1,tag2"` on the state script. `lt` lists the tags with no instance that must
+script). `createRenderer(load)` (both renderers) does this by default: it writes `ld="wake"` and `lt="tag1,tag2"` on the state script. `lt` lists the tags with no instance that must
 hydrate on load. The client does not call `customElements.define` for those tags; it defines a tag the first time
 something needs it:
 
@@ -279,19 +349,26 @@ something needs it:
 Defining upgrades every instance of the tag at once, so the cost moves to that moment. Measured on the 500-card load
 page (median of 15 loads, desktop / mobile profile = 4x CPU, 150 ms RTT; `docs/spike-lazy-define.md`): main-thread JS
 during load 5 to 2 ms / 23 to 11 ms (Qwik 2 / 9), interactive time unchanged, first click to DOM about +4 ms desktop and
-+8 ms mobile (about 55 ms against Qwik's 83 ms), next clicks unchanged. Without the option the output is byte-identical to
-before.
++8 ms mobile (about 55 ms against Qwik's 83 ms), next clicks unchanged. With `lazyDefine: null` the output is byte-identical to
+what renderers wrote before `'wake'` became the default.
+
+**Opting out.** `createRenderer(load, { lazyDefine: null })` for every render, or `render(html, { lazyDefine: null })` for one
+(`false` is the same as `null`; a per-render value wins over the renderer's). Opt out when a page cannot live with the list below,
+for example one that waits on `customElements.whenDefined(tag)` for a tag nothing touches, or a `:not(:defined)` rule. Only
+resumable renders are affected: `resumable: false` writes no state script, so there is nothing to hold back and no `ld` / `lt`.
+It is a `createRenderer` / `createStringRenderer` option only: Stencil's hydrate app (`runtime: 'stencil'`, `stencilEngine`,
+islands and streaming, which render through it) does not read it.
 
 **Recommended mode: `'wake'`.** `'idle'` (define one held-back tag per background task when the browser is idle) still works but
 does not remove work, it moves it: the load figure does not change (25 to 25 ms mobile), only the first click gets cheaper. It is
-not worth the deviations below on its own, so `'wake'` is the mode to use. Keep both off in development (hot reload expects
+not worth the deviations below on its own, so `'wake'` is the mode to use. Turn both off in development (`lazyDefine: null`) (hot reload expects
 the tag to be registered when the module runs).
 
 What differs from the platform while a tag is held back (everything the page can observe):
 
 - `customElements.get(tag)` is `undefined`, `customElements.whenDefined(tag)` stays pending, and `:defined` does not match its
   instances. A rule such as `:not(:defined) { visibility: hidden }` would keep the cards hidden: the server warns once per
-  process when a `<style>` of the rendered page (component styles included) uses `:defined`. Stylesheets loaded with `<link>` are
+  process when a `<style>` of a resumable page (component styles included) uses `:defined`; the message names `lazyDefine: null` as the way out. Stylesheets loaded with `<link>` are
   not checked. Pages without such a rule are unaffected.
 - Methods before the first wake: `componentOnReady` and the component's `@Method`s (named by the compiler; for a hand-written
   component without that list, every own method that is not a lifecycle hook, listener, watcher or starts with `_`) are installed on
@@ -314,7 +391,8 @@ What differs from the platform while a tag is held back (everything the page can
   methods.
 - `whenDefined` in app code or a third-party loader hangs until a wake, so do not wait for a tag that nothing touches.
 
-It stays opt-in because of the list above. The `wake` tests (`:defined` and pending `whenDefined`, the `componentOnReady`/`@Method` shim before a wake, `forceUpdate`, the
+It is the default because the cost is the list above and the load saving is large; `lazyDefine: null` restores the platform
+behaviour. The `wake` tests (`:defined` and pending `whenDefined`, the `componentOnReady`/`@Method` shim before a wake, `forceUpdate`, the
 `MutationObserver` for instances app code creates, replayed pre-runtime events) and the `idle` test pass in Chromium, Firefox and WebKit ([CI run](https://github.com/popcorn245/StencilRS/actions/runs/47453201014),
 `PW_BROWSER=firefox|webkit node --test test/runtime-ssr.test.js`). Timings are the same in all three (median of 5 in CI, import to the replayed click applied: default 16 to 26 ms, `wake` 16 to 27 ms).
 
@@ -414,3 +492,84 @@ npx vite build --config bench/vite.stencilrs.config.ts
 (cd bench/qwik && npm install && npx vite build)   # optional; skipped if dist-qwik is missing
 node bench/run.mjs 15
 ```
+
+## Ionic: before and after
+
+Ionic (`examples/ionic`, 95 components, Stencil 5) is the test bed for large libraries. Three builds of the same source: Stencil's runtime
+through this plugin (`build:stencilrs`, the default), this runtime (`build:stencilrs-rt`), and this runtime with per-tag loading (`build:stencilrs-rt-lazy`).
+
+**Before** (2026-12-07, first attempt): the build failed on `textarea.tsx` (expressions inside `<textarea>`); without it, the first parity run
+had 64 of 192 tag/mode pages over 1% pixel diff, 110 structural differences and 19 new console errors, and `ion-toggle` was invisible. Missing were
+style modes (ios/md), scoped mode classes, Stencil's load order (methods callable before the upgrade, children waiting for parents), slotless
+light-DOM components keeping their children, host attribute parsing, and events emitted before a listener existed.
+
+**After** (issues #249–#287): every component builds and renders like the default runtime.
+
+| Check | Before | After |
+|---|---|---|
+| Build | fails (`textarea`) | 95 components |
+| `check:rt-parity`, 96 tags x 2 modes | 64 over 1% pixels, 110 DOM diffs, 19 new errors | 0, 0, 0 (single bundle and `lazy`) |
+| `npm run screens`, 5 app screens x 57 steps x 2 modes | n/a | identical to the default runtime, but for one known difference (below) |
+| Ionic interactions (`bench-interactions.mjs`) | n/a | at parity or faster ([table](#ionic-interactions-on-this-runtime-issue-267)) |
+
+Page load, gzip KB of JS and CSS / ms until the page is ready, Chromium at 4x CPU:
+
+| Page | Default runtime | This runtime | This runtime + `lazy` |
+|---|---:|---:|---:|
+| 1 tag | 228.1 / 222 | 228.8 / 214 | 24.0 / 172 |
+| 10 tags | 228.1 / 350 | 228.8 / 292 | 67.8 / 303 |
+| 34 tags | 228.1 / 466 | 228.8 / 431 | 127.9 / 434 |
+
+The runtime alone is about as large (Ionic's own code dominates) and boots 4-17% faster; `lazy` is what cuts the bytes, by 44-89%.
+
+The screens (`examples/ionic/screens/`: tabs with nav, sign-in form, settings with selects / datetime / range, overlays, a feed with search,
+sliding items, reorder, refresher and infinite scroll) found three bugs the tag gallery could not: nodes rendered by helpers in other modules
+missed the scope class (#284), an `ion-select` popover kept a focus ring after a mouse click in the lazy build (#285, Ionic's race, closed by
+`lazy.warm`), and properties read before a lazy tag loads are `undefined` (documented in vite-plugin.md). The one difference left is a bug of
+the default runtime build, not this one: in ios its `ion-toolbar` misses `toolbar-searchbar` (the searchbar's first event is lost); this runtime and
+stock Ionic set it.
+
+## Ionic interactions on this runtime (issue #267)
+
+`examples/ionic/bench-interactions.mjs` loads the Ionic build (`dist-stencilrs`, Stencil's default runtime, and `dist-stencilrs-rt`, this runtime) in Chromium at 4x CPU
+(CDP `Emulation.setCPUThrottlingRate`) and drives real mouse and keyboard events through CDP: toggle one `ion-toggle` in a 200-row `ion-list`, type in an `ion-searchbar` that filters
+200 rows (by `hidden`, and by re-rendering the children), open and close `ion-modal` / `ion-popover` / `ion-alert`, switch `ion-segment` and `ion-tabs`, append 50 `ion-item`s (twice: cold,
+then warm), `ion-datetime` next month, `ion-accordion` expand. Each run is a fresh page per (scenario, build), builds interleaved, median of 9. Per step: `paint` (event to the frame after
+its handlers), PerformanceEventTiming (`durationThreshold` 16, so quieter events read 0), `script` (CDP `ScriptDuration`), style+layout, long tasks. `--profile <scenario> [--trace]`
+writes a CPU profile (top self time; `--trace` adds the renderer's main-thread time by trace event); `--extra name=dir` serves another build, which is how the runs below compare this
+change with the one before it. Raw numbers: `interactions-2026-12-07.json`. All numbers are 4x-throttled milliseconds, a quiet machine (load under 1; an earlier run at load 27 moved
+single medians by 50% and is not used).
+
+| Step | default runtime paint / script | this runtime before paint / script | after paint / script |
+|---|---:|---:|---:|
+| toggle in 200 rows | 159 / 8 | 156 / 10 | 152 / 9 |
+| searchbar type, hide rows | 20 / 7 | 18 / 6 | 16 / 7 |
+| searchbar type, re-render rows | 203 / 112 | 159 / 111 | 150 / 102 |
+| modal open / close | 12 / 6, 5 / 1 | 9 / 5, 14 / 1 | 9 / 4, 9 / 1 |
+| popover open / close | 8 / 4, 9 / 1 | 8 / 4, 10 / 1 | 14 / 4, 12 / 1 |
+| alert open / close | 6 / 4, 7 / 1 | 15 / 3, 9 / 1 | 11 / 4, 6 / 1 |
+| segment switch | 18 / 12 | 12 / 9 | 13 / 8 |
+| tabs switch | 20 / 8 | 20 / 7 | 21 / 7 |
+| append 50 items (cold) | 113 / 64 | 102 / 68 | 97 / 66 |
+| append 50 items (warm) | 98 / 46 | 88 / 56 | 85 / 56 |
+| datetime next month | 17 / 106 | 15 / 108 | 11 / 97 |
+| accordion expand | 18 / 14 | 18 / 11 | 19 / 10 |
+
+What it says:
+
+- **This runtime is at parity with Stencil's default on Ionic interactions** (equal or faster on paint in nearly every row; about 10 ms more script on append, warm). Single paint readings under 16 ms sit
+  below the frame and event-timing resolution, so differences there are noise.
+- **The slow rows are not the runtime's.** Toggling in 200 rows costs ~150 ms to the next paint with 8 ms of script, on both runtimes: with 20 rows it is ~25 ms, and the
+  trace puts 347 of 472 ms of the main thread in `Layerize` (compositor layer building for the 200 shadow-DOM rows). Datetime next-month is ~100 ms of Ionic's own render code
+  (`Intl.DateTimeFormat` built per cell in `getDateTimeFormat`, ~70 ms), the runtime part is ~11 ms. Both are the same on either runtime and belong to Ionic's components and CSS.
+- Where the runtime does matter, creation (append 50, re-render 200 rows), a profile of 400 appended items shows no single hot spot: runtime functions are each under 5% of script; the
+  rest is DOM creation, Ionic's `componentWillLoad` / `render` and event dispatch.
+
+Changes (all behaviour-preserving, `test/runtime-hot-paths.test.js` covers the observable ones; Ionic's parity check output is identical before and after):
+
+- `Base` constructor: the scan for properties set before the upgrade (`hasOwnProperty` for every member name, ~20 on `ion-item`) runs only when the element has any own property, which a fresh `createElement` never does.
+- `classSet`: a class name without whitespace (every key of a class map, most strings) is added without the regex split.
+- A vnode element's scope class is checked once per element instead of `classList.contains` on every render.
+- Shadow components adopt one shared `[sheet]` array per component and mode instead of allocating one per instance.
+
+Together they take about 5 to 10% off the script of creation-heavy steps (append, re-render) at 4x; nothing else moved beyond noise.

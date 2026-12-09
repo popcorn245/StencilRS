@@ -26,7 +26,8 @@ const modules = ['rf-counter', 'rf-panel', 'rf-light'].map((tag) => {
   writeFileSync(file, code.replaceAll('"@popcorn245/stencilrs/runtime"', JSON.stringify(RUNTIME)));
   return pathToFileURL(file).href;
 });
-const render = await createRenderer(() => Promise.all(modules.map((m) => import(m))));
+// `lazyDefine: null`: these tests wait for the tags to be defined on load, the eager path (the default 'wake' holds them back until an event).
+const render = await createRenderer(() => Promise.all(modules.map((m) => import(m))), { lazyDefine: null });
 
 let chromium;
 try {

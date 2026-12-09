@@ -76,7 +76,7 @@ test('stencilEngine({ shadowStyleLinks }): shadow root styles become links, shee
   const view = join(mkdtempSync(join(tmpdir(), 'shadow-links-')), 'page.html');
   writeFileSync(view, `<!doctype html><html><head><title>t</title></head><body>${ISLAND_A}</body></html>`);
   const render = (engine) => new Promise((resolve, reject) => engine(view, {}, (err, html) => (err ? reject(err) : resolve(html))));
-  const plain = stencilEngine({ hydrate: built.hydrate });
+  const plain = stencilEngine({ hydrate: built.hydrate, shadowStyleLinks: false });
   const linked = stencilEngine({ hydrate: built.hydrate, shadowStyleLinks: { minUses: 1, preload: true } });
   try {
     const before = await render(plain);
@@ -215,10 +215,9 @@ after(() => Promise.all(engines.map((e) => e.close())));
 
 test('option off: the page is the render, byte for byte, and there is no store', async () => {
   const html = doc(manyItems(5));
-  const off = make({});
+  const off = make({ shadowStyleLinks: false });
   assert.equal(await renderView(off, view(html)), html);
   assert.equal(off.shadowStyles, null);
-  assert.equal(make({ shadowStyleLinks: false }).shadowStyles, null);
 });
 
 test('`shadowStyleLinks: true` means minUses 3: a sheet used by fewer roots stays inline', async () => {
@@ -285,7 +284,7 @@ test('islands: the assembled page is rewritten as a whole, so uses are counted a
   assert.equal(styles(html), 1, 'my-once is inline');
   const fresh = make({ islands: true, shadowStyleLinks: true });
   assert.equal(links(await renderView(fresh, view(FAKE_ISLANDS(1)))), 0, 'two uses: inline');
-  assert.equal(links(await renderView(make({ islands: true }), view(FAKE_ISLANDS(2)))), 0, 'option off');
+  assert.equal(links(await renderView(make({ islands: true, shadowStyleLinks: false }), view(FAKE_ISLANDS(2)))), 0, 'option off');
 });
 
 test('streaming: each chunk is rewritten, with the uses counted over the chunks so far', async () => {
@@ -337,4 +336,17 @@ test('preload: tags in the head, a Link header through the middleware, or both; 
   assert.match(both.html, /rel="preload"/);
   assert.match(both.link, /rel=preload; as=style/);
   assert.equal((await run(false)).link, undefined);
+});
+
+test('guard: a hidden-until-styled style before each link, and the sheet starts with the undo; sheets with @import are left unguarded', () => {
+  const store = createShadowStyleStore();
+  const one = (id, css) => `<my-item><template shadowrootmode="open"><style sty-id="${id}">${css}</style><slot></slot></template></my-item>`;
+  const { html, sheets } = externalizeShadowStyles(one('a', ':host{color:red}') + one('b', '@import url(x.css);p{}'), store, { guard: true });
+  assert.match(html, /<template shadowrootmode="open"><style sty-id="a">:host\{visibility:hidden\}<\/style><link rel="stylesheet" href="\/c\/a\.[0-9a-f]+\.css" sty-id="a"><slot>/);
+  assert.match(html, /<template shadowrootmode="open"><link rel="stylesheet" href="\/c\/b\.[0-9a-f]+\.css" sty-id="b"><slot>/);
+  assert.equal(store.get(sheets[0].file), ':host{visibility:inherit}:host{color:red}');
+  assert.equal(sheets[0].css, store.get(sheets[0].file));
+  assert.equal(store.get(sheets[1].file), '@import url(x.css);p{}');
+  const plain = externalizeShadowStyles(one('a', ':host{color:red}'), createShadowStyleStore());
+  assert.doesNotMatch(plain.html, /visibility/, 'off by default');
 });

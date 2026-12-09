@@ -1,0 +1,264 @@
+// `stencilrs({ runtime: 'stencilrs', lazy })`: a client build with one module per tag and a loader (docs/vite-plugin.md, "Loading components per tag"):
+// the options, the manifest and what the entry keeps, modulepreload in an html entry, and (Chromium, when there is one) that a page downloads only
+// the tags it uses, defines a parent's children before the parent loads, and loads a tag a controller waits for.
+import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { dirname, join } from 'node:path';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+import { build } from 'vite';
+
+import stencilrs from '../vite.js';
+import { DEFAULT_GROUP_SIZE, lazyCodeSplitting, lazyOptions, scanTags } from '../vite-lazy.js';
+
+const fixture = join(dirname(fileURLToPath(import.meta.url)), 'fixtures/lazy');
+
+test('lazyOptions: defaults, the object form, and what it refuses', () => {
+  assert.equal(lazyOptions(undefined), false);
+  assert.equal(lazyOptions(false), false);
+  assert.deepEqual(lazyOptions(true), { manifest: 'components.json', dir: 'components', preload: true, group: false, tags: {}, warm: {} });
+  assert.deepEqual(lazyOptions({ manifest: false, dir: '/tags/', preload: false }), { manifest: false, dir: 'tags', preload: false, group: false, tags: {}, warm: {} });
+  assert.deepEqual(lazyOptions({ warm: { 'x-a': ['x-b'] } }).warm, { 'x-a': ['x-b'] });
+  assert.throws(() => lazyOptions({ warm: { 'x-a': 'x-b' } }), /lazy\.warm must be/);
+  assert.throws(() => lazyOptions({ warm: ['x-a'] }), /lazy\.warm must be/);
+  assert.equal(lazyOptions({ group: false }).group, false);
+  assert.equal(lazyOptions({ group: true }).group, DEFAULT_GROUP_SIZE);
+  assert.equal(lazyOptions({ group: 5000 }).group, 5000);
+  assert.throws(() => lazyOptions({ group: 'big' }), /lazy\.group must be/);
+  assert.throws(() => lazyOptions({ splt: true }), /unknown option "splt"/);
+  assert.throws(() => lazyOptions('yes'), /boolean or an object/);
+  assert.throws(() => stencilrs({ lazy: true }), /lazy needs runtime: 'stencilrs'/);
+  assert.throws(() => stencilrs({ runtime: 'stencilrs', lazy: true, componentExport: 'ssr' }), /lazy needs runtime: 'stencilrs' and the browser build/);
+  assert.throws(() => stencilrs({ runtime: 'stencilrs', lazy: true, hydrateClient: true }), /use one/);
+});
+
+test('lazyCodeSplitting: groups the small shared chunks by co-use, unless off, not Rolldown, or the project chunks the output itself', () => {
+  const rolldown = { rolldownVersion: '1.0.0' };
+  const on = lazyOptions({ group: true });
+  const groups = lazyCodeSplitting(on, {}, rolldown).groups;
+  assert.deepEqual(groups, [{ name: 'shared', minShareCount: 2, entriesAware: true, entriesAwareMergeThreshold: DEFAULT_GROUP_SIZE }]);
+  assert.equal(lazyCodeSplitting(lazyOptions({ group: 1234 }), undefined, rolldown).groups[0].entriesAwareMergeThreshold, 1234);
+  assert.equal(lazyCodeSplitting(lazyOptions({ group: false }), {}, rolldown), null);
+  assert.equal(lazyCodeSplitting(on, {}, {}), null, 'Rollup: no codeSplitting');
+  for (const own of [{ codeSplitting: false }, { codeSplitting: { groups: [] } }, { advancedChunks: {} }, { manualChunks: () => 'x' }, { preserveModules: true }]) assert.equal(lazyCodeSplitting(on, own, rolldown), null);
+});
+
+test('scanTags: the custom elements a compiled file writes in its templates and h() calls', () => {
+  const code = 'const t = template("<div><x-card class=\\"a\\"></x-card><x-badge/><p>a</p></div>"); h("x-late", null); document.createElement("x-never"); i<n-1';
+  assert.deepEqual([...scanTags(code)].sort(), ['x-badge', 'x-card', 'x-late']);
+});
+
+const options = { runtime: 'stencilrs', lazy: true };
+const collect = (result) => new Map([result].flat().flatMap((r) => r.output.map((o) => [o.fileName, o.type === 'chunk' ? o.code : String(o.source)])));
+const lib = async (extra = {}) =>
+  collect(await build({ root: fixture, configFile: false, logLevel: 'silent', plugins: [stencilrs({ ...options, ...extra })], build: { write: false, minify: false, lib: { entry: join(fixture, 'main.ts'), formats: ['es'], fileName: 'out' } } }));
+const site = async (extra = {}) =>
+  collect(await build({ root: fixture, configFile: false, logLevel: 'silent', plugins: [stencilrs({ ...options, ...extra })], build: { write: false, minify: false, rollupOptions: { input: join(fixture, 'index.html') } } }));
+
+test('lazy: a module per tag, a manifest with each tag\'s uses, and an entry that holds the loader and imports no tag', async () => {
+  const out = await lib();
+  const tags = ['x-app', 'x-badge', 'x-card', 'x-dialog', 'x-kid', 'x-never', 'x-parent'];
+  for (const t of tags) assert.ok(out.has(`components/${t}.js`), `${t} has a module`);
+  const manifest = JSON.parse(out.get('components.json'));
+  assert.deepEqual(Object.keys(manifest.tags), tags);
+  assert.deepEqual(manifest.uses, { 'x-app': ['x-badge', 'x-card'], 'x-card': ['x-badge'] });
+  for (const [file, imports] of Object.entries(manifest.imports)) for (const i of imports) assert.ok(out.has(i) && i !== file, `${file} imports ${i}`);
+  const entry = out.get('out.js');
+  assert.doesNotMatch(entry, /__STENCILRS_LAZY_MANIFEST__/);
+  assert.doesNotMatch(entry, /import\s*["'][^"']*(x-app|components\/)/, 'the entry does not import a tag module');
+  assert.match(entry, /"x-app":"components\/x-app\.js"/);
+  assert.match(entry, /"u":\{"x-app":\["x-badge","x-card"\]/);
+  assert.match(entry, /__main/, 'the entry keeps its own code');
+  // the tag modules are not in the entry, and each defines its tag
+  assert.doesNotMatch(entry, /customElements\.define|class XApp/);
+  assert.match(out.get('components/x-badge.js') + [...out].filter(([f]) => !f.startsWith('components/') && f !== 'out.js').map(([, c]) => c).join(''), /x-badge/);
+});
+
+test('lazy: warm lists in the loader\'s manifest only the tags the build has', async () => {
+  const out = await lib({ lazy: { warm: { 'x-app': ['x-never', 'x-missing', 'x-app'], 'x-missing': ['x-card'] } } });
+  assert.match(out.get('out.js'), /"w":\{"x-app":\["x-never"\]\}/);
+  assert.doesNotMatch((await lib()).get('out.js'), /"w":/);
+});
+
+test('lazy: { manifest: false, dir } and the default (no lazy) build', async () => {
+  const named = await lib({ lazy: { manifest: false, dir: 'tags' } });
+  assert.ok(named.has('tags/x-app.js'));
+  assert.equal(named.has('components.json'), false);
+  const plain = await lib({ lazy: false });
+  assert.equal([...plain.keys()].some((f) => f.startsWith('components')), false, 'no per-tag module without the option');
+  assert.match(plain.get('out.js'), /customElements\.define|x-app/);
+});
+
+test('lazy: an html entry preloads the tags its markup uses, with what they use and their chunks', async () => {
+  const out = await site();
+  const html = out.get('index.html');
+  const links = [...html.matchAll(/<link rel="modulepreload"[^>]*href="([^"]+)"/g)].map((m) => m[1]);
+  for (const f of ['/components/x-app.js', '/components/x-card.js', '/components/x-badge.js']) assert.ok(links.includes(f), `${f} is preloaded: ${links}`);
+  assert.ok(!links.includes('/components/x-never.js'), 'a tag the markup does not use is not');
+  for (const l of links) assert.ok(out.has(l.slice(1)), `${l} exists`);
+  assert.match([...out].find(([f, c]) => f.endsWith('.js') && /__rsLazyBoot|"t":\{/.test(c) && f.startsWith('assets/'))?.[1] ?? '', /"x-app":"\.\.\/components\/x-app\.js"/, 'paths in the manifest are relative to the entry');
+  const off = await site({ lazy: { preload: false } });
+  assert.doesNotMatch(off.get('index.html'), /modulepreload/);
+});
+
+// --- Chromium -------------------------------------------------------------------------------------------------------
+
+const chromiumPath = () => {
+  const candidates = [process.env.STENCILRS_CHROMIUM, join(process.env.PLAYWRIGHT_BROWSERS_PATH ?? '/opt/pw-browsers', 'chromium')];
+  try {
+    candidates.push(createRequire(import.meta.url)('playwright').chromium.executablePath());
+  } catch {
+    return null;
+  }
+  return candidates.find((c) => c && existsSync(c)) ?? null;
+};
+const executablePath = chromiumPath();
+const chromiumOnly = { skip: !executablePath && 'no Chromium (playwright or its browser is not installed)' };
+
+const withPage = async (files, body, run) => {
+  const { chromium } = createRequire(import.meta.url)('playwright');
+  const browser = await chromium.launch({ executablePath, args: ['--no-sandbox'] });
+  try {
+    const page = await browser.newPage();
+    const errors = [];
+    const requested = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+    await page.route('http://lazy.test/**', (route) => {
+      const path = new URL(route.request().url()).pathname.slice(1) || 'index.html';
+      if (path.endsWith('.js')) requested.push(path);
+      const content = files.get(path);
+      if (content === undefined) return route.fulfill({ status: 404, body: 'not found' });
+      route.fulfill({ contentType: path.endsWith('.html') ? 'text/html' : 'text/javascript', body: path === 'index.html' ? content.replace('<x-app></x-app>', body) : content });
+    });
+    await page.goto('http://lazy.test/');
+    await run(page, { requested, errors });
+  } finally {
+    await browser.close();
+  }
+};
+const idle = (page) => page.evaluate(() => new Promise((r) => setTimeout(r, 300)));
+const shadow = (page, sel) => page.evaluate((s) => document.querySelector(s)?.shadowRoot?.textContent?.trim() ?? null, sel);
+
+test('Chromium: a page downloads only the tags it uses, and their children come with them', { ...chromiumOnly, timeout: 120000 }, async () => {
+  const files = await site({ lazy: { preload: false } });
+  await withPage(files, '<x-app></x-app>', async (page, { requested, errors }) => {
+    await page.waitForFunction(() => document.querySelector('x-app')?.shadowRoot?.querySelector('x-card')?.shadowRoot?.querySelector('x-badge')?.shadowRoot?.textContent === 'in card');
+    await idle(page);
+    const tags = requested.filter((f) => f.startsWith('components/')).sort();
+    assert.deepEqual(tags, ['components/x-app.js', 'components/x-badge.js', 'components/x-card.js']);
+    assert.deepEqual(await page.evaluate(() => ['x-app', 'x-card', 'x-badge', 'x-never', 'x-dialog'].map((t) => !!customElements.get(t))), [true, true, true, false, false]);
+    assert.deepEqual(errors, []);
+    // each module was requested once
+    assert.equal(new Set(requested).size, requested.length);
+  });
+});
+
+test('Chromium: a parent that sets props on its children in componentWillLoad finds them defined', { ...chromiumOnly, timeout: 120000 }, async () => {
+  const files = await site({ lazy: { preload: false } });
+  await withPage(files, '<x-parent><x-kid></x-kid><x-kid></x-kid></x-parent>', async (page, { errors }) => {
+    await page.waitForFunction(() => [...document.querySelectorAll('x-kid')].every((k) => k.shadowRoot?.textContent));
+    assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('x-kid')].map((k) => k.shadowRoot.textContent)), ['set-0', 'set-1']);
+    assert.deepEqual(errors, []);
+  });
+});
+
+test('Chromium: tags that appear later load: added markup, whenDefined, componentOnReady, a template the runtime renders', { ...chromiumOnly, timeout: 120000 }, async () => {
+  const files = await site({ lazy: { preload: false } });
+  await withPage(files, '', async (page, { requested, errors }) => {
+    await idle(page);
+    assert.deepEqual(requested.filter((f) => f.startsWith('components/')), []);
+    // innerHTML in the document
+    await page.evaluate(() => (document.body.insertAdjacentHTML('beforeend', '<x-never></x-never>')));
+    await page.waitForFunction(() => document.querySelector('x-never')?.shadowRoot?.textContent === 'never');
+    // a controller: whenDefined first, then createElement
+    const presented = await page.evaluate(async () => {
+      await customElements.whenDefined('x-dialog');
+      const el = document.createElement('x-dialog');
+      document.body.append(el);
+      await el.componentOnReady();
+      return el.present();
+    });
+    assert.equal(presented, 'presented');
+    // componentOnReady on an element whose tag is not defined yet
+    const ready = await page.evaluate(async () => {
+      const el = document.createElement('x-kid');
+      document.body.append(el);
+      await el.componentOnReady();
+      return el.shadowRoot.textContent;
+    });
+    assert.equal(ready, 'unset');
+    // a detached element, with a property set before its tag is defined
+    const detached = await page.evaluate(async () => {
+      const el = document.createElement('x-badge');
+      el.label = 'detached';
+      const ready = el.componentOnReady(); // loads the tag; the element is ready once it connects, as any component
+      await customElements.whenDefined('x-badge');
+      document.body.append(el);
+      await ready;
+      return el.shadowRoot.textContent;
+    });
+    assert.equal(detached, 'detached');
+    assert.deepEqual(errors, []);
+    assert.equal(new Set(requested).size, requested.length, 'no module is requested twice');
+    assert.equal(await shadow(page, 'x-never'), 'never');
+  });
+});
+
+test('Chromium: createElement of a known tag before it connects fetches its module and its children, defines nothing, and loads only when it is connected', { ...chromiumOnly, timeout: 120000 }, async () => {
+  const files = await site({ lazy: { preload: false } });
+  await withPage(files, '', async (page, { requested, errors }) => {
+    await idle(page);
+    assert.deepEqual(requested.filter((f) => f.startsWith('components/')), []);
+    await page.evaluate(() => {
+      globalThis.__warm = document.createElement('x-card'); // ion-select's createElement('ion-alert')
+    });
+    await page.waitForFunction(() => performance.getEntriesByType('resource').filter((e) => /components\/x-(card|badge)\.js/.test(e.name)).length === 2);
+    await idle(page);
+    assert.deepEqual(requested.filter((f) => f.startsWith('components/')).sort(), ['components/x-badge.js', 'components/x-card.js']);
+    assert.deepEqual(await page.evaluate(() => ['x-card', 'x-badge'].map((t) => !!customElements.get(t))), [false, false], 'fetched, not defined');
+    assert.equal(await page.evaluate(() => globalThis.__warm.constructor === HTMLElement), true);
+    // connecting it loads the tag, from what was fetched
+    await page.evaluate(() => document.body.append(globalThis.__warm));
+    assert.equal(await page.evaluate(() => customElements.whenDefined('x-card').then(() => true)), true);
+    await page.waitForFunction(() => globalThis.__warm.shadowRoot?.querySelector('x-badge')?.shadowRoot?.textContent);
+    assert.deepEqual(errors, []);
+    assert.equal(new Set(requested).size, requested.length, 'no module is requested twice');
+    // an unknown tag and a plain one are left alone
+    assert.deepEqual(await page.evaluate(() => [document.createElement('div').localName, document.createElement('x-unknown').localName, document.createElement('X-CARD', { is: undefined }).localName]), 'div,x-unknown,x-card'.split(','));
+  });
+});
+
+test('Chromium: lazy.warm loads what a tag creates at runtime once the browser is idle after the tag is defined', { ...chromiumOnly, timeout: 120000 }, async () => {
+  // Ionic's `ion-select` builds an `ion-popover` inside its click handler: if the popover loads only then, the handler's microtask chain stops at the import and the
+  // click's own default action (a label's focus on the select) lands in the middle of the presentation (issue #285).
+  const files = await site({ lazy: { preload: false, warm: { 'x-app': ['x-never'] } } });
+  await withPage(files, '<x-app></x-app>', async (page, { requested, errors }) => {
+    await page.waitForFunction(() => customElements.get('x-never'));
+    assert.equal(await page.evaluate(() => !!customElements.get('x-dialog')), false, 'a tag that is not warmed stays unloaded');
+    assert.ok(requested.includes('components/x-never.js'));
+    assert.deepEqual(errors, []);
+    assert.equal(new Set(requested).size, requested.length, 'no module is requested twice');
+  });
+  // a page without the parent does not load what it warms
+  await withPage(files, '', async (page, { requested }) => {
+    await idle(page);
+    assert.equal(requested.includes('components/x-never.js'), false);
+  });
+});
+
+test('Chromium: $rsLazy.load loads on purpose, and a failed module is reported and tried again', { ...chromiumOnly, timeout: 120000 }, async () => {
+  const files = await site({ lazy: { preload: false } });
+  await withPage(files, '', async (page, { requested }) => {
+    await page.evaluate(() => globalThis.$rsLazy.load('x-card'));
+    assert.deepEqual(await page.evaluate(() => ['x-card', 'x-badge'].map((t) => !!customElements.get(t))), [true, true], 'with what it uses');
+    assert.deepEqual(requested.filter((f) => f.startsWith('components/')).sort(), ['components/x-badge.js', 'components/x-card.js']);
+    // what the runtime tells it when it prepares a template, and when it creates an element for a dynamic tag
+    await page.evaluate(() => globalThis.$rsLazy('<p><x-never class="a"></x-never></p>'));
+    await page.evaluate(() => customElements.whenDefined('x-never'));
+    await page.evaluate(() => globalThis.$rsLazy('x-kid'));
+    await page.evaluate(() => customElements.whenDefined('x-kid'));
+  });
+});

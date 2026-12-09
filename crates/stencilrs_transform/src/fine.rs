@@ -43,6 +43,11 @@ const STYLE: u8 = 4;
 const REF: u8 = 5;
 const SPREAD: u8 = 6;
 const SLOT: u8 = 7;
+/// The text of an element that can only hold text (`<textarea>`, `<title>`, `<style>`).
+const TEXT: u8 = 8;
+/// Elements whose content the HTML parser reads as text: no comment marker fits in them, so a child
+/// expression becomes a `TEXT` part on the element itself.
+const TEXT_ONLY: [&str; 3] = ["textarea", "title", "style"];
 
 pub fn generate(
     program: &Program,
@@ -156,6 +161,14 @@ pub fn generate(
         for d in &class.decorators {
             ed.remove(d.span.start, d.span.end);
         }
+        // Stencil's `hasSlotRelocation`: only a class whose own JSX has a `<slot>` relocates its
+        // host's children (the runtime looks up the class chain). Others leave them alone.
+        let slot = has_slot_jsx(class);
+        // A component's flag rides in its `__rs_define` meta (`flags`, bit 8: no `<slot>`; a class the runtime
+        // finds no flag on relocates); only a base class that is never defined carries the getter.
+        if cmp.is_none() {
+            ed.insert(class.body.span.start + 1, format!(" static get __slot() {{ return {slot}; }} "));
+        }
         if class.heritage.is_none() {
             let at = class.id.as_ref().map_or(class.span.start + 5, |id| id.span.end);
             ed.insert(at, " extends __rs_Base");
@@ -235,6 +248,8 @@ pub fn generate(
                     ed.insert(body.span.start + 1, format!(" super(); {} ", assignments.join(" ")));
                 }
             }
+            // Nothing to assign: the implicit constructor forwards its arguments already.
+            None if assignments.is_empty() => {}
             None => ed.insert(
                 class.body.span.start + 1,
                 format!(" constructor(...__a) {{ super(...__a); {} }} ", assignments.join(" ")),
@@ -265,13 +280,16 @@ pub fn generate(
                 PropType::Any | PropType::Unknown => 512,
             };
             let flags: u32 = 1 | t | if p.mutable { 16 } else { 0 } | if p.reflect { 32 } else { 0 };
+            // A bare number means the attribute is the dashed member name (the runtime derives it).
             members.push(match &p.attribute {
+                // (The runtime's rule is Stencil's for a name that starts with a lowercase letter.)
+                Some(a) if p.name.starts_with(|c: char| c.is_ascii_lowercase()) && *a == crate::analyze::to_dash_case(&p.name) => format!("{}: {flags}", json(&p.name)),
                 Some(a) => format!("{}: [{flags}, {}]", json(&p.name), json(a)),
                 None => format!("{}: [{flags}]", json(&p.name)),
             });
         }
         for s in &cmp.states {
-            members.push(format!("{}: [2]", json(&s.name)));
+            members.push(format!("{}: 2", json(&s.name)));
         }
         let group = |list: &[crate::meta::WatcherMeta]| {
             let mut out: Vec<(String, Vec<String>)> = Vec::new();
@@ -294,25 +312,37 @@ pub fn generate(
                 None => format!("[{}, {}]", json(&l.name), json(&l.method)),
             })
             .collect();
-        let mut style_parts = Vec::new();
-        for style in styles_of(cmp).iter().filter(|s| s.mode == "$") {
+        // The plugin's style modules export `() => css`; the runtime calls what it gets. One style (the
+        // mode-less `$`) is a list; with modes it is `{ $, ios, md }` and the element's mode picks (runtime `styleOf`).
+        let mut by_mode: Vec<(String, Vec<String>)> = Vec::new();
+        for style in styles_of(cmp) {
+            let mut parts = Vec::new();
             for (i, url) in style.urls.iter().enumerate() {
                 let ident = format!("__rs_{}{i}", style.identifier);
                 style_imports.push(format!(
                     "import {ident} from {};",
                     json(&style_import_path(&opts.file, url, cmp, &style.mode))
                 ));
-                style_parts.push(ident);
+                parts.push(ident);
             }
             if let Some(css) = &style.inline {
-                style_parts.push(json(css));
+                parts.push(json(css));
+            }
+            if !parts.is_empty() {
+                by_mode.push((style.mode, parts));
             }
         }
-        // The plugin's style modules export `() => css`; the runtime calls what it gets.
-        let style = if style_parts.is_empty() {
-            "null".to_owned()
-        } else {
-            format!("[{}]", style_parts.join(", "))
+        let style = match by_mode.as_slice() {
+            [] => "null".to_owned(),
+            [(mode, parts)] if mode == "$" => format!("[{}]", parts.join(", ")),
+            _ => format!(
+                "{{ {} }}",
+                by_mode
+                    .iter()
+                    .map(|(mode, parts)| format!("{}: [{}]", json(mode), parts.join(", ")))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
         };
         let delegates = cmp
             .options
@@ -320,23 +350,34 @@ pub fn generate(
             .or_else(|| cmp.options.get("delegatesFocus"))
             .and_then(|v| v.as_bool())
             .unwrap_or(false);
+        // Only what differs from the runtime's defaults is written (`define` fills in the rest).
+        let mut fields = vec![format!("tag: {}", json(&cmp.tag_name))];
+        let flags = (cmp.encapsulation == Encapsulation::Scoped) as u8
+            | ((cmp.encapsulation == Encapsulation::Shadow) as u8) << 1
+            | (delegates as u8) << 2
+            | (!slot as u8) << 3;
+        if flags != 0 {
+            fields.push(format!("flags: {flags}"));
+        }
+        if style != "null" {
+            fields.push(format!("style: {style}"));
+        }
+        if !members.is_empty() {
+            fields.push(format!("members: {{ {} }}", members.join(", ")));
+        }
+        for (key, list) in [("watchers", group(&cmp.watchers)), ("serializers", group(&cmp.serializers)), ("deserializers", group(&cmp.deserializers))] {
+            if !list.is_empty() {
+                fields.push(format!("{key}: {{ {list} }}"));
+            }
+        }
+        if !listeners.is_empty() {
+            fields.push(format!("listeners: [{}]", listeners.join(", ")));
+        }
         // `@Method`s by name, only when there are some: `lazyDefine` shims them on a tag it holds back.
-        let methods = if cmp.methods.is_empty() {
-            String::new()
-        } else {
-            format!(", methods: [{}]", cmp.methods.iter().map(|m| json(&m.name)).collect::<Vec<_>>().join(", "))
-        };
-        defines.push(format!(
-            "__rs_define({name}, {{ tag: {}, scoped: {}, shadow: {}, delegatesFocus: {delegates}, style: {style}, members: {{ {} }}, watchers: {{ {} }}, serializers: {{ {} }}, deserializers: {{ {} }}, listeners: [{}]{methods} }});",
-            json(&cmp.tag_name),
-            cmp.encapsulation == Encapsulation::Scoped,
-            cmp.encapsulation == Encapsulation::Shadow,
-            members.join(", "),
-            group(&cmp.watchers),
-            group(&cmp.serializers),
-            group(&cmp.deserializers),
-            listeners.join(", ")
-        ));
+        if !cmp.methods.is_empty() {
+            fields.push(format!("methods: [{}]", cmp.methods.iter().map(|m| json(&m.name)).collect::<Vec<_>>().join(", ")));
+        }
+        defines.push(format!("__rs_define({name}, {{ {} }});", fields.join(", ")));
     }
 
     // Every JSX tree, wherever it is (render, helper methods, functions in the module).
@@ -406,6 +447,23 @@ fn event_options(d: &Decorator, member: &str, source: &str) -> (String, u8) {
         }
     }
     (name, (cancelable as u8) | ((composed as u8) << 1) | ((bubbles as u8) << 2))
+}
+
+/// Whether JSX inside `class` has a `<slot>` element (what Stencil collects as `htmlTagNames`).
+fn has_slot_jsx(class: &Class) -> bool {
+    #[derive(Default)]
+    struct Find(bool);
+    impl<'a> Visit<'a> for Find {
+        fn visit_jsx_element(&mut self, it: &JSXElement<'a>) {
+            if matches!(&it.opening_element.name, JSXElementName::Identifier(i) if i.name == "slot") {
+                self.0 = true;
+            }
+            oxc::ast_visit::walk::walk_jsx_element(self, it);
+        }
+    }
+    let mut f = Find::default();
+    f.visit_class(class);
+    f.0
 }
 
 /// Every class in the module with the end of the statement it is declared in.
@@ -516,13 +574,22 @@ impl<'s> JsxCompiler<'s> {
     }
 
     fn finish(&mut self, b: Builder, svg: bool) -> String {
-        let host = if b.host.is_empty() {
-            "null".to_owned()
-        } else {
-            format!("[{}]", b.host.join(", "))
+        // The runtime's defaults (`svg` false, no host parts) are left off the call.
+        let tail = match (svg, b.host.is_empty()) {
+            (false, true) => String::new(),
+            (true, true) => ", true".to_owned(),
+            (_, false) => format!(", {svg}, [{}]", b.host.join(", ")),
         };
-        let index = self.templates.len();
-        self.templates.push(format!("{}, [{}], {svg}, {host}", json(&b.html), b.parts.join(", ")));
+        let parts = if b.parts.is_empty() && tail.is_empty() { String::new() } else { format!(", [{}]", b.parts.join(", ")) };
+        // A template identical to an earlier one in the module is that one.
+        let def = format!("{}{parts}{tail}", json(&b.html));
+        let index = match self.templates.iter().position(|t| *t == def) {
+            Some(i) => i,
+            None => {
+                self.templates.push(def);
+                self.templates.len() - 1
+            }
+        };
         let mut values = b.host_values;
         values.extend(b.values);
         match b.key {
@@ -714,6 +781,16 @@ impl<'s> JsxCompiler<'s> {
         if let Some(extra) = self.pending_class.take() {
             b.html.push_str(&format!(" class=\"{extra}\""));
         }
+        // `<textarea>{value}</textarea>`: the children are one text part of the element.
+        let text_value = if TEXT_ONLY.contains(&tag.as_str()) && el.children.iter().any(|c| !matches!(c, JSXChild::Text(_))) {
+            Some(self.text_children(el, &tag)?)
+        } else {
+            None
+        };
+        if let Some(value) = &text_value {
+            b.parts.push(format!("[{mark}, {TEXT}]"));
+            b.values.push(value.clone());
+        }
         if b.parts.len() > before {
             b.html.push_str(" rs");
             b.marks += 1;
@@ -725,16 +802,42 @@ impl<'s> JsxCompiler<'s> {
             }
             return Ok(());
         }
-        if matches!(tag.as_str(), "textarea" | "title" | "style" | "script")
-            && el.children.iter().any(|c| !matches!(c, JSXChild::Text(_)))
-        {
-            return Err(format!("stencilrs runtime: expressions inside <{tag}> are not supported yet"));
+        if tag == "script" && el.children.iter().any(|c| !matches!(c, JSXChild::Text(_))) {
+            return Err("stencilrs runtime: expressions inside <script> are not supported".into());
         }
-        self.children(&el.children, b)?;
+        if text_value.is_none() {
+            self.children(&el.children, b)?;
+        }
         b.html.push_str("</");
         b.html.push_str(&tag);
         b.html.push('>');
         Ok(())
+    }
+
+    /// The children of a text-only element as one value: the expression itself, or an array of
+    /// the texts and expressions when they are mixed (the part joins it, as the vdom's text nodes
+    /// would read).
+    fn text_children(&mut self, el: &JSXElement, tag: &str) -> Result<String, String> {
+        let mut items = Vec::new();
+        let mut dynamic = 0;
+        for c in &el.children {
+            match c {
+                JSXChild::Text(t) => {
+                    let txt = clean_jsx_text(&t.span.source_text(self.source));
+                    if !txt.is_empty() {
+                        items.push(json(&txt.replace("&lt;", "<").replace("&gt;", ">")));
+                    }
+                }
+                JSXChild::ExpressionContainer(c) => {
+                    if let Some(e) = c.expression.as_expression() {
+                        items.push(self.compile_in(e.span(), e)?);
+                        dynamic += 1;
+                    }
+                }
+                _ => return Err(format!("stencilrs runtime: <{tag}> can only hold text and expressions")),
+            }
+        }
+        Ok(if items.len() == 1 && dynamic == 1 { items.remove(0) } else { format!("[{}]", items.join(", ")) })
     }
 
     /// Attributes of `<Host>`: all dynamic, bound to the element itself.

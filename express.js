@@ -23,8 +23,9 @@ import { Worker } from 'node:worker_threads';
 
 import { enableCompileCache, fragmentResult, hydrateHref, pickRenderToString } from './express-hydrate.js';
 import { createIslandPage, earlyHeadParts, IslandError, probedHtmlTag, splitIslands, unwrap, withContext } from './express-islands.js';
-import { bootConfig, bootTag, insertBeforeBodyEnd, normalizeClient } from './islands-manifest.js';
+import { bootConfig, bootTag, preloadHrefs, insertBeforeBodyEnd, normalizeClient } from './islands-manifest.js';
 import { STREAM_MODES, streamPage, streamView } from './express-stream.js';
+import { nonceAttr } from './nonce.js';
 import { createRenderCache } from './render-cache.js';
 import { createShadowStyleStore, externalizeShadowStyles, SHADOW_STYLE_DEFAULTS } from './ssr-shadow-styles.js';
 
@@ -42,23 +43,38 @@ const loadHydrate = async (hydrate) => {
 // annotated for relocation, which an island that is a direct child of such a component has to carry (express-islands.js, `splitIslands`).
 const mayBeScoped = (options) => options.serializeShadowRoot === 'scoped' || options.serializeShadowRoot === false || (options.serializeShadowRoot !== null && typeof options.serializeShadowRoot === 'object');
 
-const SHADOW_STYLE_KEYS = ['base', 'max', 'dir', 'store', 'minUses', 'preload'];
+const SHADOW_STYLE_KEYS = ['base', 'max', 'dir', 'manifest', 'store', 'minUses', 'preload', 'guard'];
 const SHEETS_LOCAL = Symbol.for('stencilrs.shadowStyleSheets');
+const HINTS_LOCAL = Symbol.for('stencilrs.earlyHintModules');
 const PRELOAD_LINKS = 16; // most sheets a `Link` header lists: a header of a few hundred bytes is what proxies accept
 
-/** `shadowStyleLinks: false | true | { base, max, dir, store, minUses, preload }` with the defaults filled in, or null. `preload`: false, 'tags' (true), 'header' or 'both'. */
+/** `shadowStyleLinks: false | true | { base, max, dir, store, minUses, preload, guard }` with the defaults filled in, or null. `preload`: false, 'tags' (true), 'header' or 'both'. */
 const normalizeShadowStyles = (option) => {
-  if (!option) return null;
-  const o = option === true ? {} : option;
+  if (option === false || option === null) return null;
+  // Not given: `{ minUses: 3, guard: true }`, but only while the sheets can be served (`implicit`). The engine cannot mount anything on the app itself
+  // (Express hands a view engine no app), so the links start once `shadowStyles.middleware()` has been asked for; until then pages stay inline.
+  const implicit = option === undefined;
+  const o = option === true || implicit ? (implicit ? { guard: true } : {}) : option;
   if (typeof o !== 'object') throw new TypeError(`stencilEngine: \`shadowStyleLinks\` must be true, false or { ${SHADOW_STYLE_KEYS.join(', ')} }`);
   for (const key of Object.keys(o)) if (!SHADOW_STYLE_KEYS.includes(key)) throw new TypeError(`stencilEngine: unknown \`shadowStyleLinks\` option \`${key}\` (expected ${SHADOW_STYLE_KEYS.join(', ')})`);
-  const { minUses = SHADOW_STYLE_DEFAULTS.minUses, preload = false, store: given, ...storeOptions } = o;
+  const { minUses = SHADOW_STYLE_DEFAULTS.minUses, preload = false, guard = false, store: given, ...storeOptions } = o;
   if (!(Number.isInteger(minUses) && minUses >= 1)) throw new TypeError('stencilEngine: `shadowStyleLinks.minUses` must be a whole number of at least 1');
+  if (typeof guard !== 'boolean') throw new TypeError('stencilEngine: `shadowStyleLinks.guard` must be true or false');
   if (!(preload === false || preload === true || ['tags', 'header', 'both'].includes(preload))) throw new TypeError("stencilEngine: `shadowStyleLinks.preload` must be true, false, 'tags', 'header' or 'both'");
   if (given !== undefined && (typeof given?.add !== 'function' || typeof given?.middleware !== 'function' || typeof given.base !== 'string')) throw new TypeError('stencilEngine: `shadowStyleLinks.store` must come from createShadowStyleStore()');
   if (given !== undefined && Object.keys(storeOptions).length) throw new TypeError(`stencilEngine: \`shadowStyleLinks.${Object.keys(storeOptions)[0]}\` configures the store: pass it to createShadowStyleStore() when you pass a \`store\``);
   const store = given ?? createShadowStyleStore(storeOptions);
-  return { store, minUses, tags: preload === true || preload === 'tags' || preload === 'both', header: preload === 'header' || preload === 'both' };
+  const links = { store, implicit, mounted: !implicit, onMount: null, active: () => links.mounted, minUses, guard, tags: preload === true || preload === 'tags' || preload === 'both', header: preload === 'header' || preload === 'both' };
+  if (implicit) {
+    const middleware = store.middleware;
+    store.middleware = (...args) => {
+      const first = !links.mounted;
+      links.mounted = true;
+      if (first) links.onMount?.(); // pages rendered (and cached) inline before the mount are not served from the render cache any more
+      return middleware.apply(store, args);
+    };
+  }
+  return links;
 };
 
 /**
@@ -79,6 +95,42 @@ const shadowStyleHeaders = (store, links) => (req, res, next) => {
     return send.apply(this, args);
   };
   next();
+};
+
+/**
+ * Express middleware for `earlyHints: true` (docs/shadow-style-links.md, "Early hints"): a `res.render` is sent as usual, and what it linked (shared sheets,
+ * island component modules) is remembered by view name. Later renders of the view first send `103 Early Hints` with those links, so the browser fetches them
+ * while the page renders. Without `res.writeEarlyHints`, or once headers are sent, nothing is sent. At most 16 links, 1000 views.
+ * `options.key(req, name)`: what to key on (default the view name; `null` skips); use it when the same view links different things per request.
+ */
+const earlyHintsMiddleware = (enabled, store, { key = (req, name) => name, max = 1000 } = {}) => {
+  const memory = new Map(); // key -> the Link values of the last render
+  return (req, res, next) => {
+    const render = res.render;
+    if (!enabled || typeof render !== 'function') return next();
+    res.render = function (name, ...args) {
+      res.render = render;
+      const k = typeof name === 'string' ? key(req, name) : null;
+      if (k == null) return render.call(this, name, ...args);
+      const known = memory.get(k);
+      if (known && typeof res.writeEarlyHints === 'function' && !res.headersSent) res.writeEarlyHints({ link: known });
+      const send = res.send;
+      res.send = function (...sent) {
+        res.send = send;
+        const sheets = (res.locals?.[SHEETS_LOCAL] ?? []).map((f) => `<${store.base}${f}>; rel=preload; as=style`);
+        const modules = (res.locals?.[HINTS_LOCAL] ?? []).map((h) => `<${h}>; rel=modulepreload`);
+        const all = [...sheets, ...modules].slice(0, PRELOAD_LINKS);
+        memory.delete(k); // re-inserted below: the least recently rendered view is the first out
+        if (all.length) {
+          memory.set(k, all);
+          if (memory.size > max) memory.delete(memory.keys().next().value);
+        }
+        return send.apply(this, sent);
+      };
+      return render.call(this, name, ...args);
+    };
+    next();
+  };
 };
 
 /** `islands: false | true | { idStride, earlyHead, cache, stream, fallback, onError, client }` with the defaults filled in, or null. `cache`: `false` or the island render cache's config (`true` = its defaults). */
@@ -263,11 +315,11 @@ const createPool = ({ href, size, maxQueue, timeout, compileCache, warm, times }
  * @param [config.warmup] render at startup so the first request is not JIT-cold: a list of views (paths, run through the inner engine with no locals) and HTML strings (starting with `<`), or `{ views, times }` to run the list `times` times (default 1; the JIT needs repeats). Shape them like real traffic. In-process and on every worker; `ready` resolves after it
  * @param [config.renderCache] opt-in cache of rendered pages, in the main thread before a worker is asked: `true` (defaults) or `{ max, maxBytes, ttl }`. Only for pages that are a pure function of the HTML and options; a view opts out with the `stencilCache: false` local
  * @param [config.islands] `true` or `{ idStride, earlyHead, cache }`: views may mark parts of themselves `<stencil-island name>`; each is rendered on its own (in parallel on the pool) and the page is assembled. A view with none renders as without this option. Declarative shadow DOM or scoped rendering (docs/islands.md). `idStride` (default 1000) is how many hydration ids an island may use; `earlyHead` (default false) writes the view's head before the shell has rendered (a streaming responder's start, see `engine.renderIslands`); `cache` (default true) is the config of the per-island render cache, `{ max, maxBytes, ttl }` like `renderCache`, used by islands marked `cache` (`false` ignores the marks)
- * @param [config.shadowStyleLinks] opt-in: `true` or `{ minUses, base, max, dir, store, preload }` (docs/shadow-style-links.md). Declarative shadow DOM pages link each shadow root's styles as one shared, cacheable file per sheet (`<link rel=stylesheet sty-id>`) instead of repeating the `<style>`. `true` is `minUses: 3`: a sheet that starts fewer roots stays inline. Mount `engine.shadowStyles.middleware()` at `engine.shadowStyles.base`
+ * @param [config.shadowStyleLinks] default `{ minUses: 3, guard: true }`, linking once `shadowStyles.middleware()` has been called (until then pages stay inline, with one diagnostic); `false` turns it off. Also `true` (always links) or `{ minUses, base, max, dir, store, preload }` (docs/shadow-style-links.md). Declarative shadow DOM pages link each shadow root's styles as one shared, cacheable file per sheet (`<link rel=stylesheet sty-id>`) instead of repeating the `<style>`. `true` is `minUses: 3`: a sheet that starts fewer roots stays inline. Mount `engine.shadowStyles.middleware()` at `engine.shadowStyles.base`
  * @param [config.renderTimeout] ms a pooled render may take (default 30000, 0 = no limit); past it the worker is replaced and the render fails with `ESTENCIL_TIMEOUT`
  * @returns an Express engine: `app.engine('ext', stencilEngine({ ... }))`, with `ready` (a promise: the app is loaded and warmed up; resolves at once without `warmup` or a pool; rejects when the app cannot load or a warm-up render fails, the engine stays usable after a failed warm-up) and `close()` (stops the workers)
  */
-export const stencilEngine = ({ hydrate, engine, renderOptions = {}, onDiagnostic, workers = 0, maxQueue = 100, renderTimeout = 30_000, compileCache = true, warmup = false, renderCache = false, islands = false, shadowStyleLinks = false } = {}) => {
+export const stencilEngine = ({ hydrate, engine, renderOptions = {}, onDiagnostic, workers = 0, maxQueue = 100, renderTimeout = 30_000, compileCache = true, warmup = false, renderCache = false, islands = false, shadowStyleLinks, earlyHints = false } = {}) => {
   if (hydrate == null) throw new TypeError('stencilEngine: `hydrate` is required');
   const size = workers === 'auto' ? Math.max(1, availableParallelism() - 1) : workers;
   if (!Number.isInteger(size) || size < 0) throw new TypeError("stencilEngine: `workers` must be a non-negative integer or 'auto'");
@@ -277,10 +329,12 @@ export const stencilEngine = ({ hydrate, engine, renderOptions = {}, onDiagnosti
   if (warmup !== false && !(Array.isArray(warmViews) && warmViews.every((w) => typeof w === 'string') && Number.isInteger(warmTimes) && warmTimes >= 1)) throw new TypeError('stencilEngine: `warmup` must be an array of view paths and HTML strings, or { views, times } with a whole `times` of at least 1');
   if (!(typeof compileCache === 'boolean' || typeof compileCache === 'string')) throw new TypeError('stencilEngine: `compileCache` must be a boolean or a directory');
   if (!(renderCache === false || renderCache === true || (renderCache && typeof renderCache === 'object'))) throw new TypeError('stencilEngine: `renderCache` must be true, false or { max, maxBytes, ttl }');
+  if (typeof earlyHints !== 'boolean') throw new TypeError('stencilEngine: `earlyHints` must be true or false');
   const islandsConfig = normalizeIslands(islands);
   // Opt-in (docs/shadow-style-links.md): the per-root <style> of a declarative shadow DOM page becomes a <link> to a shared file in `engine.shadowStyles`.
   const links = normalizeShadowStyles(shadowStyleLinks);
   const shadowStyles = links?.store ?? null;
+  let noticed = false; // implicit links, sheets not mounted: say so once, on the first page that would have linked
   // Before the hydrate app is imported (here or by a worker): the cache serves modules loaded after the call.
   enableCompileCache(compileCache);
   let pool = null;
@@ -338,22 +392,30 @@ export const stencilEngine = ({ hydrate, engine, renderOptions = {}, onDiagnosti
   // shadowStyleLinks: a declarative shadow DOM page, rewritten after its render (and so inside the render cache: a hit costs nothing more).
   // Scoped pages have no shadow roots to rewrite. The result carries the sheets the page links, so a cached page can put back one the store has evicted.
   const linkable = (options) => options.serializeShadowRoot !== 'scoped' && options.serializeShadowRoot !== false;
-  const link = (html, options, state) => externalizeShadowStyles(html, shadowStyles, { preload: links.tags, minUses: links.minUses, seen: state });
+  const link = (html, options, state) => externalizeShadowStyles(html, shadowStyles, { preload: links.tags, minUses: links.minUses, guard: links.guard, seen: state });
   const runPage = links
     ? async (html, options) => {
         const result = await run(html, options);
         if (typeof result?.html !== 'string' || !linkable(options)) return result;
+        if (!links.active()) {
+          if (!noticed && result.html.includes('<template shadowrootmode="')) {
+            noticed = true;
+            warn({ messageText: 'shadow styles stay inline: mount `app.use(engine.shadowStyles.base, engine.shadowStyles.middleware())` to link them as shared files (or pass `shadowStyleLinks: false` to silence this)' });
+          }
+          return result;
+        }
         const linked = link(result.html, options);
         return { ...result, html: linked.html, shadowSheets: linked.sheets };
       }
     : run;
   const cached = renderCache ? createRenderCache(runPage, renderCache) : null;
+  if (links) links.onMount = () => cached?.clear();
   // A whole page (cached or not), with its sheets marked used and noted for the `Link` header.
   const renderPage = async (html, options, useCache, locals) => {
     const result = await (cached ? cached(html, options, { cache: useCache }) : runPage(html, options));
     if (links && result.shadowSheets) {
       for (const s of result.shadowSheets) shadowStyles.add(s.id, s.css); // a hit: marks them recently used, and re-adds one that was evicted
-      if (links.header && locals?._locals) locals._locals[SHEETS_LOCAL] = result.shadowSheets.map((s) => s.file);
+      if ((links.header || earlyHints) && locals?._locals) locals._locals[SHEETS_LOCAL] = result.shadowSheets.map((s) => s.file);
     }
     return result;
   };
@@ -454,6 +516,7 @@ export const stencilEngine = ({ hydrate, engine, renderOptions = {}, onDiagnosti
   const prepare = async (path, locals) => {
     const html = engine ? await fill(path, locals) : await read(path, locals.cache);
     const options = { ...renderOptions, ...locals.stencil };
+    nonceAttr(options.nonce); // a bad CSP nonce fails here, whichever renderer the app uses
     options.fullDocument ??= isDocument(html);
     return { html, options };
   };
@@ -483,10 +546,12 @@ export const stencilEngine = ({ hydrate, engine, renderOptions = {}, onDiagnosti
       if (page) {
         // The assembled page is rewritten as a whole (the uses are counted over all of it); the islands' own renders and their cache hold what Stencil wrote.
         const assembled = await page.html();
-        const linked = links && linkable(options) ? link(assembled, options) : null;
-        if (linked && links.header && locals._locals) locals._locals[SHEETS_LOCAL] = linked.files;
+        const linked = links?.active() && linkable(options) ? link(assembled, options) : null;
+        if (linked && (links.header || earlyHints) && locals._locals) locals._locals[SHEETS_LOCAL] = linked.files;
         const body = linked ? linked.html : assembled;
-        return islandsConfig.client ? insertBeforeBodyEnd(body, await page.bootTag()) : body;
+        if (!islandsConfig.client) return body;
+        if (earlyHints && locals._locals) locals._locals[HINTS_LOCAL] = preloadHrefs(bootConfig(await page.clientManifest(), islandsConfig.client), islandsConfig.client);
+        return insertBeforeBodyEnd(body, await page.bootTag());
       }
     }
     const result = await renderPage(html, options, locals.stencilCache !== false, locals);
@@ -511,14 +576,14 @@ export const stencilEngine = ({ hydrate, engine, renderOptions = {}, onDiagnosti
         return { html: result.html };
       },
     });
-    return links ? linkChunks(chunks) : chunks;
+    return links?.active() ? linkChunks(chunks) : chunks;
   };
 
   // The chunks of an island page, each one rewritten as it goes out. The uses of a sheet are counted over the chunks so far (`minUses`): the first
   // roots stay inline, the ones after the threshold link. A whole page of one chunk (a view without islands) was rewritten by `renderPage`, with `preload` tags.
   async function* linkChunks(chunks) {
     const seen = new Map();
-    for await (const chunk of chunks) yield typeof chunk === 'string' && chunk.includes('<template shadowrootmode="') ? externalizeShadowStyles(chunk, shadowStyles, { minUses: links.minUses, seen }).html : chunk;
+    for await (const chunk of chunks) yield typeof chunk === 'string' && chunk.includes('<template shadowrootmode="') ? externalizeShadowStyles(chunk, shadowStyles, { minUses: links.minUses, guard: links.guard, seen }).html : chunk;
   }
 
   const express = (path, options, callback) => {
@@ -546,6 +611,18 @@ export const stencilEngine = ({ hydrate, engine, renderOptions = {}, onDiagnosti
   express.stream = stream;
   express.shadowStyles = shadowStyles; // the sheets store (`app.use(store.base, store.middleware())`), or null
   express.shadowStyleHeaders = () => shadowStyleHeaders(shadowStyles, links); // middleware: the `Link` header of `preload: 'header' | 'both'`
+  express.earlyHints = (options) => earlyHintsMiddleware(earlyHints, shadowStyles, options); // middleware: `103 Early Hints` from what the last render of a view linked
+  // middleware: a per-request CSP nonce (a string or `(req, res) => string`) for the inline script of resumable renders, as the `stencil.nonce` of `res.render`
+  express.nonce = (nonce) => (req, res, next) => {
+    try {
+      const value = typeof nonce === 'function' ? nonce(req, res) : nonce;
+      nonceAttr(value); // throws on anything that is not base64 or base64url
+      res.locals.stencil = { ...res.locals.stencil, nonce: value };
+      next();
+    } catch (e) {
+      next(e);
+    }
+  };
   express.renderCache = cached; // `.clear()` and `.stats()`, or null
   express.islandCache = islandCache; // the per-island cache: `.clear()` and `.stats()`, or null
   express.close = async () => void (await pool?.close());

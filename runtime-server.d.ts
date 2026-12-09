@@ -21,20 +21,32 @@ export declare function createRenderer(
     /** Write each component's state so components resume without rendering on load (default true). */
     resumable?: boolean;
     /**
-     * Opt-in, deviates from the web platform: do not define (`customElements.define`) the tags whose instances all wait
-     * on a resumed page until an event, a render, a method call (`componentOnReady`, `forceUpdate`, a public method) or
-     * app code connecting a new element needs them. `'wake'` is the recommended mode: mobile load JS on the 500-card page
-     * 23 to 11 ms, the first click +8 ms. `'idle'` defines one held-back tag per idle task: it moves the work and removes
-     * none, so prefer `'wake'`. `:defined` stays false, and `whenDefined` pending, until a tag wakes; a `<style>` in the page
-     * that uses `:defined` makes the server warn once (stylesheets loaded by `<link>` are not checked). Needs `resumable`.
-     * See docs/runtime.md, "Lazy define".
+     * Default `'wake'`: do not define (`customElements.define`) the tags whose instances all wait on a resumed page until an
+     * event, a render, a method call (`componentOnReady`, `forceUpdate`, a public method) or app code connecting a new element
+     * needs them. Deviates from the web platform: mobile load JS on the 500-card page 23 to 11 ms, the first click +8 ms.
+     * `'idle'` defines one held-back tag per idle task: it moves the work and removes none, so prefer `'wake'`. `null` (or
+     * `false`) turns it off: every tag is defined on load, as before 'wake' became the default. While a tag is held back
+     * `:defined` is false and `whenDefined` stays pending; a `<style>` in the page that uses `:defined` makes the server warn once
+     * (stylesheets loaded by `<link>` are not checked). Only affects resumable renders (`resumable: false` writes no `ld`).
+     * Applies to this runtime's renderers only, not to Stencil's hydrate app. See docs/runtime.md, "Lazy define".
      */
-    lazyDefine?: 'wake' | 'idle' | null;
+    lazyDefine?: 'wake' | 'idle' | null | false;
+    /**
+     * Opt-in, off by default: a resumable page writes each host's `s-rs` bare and the state script as an array by host
+     * id, instead of numbering every host and keying the state. The client numbers the hosts in document order itself.
+     * 500-card page: 15.9 to 13.0 KB gzip (-19%). Needs the whole page to be one render, in document order (not for
+     * fragments the client sees out of order, or pages that are split and stitched). See docs/spike-html-weight.md.
+     *
+     * `true` also leaves out the marks of a regular list's entries after the first (a list whose entries are each one element, with
+     * claim numbers that are arithmetic; the client computes them when the list changes): 13.0 to about 8 KB gzip on the 500-card page.
+     * `'ids'` is the ids and the state only. A list that is not regular keeps all its marks.
+     */
+    compactIds?: boolean | 'ids';
     /** `renderer: 'string'`: called with the reason, for each page rendered by the happy-dom renderer instead. */
     onFallback?: (reason: string, html: string) => void;
   },
 ): Promise<
-  ((html: string, options?: { resumable?: boolean; /** Per render, see `lazyDefine` above. */ lazyDefine?: 'wake' | 'idle' | null }) => Promise<string>) & {
+  ((html: string, options?: { resumable?: boolean; /** Per render, see `lazyDefine` above. */ lazyDefine?: 'wake' | 'idle' | null | false; /** Per render, see `compactIds` above. */ compactIds?: boolean | 'ids'; /** A CSP nonce (base64 or base64url only, else a TypeError) for the inline event-queue script of a resumable render. The `rs/state` data block carries none (not executed, so CSP does not apply). Per render: fresh per response. */ nonce?: string }) => Promise<string>) & {
     /** `renderer: 'string'`: how many pages fell back to the happy-dom renderer, and why the last one did. */
     fallbacks?: number;
     lastFallback?: string | null;

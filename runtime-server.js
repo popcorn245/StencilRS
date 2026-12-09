@@ -19,6 +19,8 @@
 import { pathToFileURL } from 'node:url';
 import { resolve } from 'node:path';
 
+import { nonceAttr } from './nonce.js';
+
 // The DOM events a resumable page delegates: a component listening to any other hydrates on load.
 const DELEGATED = new Set(['click', 'dblclick', 'auxclick', 'contextmenu', 'input', 'change', 'beforeinput', 'submit', 'reset', 'keydown', 'keyup', 'keypress', 'pointerdown', 'pointerup', 'pointerover', 'pointerenter', 'pointerleave', 'pointerout', 'mousedown', 'mouseup', 'mouseover', 'mouseenter', 'mouseleave', 'mouseout', 'touchstart', 'touchend', 'focus', 'blur', 'focusin', 'focusout', 'paste', 'copy', 'cut', 'dragstart', 'drop']);
 const VOID = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'source', 'track', 'wbr']);
@@ -89,21 +91,29 @@ function installGlobals(window) {
  * `:not(:defined) { visibility: hidden }` would keep them hidden. Warns once per process (the hybrid renderer
  * runs both renderers) when a <style> in the output uses `:defined`. Stylesheets loaded by <link> aren't read.
  */
+const lazyMode = (v) => {
+  if (v === undefined) return 'wake';
+  if (v === null || v === false) return null;
+  if (v === 'wake' || v === 'idle') return v;
+  throw new TypeError(`stencilrs: lazyDefine must be 'wake', 'idle', null or false, got ${JSON.stringify(v)}`);
+};
 const warnDefined = (html) => {
   const key = Symbol.for('stencilrs.lazyDefine.definedWarned');
   if (globalThis[key] || !html.includes(':defined')) return;
   for (const m of html.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)) {
     if (/:defined\b/.test(m[1])) {
       globalThis[key] = true;
-      console.warn('stencilrs: lazyDefine holds back customElements.define, so `:defined` is false for a tag that has not woken yet: a rule such as `:not(:defined) { visibility: hidden }` would keep those elements hidden. Stylesheets loaded by <link> are not checked (docs/runtime.md, "Lazy define").');
+      console.warn('stencilrs: lazyDefine (the default, \'wake\') holds back customElements.define, so `:defined` is false for a tag that has not woken yet: a rule such as `:not(:defined) { visibility: hidden }` would keep those elements hidden. Pass `lazyDefine: null` to createRenderer (or per render) to turn it off. Stylesheets loaded by <link> are not checked (docs/runtime.md, "Lazy define").');
       return;
     }
   }
 };
 
-async function createDomRenderer(load, { url = 'http://localhost/', settleRounds = 20, resumable = true, lazyDefine = null } = {}, isolate) {
+async function createDomRenderer(load, { url = 'http://localhost/', settleRounds = 20, resumable = true, lazyDefine, compactIds = false } = {}, isolate) {
+  lazyDefine = lazyMode(lazyDefine);
   const { Window } = await import('happy-dom');
-  const window = new Window({ url });
+  // Script evaluation stays explicitly off (happy-dom's default today; pinned so a default change cannot enable it).
+  const window = new Window({ url, settings: { enableJavaScriptEvaluation: false } });
   const uninstallLoad = installGlobals(window);
   globalThis.__RS_SERVER__ = true;
   try {
@@ -114,7 +124,9 @@ async function createDomRenderer(load, { url = 'http://localhost/', settleRounds
 
   const document = window.document;
   let queue = Promise.resolve();
-  const renderPage = async (html, { resumable: resume = resumable, lazyDefine: ld = lazyDefine } = {}) => {
+  const renderPage = async (html, { resumable: resume = resumable, lazyDefine: ld = lazyDefine, compactIds: cid = compactIds, nonce } = {}) => {
+    ld = lazyMode(ld);
+    const nonceText = nonceAttr(nonce);
     // Fresh state per request: no styles or components left from the last one.
     document.body.replaceChildren();
     for (const s of document.head.querySelectorAll('style[sty-id]')) s.remove();
@@ -156,6 +168,7 @@ async function createDomRenderer(load, { url = 'http://localhost/', settleRounds
       if (now) eager.add(host.localName);
       return id;
     };
+    nextId.cid = cid;
     nextId.stateless = () => (state ? stateless : -1);
     let out = '';
     out += serializeKids(document.body.firstChild, ids, nextId, null);
@@ -164,12 +177,12 @@ async function createDomRenderer(load, { url = 'http://localhost/', settleRounds
     // `e`: the events to delegate, for the components that wait.
     if (state) {
       const e = [...types].join(',');
-      out += `<script type="rs/state" e="${e}"${ld ? ` ld="${ld}" lt="${[...seen].filter((t) => !eager.has(t))}"` : ''}>${JSON.stringify(state).replace(/</g, '\\u003c')}</script>`;
+      out += `<script type="rs/state" e="${e}"${ld ? ` ld="${ld}" lt="${[...seen].filter((t) => !eager.has(t))}"` : ''}>${JSON.stringify(cid ? Array.from({ length: next + 1 }, (_, i) => state[i] || 0) : state).replace(/</g, '\\u003c')}</script>`;
       // Interactive before the runtime arrives: this catches those events until it does (which
       // replays them, see `replay` in runtime.js), and says so with an `rsinit` event.
-      if (e) out += `<script>(d=>{const q=[],t="${e}".split(","),f=e=>q.push([e,e.composedPath()]);for(const k of t)d.addEventListener(k,f,!0);d.__rsq={q,off(){for(const k of t)d.removeEventListener(k,f,!0)}};d.dispatchEvent(new Event("rsinit"))})(document)</script>`;
+      if (e) out += `<script${nonceText}>(d=>{const q=[],t="${e}".split(","),f=e=>q.push([e,e.composedPath()]);for(const k of t)d.addEventListener(k,f,!0);d.__rsq={q,off(){for(const k of t)d.removeEventListener(k,f,!0)}};d.dispatchEvent(new Event("rsinit"))})(document)</script>`;
     }
-    if (ld) warnDefined(styles + out);
+    if (ld && state) warnDefined(styles + out);
     return styles + out;
   };
   const render = async (html, opts) => {
@@ -194,11 +207,11 @@ async function createDomRenderer(load, { url = 'http://localhost/', settleRounds
  * render of the default renderer does.
  */
 async function createHybrid(load, options) {
-  const { url, resumable = true, lazyDefine = null, onFallback = null } = options;
+  const { url, resumable = true, lazyDefine, compactIds = false, onFallback = null } = options;
   const { createStringRenderer } = await import('./runtime-string.js');
   let strRender;
   try {
-    strRender = await createStringRenderer(() => load({ renderer: 'string' }), { resumable, lazyDefine, url });
+    strRender = await createStringRenderer(() => load({ renderer: 'string' }), { resumable, lazyDefine, compactIds, url });
   } catch (e) {
     if (e?.code === 'ERR_MODULE_NOT_FOUND' || e?.code === 'ERR_PACKAGE_PATH_NOT_EXPORTED') e.message += `\n[stencilrs] renderer: 'string' needs the server bundle built for it: set stringRenderer: true in stencilrs() and run the SSR build again (docs/runtime.md).`;
     throw e;
@@ -311,8 +324,50 @@ const markData = (node, m) => `^${node.nodeType === 3 ? 't' : ''}${m.n ?? ''}${m
  * marker shows that: its host rendered once, resuming is on, every component in it got a state
  * entry, and its first node is a plain mark in the same parent.
  */
+/**
+ * compactIds: a regular list (every entry is a start text, one element and a marker, and their claims are what the
+ * client can compute from the first entry's) keeps the marks of its first entry only. Entry `i` has start `a + 2i`,
+ * marker `a + 2i + 1` and, on its element, the first element's claims minus `q * i`, `q` being the claims each entry took
+ * (`last` is the list's last claim; entries are built last to first). The string renderer decides the same from its
+ * frames (`elidable` in runtime-string.js); runtime.js's `expandList` writes them back. Returns the entries, 0 when the
+ * list is not regular (nothing is changed).
+ */
+function elideList(out, kids, from, ctx, last) {
+  // The entries' nodes that write something (an entry's empty text range start writes nothing).
+  const at = [];
+  for (let j = from; j < kids.length; j++) if (out[j] !== '') at.push(j);
+  if (at.length % 3 !== 0) return 0;
+  const len = at.length / 3;
+  if (len < 2) return 0;
+  const a = kids[at[0]].__rsn?.[0];
+  const span = last - a + 1;
+  if (!(span % len === 0 && span / len > 2)) return 0;
+  const q = span / len - 2;
+  let x0 = null;
+  for (let i = 0; i < len; i++) {
+    const [js, je, jm] = [at[3 * i], at[3 * i + 1], at[3 * i + 2]];
+    const [S, E, M] = [kids[js], kids[je], kids[jm]];
+    if (S.nodeType !== 3 || S.data !== '' || S.__rsn?.length !== 1 || S.__rsn[0] !== a + 2 * i || S.__rsh !== ctx || S.__lp || !/^<!--\^t\d+-->$/.test(out[js])) return 0;
+    if (M.nodeType !== 8 || M.data !== '' || M.__rsn?.length !== 1 || M.__rsn[0] !== a + 2 * i + 1 || M.__rsh !== ctx || M.__lp || !/^<!--\^\d+-->$/.test(out[jm])) return 0;
+    const x = E.nodeType === 1 && E.__rsh === ctx && !E.__lp && E.__rsn;
+    const off = E.__rnOff;
+    if (!x || !x.length || !off || !out[je].startsWith(' r:n="', off[0])) return 0;
+    if (i === 0) x0 = x;
+    else if (x.length !== x0.length || x.some((v, k) => v !== x0[k] - q * i)) return 0;
+  }
+  for (let i = 1; i < len; i++) {
+    const [js, je, jm] = [at[3 * i], at[3 * i + 1], at[3 * i + 2]];
+    const [b, e] = kids[je].__rnOff;
+    out[js] = '';
+    out[jm] = '';
+    out[je] = out[je].slice(0, b) + out[je].slice(e);
+  }
+  return len;
+}
+
 function serializeKids(first, ids, nextId, ctx) {
   const out = [];
+  const kids = []; // the node of each entry of `out`
   let open = null;
   let count = 0; // nodes the browser will parse from what is written so far
   let prevText = false;
@@ -323,11 +378,15 @@ function serializeKids(first, ids, nextId, ctx) {
       // `~<last claim>:<nodes before the marker>`, so the client steps over them without reading.
       const r = n.__rsr;
       const s = nextId.stateless();
-      if (r && n.__rsh.__rc === 1 && s >= 0 && s === o.s && !o.merged && /^<!--\^t[\d.,]+-->$/.test(out[o.i])) out[o.i] = `${out[o.i].slice(0, -3)}~${r[1]}:${count - o.c}-->`;
+      if (r && n.__rsh.__rc === 1 && s >= 0 && s === o.s && !o.merged && /^<!--\^t[\d.,]+-->$/.test(out[o.i])) {
+        const len = nextId.cid === true ? elideList(out, kids, o.i, ctx, r[1]) : 0;
+        out[o.i] = `${out[o.i].slice(0, -3)}~${r[1]}:${count - o.c - 2 * Math.max(len - 1, 0)}${len ? `*${len}` : ''}-->`;
+      }
       open.delete(n);
     }
     const html = serialize(n, ids, nextId, ctx);
     out.push(html);
+    kids.push(n);
     if (html === '') continue;
     // Count the nodes: a text the parser would merge into the one before it doesn't count.
     const startsText = html[0] !== '<';
@@ -343,7 +402,9 @@ function serialize(node, ids, nextId, ctx) {
     const m = marks(node, ids, ctx);
     const pre = m ? `<!--${markData(node, m)}-->` : '';
     const parent = node.parentNode;
-    return pre + (parent && RAW.has(parent.localName) ? node.data : escText(node.data));
+    if (parent && RAW.has(parent.localName)) return pre + node.data;
+    // The parser drops a newline right after `<textarea>`: one more keeps the text's own.
+    return pre + (node.data.charCodeAt(0) === 10 && parent && parent.localName === 'textarea' ? '\n' : '') + escText(node.data);
   }
   if (node.nodeType === 8) {
     const m = marks(node, ids, ctx);
@@ -356,14 +417,18 @@ function serialize(node, ids, nextId, ctx) {
   for (const a of node.attributes) attrs += a.value === '' ? ` ${a.name}` : ` ${a.name}="${escAttr(a.value)}"`;
   const m = marks(node, ids, ctx);
   if (m) {
-    if (m.n) attrs += ` r:n="${m.n}"`;
+    if (m.n) {
+      const at = 1 + tag.length + attrs.length;
+      attrs += ` r:n="${m.n}"`;
+      node.__rnOff = [at, 1 + tag.length + attrs.length];
+    }
     if (m.l) attrs += ` r:l="${m.l}"${m.h ? ' r:h' : ''}`;
   }
   let inner = '';
   if (isHost(node)) {
     const id = nextId(node);
     ids.set(node, id);
-    attrs += ` s-rs="${id}"${nextId.now ? ' s-rh' : ''}`;
+    attrs += ` s-rs${nextId.cid ? '' : `="${id}"`}${nextId.now ? ' s-rh' : ''}`;
   }
   // The events this element listens to, and the id of the component listening (it may be the
   // element itself, for `<Host onClick>`).

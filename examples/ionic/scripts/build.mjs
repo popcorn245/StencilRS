@@ -1,6 +1,8 @@
 // The builds of Ionic core, all into this folder:
 //   node scripts/build.mjs stencil    migrated/ (Stencil v5.0.0-beta.25)  ->  dist-stencil/
 //   node scripts/build.mjs stencilrs  migrated/ through stencilrs' Vite plugin (vite.config.ts)  ->  dist-stencilrs/
+//   node scripts/build.mjs stencilrs-rt  the same through the plugin's own runtime (IONIC_RUNTIME=stencilrs)  ->  dist-stencilrs-rt/  (IONIC_EXCLUDE=textarea,... drops components)
+//   node scripts/build.mjs stencilrs-rt-lazy  the same with `lazy: true` (IONIC_LAZY=1): one module per tag and a loader as ionic.js  ->  dist-stencilrs-rt-lazy/
 //   node scripts/build.mjs ssr        migrated/ with only the `ssr` output target (stencil.ssr.config.ts)  ->  dist/hydrate-stencil/index.js
 //   node scripts/build.mjs stencil4   stock upstream (Stencil 4.45.4)     ->  dist-stencil4/
 // Each is a cold, uncached `stencil build` of the same component set with the same output targets
@@ -14,13 +16,14 @@ import { root } from './paths.mjs';
 import { copyCore } from './copy-core.mjs';
 
 const target = process.argv[2];
-if (!['stencil', 'stencil4', 'stencilrs', 'ssr'].includes(target)) {
-  console.error('usage: node scripts/build.mjs stencil|stencil4|stencilrs|ssr');
+const vite = target === 'stencilrs' || target === 'stencilrs-rt' || target === 'stencilrs-rt-lazy';
+if (!['stencil', 'stencil4', 'stencilrs', 'stencilrs-rt', 'stencilrs-rt-lazy', 'ssr'].includes(target)) {
+  console.error('usage: node scripts/build.mjs stencil|stencil4|stencilrs|stencilrs-rt|stencilrs-rt-lazy|ssr');
   process.exit(2);
 }
 
 const v5 = target !== 'stencil4';
-const outDir = join(root, { stencil: 'dist-stencil', stencil4: 'dist-stencil4', stencilrs: 'dist-stencilrs', ssr: join('dist', 'hydrate-stencil') }[target]);
+const outDir = join(root, { stencil: 'dist-stencil', stencil4: 'dist-stencil4', stencilrs: 'dist-stencilrs', 'stencilrs-rt': 'dist-stencilrs-rt', 'stencilrs-rt-lazy': 'dist-stencilrs-rt-lazy', ssr: join('dist', 'hydrate-stencil') }[target]);
 let cwd;
 // Each CLI is its JS entry run with node (not the node_modules/.bin shim, a .cmd on Windows that spawn cannot run).
 let bin;
@@ -31,7 +34,7 @@ if (v5) {
     console.error('migrated/ is missing: run `npm run fetch && npm run migrate` first');
     process.exit(1);
   }
-  bin = join(root, 'node_modules', ...(target === 'stencilrs' ? ['vite', 'bin', 'vite.js'] : ['@stencil', 'cli', 'bin', 'stencil.mjs']));
+  bin = join(root, 'node_modules', ...(vite ? ['vite', 'bin', 'vite.js'] : ['@stencil', 'cli', 'bin', 'stencil.mjs']));
   rmSync(join(cwd, 'dist'), { recursive: true, force: true });
 } else {
   const tools = join(root, 'stencil4');
@@ -79,14 +82,14 @@ if (target === 'ssr') {
 mkdirSync(join(root, 'logs'), { recursive: true });
 const log = createWriteStream(join(root, 'logs', `${target}.log`));
 const started = performance.now();
-const child = spawn(process.execPath, [bin, ...(target === 'stencilrs' ? ['build', '--config', join(root, 'vite.config.ts')] : target === 'ssr' ? ['build', '--config', 'stencil.ssr.config.ts'] : ['build'])], { cwd: target === 'stencilrs' ? root : cwd, env: { ...process.env, IONIC_OUT_DIR: outDir, IONIC_SSR_DIR: outDir, FORCE_COLOR: '0' } });
+const child = spawn(process.execPath, [bin, ...(vite ? ['build', '--config', join(root, 'vite.config.ts')] : target === 'ssr' ? ['build', '--config', 'stencil.ssr.config.ts'] : ['build'])], { cwd: vite ? root : cwd, env: { ...process.env, ...(target === 'stencilrs-rt' || target === 'stencilrs-rt-lazy' ? { IONIC_RUNTIME: 'stencilrs' } : {}), ...(target === 'stencilrs-rt-lazy' ? { IONIC_LAZY: '1' } : {}), IONIC_OUT_DIR: outDir, IONIC_SSR_DIR: outDir, FORCE_COLOR: '0' } });
 
 let noisy = false;
 const filter = (chunk) => {
   log.write(chunk);
   for (const line of chunk.toString().split('\n')) {
     // A Sass deprecation is a header line plus an indented source excerpt; drop the whole block.
-    if (target === 'stencilrs') console.log(line);
+    if (vite) console.log(line);
     else if (/^DEPRECATION WARNING|^WARNING: \d+ repetitive deprecation/.test(line)) noisy = true;
     else if (/^\[/.test(line) || /^\s*(Error|SyntaxError)/.test(line)) noisy = false;
     if (!noisy && line.trim() && !/^\s*(Suggestion:|Use color\.mix|More info|Run in verbose)/.test(line)) console.log(line);
@@ -97,10 +100,10 @@ child.stderr.on('data', filter);
 child.on('exit', (code) => {
   log.end();
   const seconds = ((performance.now() - started) / 1000).toFixed(1);
-  console.log(`\n${target}: ${target === "stencilrs" ? "vite build" : "stencil build"} exited ${code} in ${seconds}s (full log: logs/${target}.log)`);
-  if (code === 0 && target === 'stencilrs') {
+  console.log(`\n${target}: ${vite ? "vite build" : "stencil build"} exited ${code} in ${seconds}s (full log: logs/${target}.log)`);
+  if (code === 0 && vite) {
     // vite.config.ts writes css/ itself; `verbose: true` logs how many files stencilrs left to Stencil's compiler.
-    const summary = readFileSync(join(root, 'logs', 'stencilrs.log'), 'utf8').match(/\[stencilrs\] compiled .*/)?.[0] ?? 'no [stencilrs] summary in the log';
+    const summary = readFileSync(join(root, 'logs', `${target}.log`), 'utf8').match(/\[stencilrs\] compiled .*/)?.[0] ?? 'no [stencilrs] summary in the log';
     console.log(`${target}: ${summary.replace("[stencilrs] ", '')} -> ${outDir}`);
   } else if (code === 0 && target === 'ssr') {
     console.log(`${target}: hydrate app -> ${join(outDir, 'index.js')}`);

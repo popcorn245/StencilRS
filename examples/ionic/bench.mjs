@@ -362,7 +362,8 @@ const tsgoJs = () => nodeBin('stencilrs', '.bin/tsgo');
 const tscJs = () => nodeBin('stencilrs', 'typescript/bin/tsc');
 const cliPath = (row) => nodeBin(row, row === 'stencil4' ? '@stencil/core/bin/stencil' : ROWS[row].cli);
 const viteJs = () => nodeBin('stencilrs', 'vite/bin/vite.js');
-const buildEnv = (row) => ({ IONIC_OUT_DIR: outDir(row), IONIC_STENCIL_CACHE: '1' });
+// IONIC_STENCIL_SASS=stock: the Stencil rows use @stencil/sass as upstream does, not the harness's faster plugin (config/stencil-sass.ts).
+const buildEnv = (row) => ({ IONIC_OUT_DIR: outDir(row), IONIC_STENCIL_CACHE: '1', IONIC_STENCIL_SASS: 'stock' });
 const clearCaches = (row) => ROWS[row].caches.forEach((c) => rmSync(c, { recursive: true, force: true }));
 
 /** One build, as the README's `npm run build:*`, minus the console filtering. Returns ms, split and RSS. */

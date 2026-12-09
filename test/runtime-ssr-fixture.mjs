@@ -101,6 +101,48 @@ export class SsrDeco {
   connectedCallback() { log.push('connected'); }
   render() { return <p>{this.label}|{this.hello()}|{this.twin}</p>; }
 }`,
+  'ssr-regular': `import { Component, Prop, State, h } from '@stencil/core';
+@Component({ tag: 'ssr-regular', encapsulation: { type: 'scoped' } })
+export class SsrRegular {
+  @Prop() items = 'a,bb,ccc,dddd';
+  @State() clicks = 0;
+  render() {
+    const items = this.items ? this.items.split(',') : [];
+    return <div>
+      <button class="n" onClick={() => this.clicks++}>{this.clicks}</button>
+      <ul>{items.map((i) => <ssr-badge key={i} count={i.length} />)}</ul>
+    </div>;
+  }
+}`,
+  'ssr-mixed': `import { Component, Prop, h } from '@stencil/core';
+@Component({ tag: 'ssr-mixed', encapsulation: { type: 'scoped' } })
+export class SsrMixed {
+  @Prop() items = 'a,bb,ccc,dddd';
+  render() {
+    return <ul>{this.items.split(',').map((i, n) => (n % 2 ? <li key={i}>{i}</li> : <li key={i}><b>{i}</b><ssr-badge count={n} /></li>))}</ul>;
+  }
+}`,
+  // Light DOM with no <slot>: its children stay where they are (Stencil's hasSlotRelocation is off).
+  'ssr-plain': `import { Component, Prop, h } from '@stencil/core';
+@Component({ tag: 'ssr-plain', encapsulation: { type: 'scoped' }, styles: '.lead{color:red}' })
+export class SsrPlain {
+  @Prop() label = 'L';
+  render() { return <p class="lead">{this.label}</p>; }
+}`,
+  'ssr-bare': `import { Component, Prop, h } from '@stencil/core';
+@Component({ tag: 'ssr-bare' })
+export class SsrBare {
+  @Prop() label = 'L';
+  render() { return <p class="lead">{this.label}</p>; }
+}`,
+  'ssr-nest': `import { Component, Prop, h } from '@stencil/core';
+@Component({ tag: 'ssr-nest', encapsulation: { type: 'scoped' } })
+export class SsrNest {
+  @Prop() rows = 'ab,cd,ef';
+  render() {
+    return <ul>{this.rows.split(',').map((r) => <li key={r}>{r}<ol>{r.split('').map((c, k) => <ssr-badge key={k} count={k} />)}</ol></li>)}</ul>;
+  }
+}`,
 };
 
 /** The fixtures compiled, with the runtime import replaced by `runtime` (a URL or path). */
