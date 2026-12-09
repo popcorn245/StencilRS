@@ -2,19 +2,21 @@
 // target, i.e. Stencil's own hydrate app (`renderToString`). scripts/migrate.mjs copies this next to
 // migrated/stencil.config.ts as stencil.ssr.config.ts; `npm run build:ssr` runs it. Everything else (plugins, bundles,
 // global script) is the migrated config's, so it is never edited here. Own cache folder, as in the standalone config.
-import { win32 } from 'node:path';
 import type { Config } from '@stencil/core';
 import { config as full } from './stencil.config';
 
-// Issue #146, a Stencil 5 bug on Windows: its `@stencil/core/app-globals` module imports the global script
-// (src/global/ionic-global.ts) by a forward-slash absolute path, `J:/…/ionic-global.ts`, while the components' relative
-// imports of the same file resolve to `J:\…\ionic-global.ts`. The bundler keeps both as separate modules, so
-// `initialize()` sets the Ionic mode on a copy no component reads, and they render class="undefined". Giving an absolute
-// forward-slash Windows path its backslash form makes it one module again. No-op off Windows.
+// Issue #146, a Stencil 5 bug on Windows: the global script (src/global/ionic-global.ts) is reached under two ids, one with
+// forward slashes (`J:/…/ionic-global.ts`) and one with backslashes (`J:\…\ionic-global.ts`). The bundler keeps both as
+// separate modules, so `initialize()` sets the Ionic mode on a copy no component reads, and they render class="undefined".
+// Since 5.0.0-rc.19 the components' relative imports resolve to the forward-slash form (before, the backslash form) and
+// only absolute or aliased imports (`@stencil/core/app-globals`, `@global/ionic-global`) can come back with backslashes,
+// so those are given the forward-slash form: one module again. No-op off Windows.
 const windowsAbsoluteIds = {
   name: 'stencilrs-windows-absolute-ids',
-  resolveId(source: string) {
-    return process.platform === 'win32' && /^[A-Za-z]:\//.test(source) ? win32.normalize(source) : null;
+  async resolveId(this: any, source: string, importer: string | undefined, options: any) {
+    if (process.platform !== 'win32' || source.startsWith('.') || source.startsWith('\0')) return null;
+    const resolved = await this.resolve(source, importer, { ...options, skipSelf: true });
+    return resolved && /^[A-Za-z]:\\/.test(resolved.id) ? { ...resolved, id: resolved.id.replace(/\\/g, '/') } : resolved;
   },
 };
 

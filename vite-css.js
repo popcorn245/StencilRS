@@ -529,6 +529,7 @@ export function createCssPipeline(options = {}) {
     const minify = minifyOption ?? (isDev ? false : 'whitespace');
     return sha('css', OWN_KEY(), versions, ext, toRel(file), source, tag, encapsulation, mode, isDev, minify, JSON.stringify(targetsOption), ext === 'scss' || ext === 'sass' ? sassOptionsKey : '');
   };
+  let madeDir = null;
   const load = async function load(id, isDev) {
     const { file } = parseStencilCssId(id);
     const source = existsSync(file) ? readSource(file) : null;
@@ -552,7 +553,11 @@ export function createCssPipeline(options = {}) {
       finalMemo.set(key, { out, depHashes });
       if (finalDir) {
         try {
-          mkdirSync(finalDir, { recursive: true });
+          // Once per cache folder, not once per sheet written.
+          if (madeDir !== finalDir) {
+            mkdirSync(finalDir, { recursive: true });
+            madeDir = finalDir;
+          }
           const tmp = join(finalDir, `${key}.${process.pid}.tmp`);
           writeFileSync(tmp, JSON.stringify({ code: out.code, deps: out.deps.map(toRel), depHashes }));
           renameSync(tmp, join(finalDir, `${key}.json`));
