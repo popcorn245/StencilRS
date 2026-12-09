@@ -31,6 +31,8 @@ const CASES = [
   ['@stencil/store value read in render (each renders)', 'bench-store-cell', `String(++window.benchStore.n)`, ['stencil', 'stencilrs']],
   ['Stencil signal in template, 1 write', 'bench-live-cell', `String(++window.benchTick.value)`, ['stencil', 'stencilrs']],
   ['Stencil signal in template, 10 writes', 'bench-live-cell', `(() => { for (let i = 0; i < 10; i++) window.benchTick.value++; return String(window.benchTick.value); })()`, ['stencil', 'stencilrs']],
+  ['Stencil signal in template, 1 write, avg of 20 in a row', 'bench-live-cell', `String(++window.benchTick.value)`, ['stencil', 'stencilrs'], 20],
+  ['TC39 signal in template, 1 write, avg of 20 in a row', 'bench-tc39-cell', `(() => { const s = window.benchTc39; s.set(s.get() + 1); return String(s.get()); })()`, ['stencilrs'], 20],
   ['TC39 signal in template, 1 write', 'bench-tc39-cell', `(() => { const s = window.benchTc39; s.set(s.get() + 1); return String(s.get()); })()`, ['stencilrs']],
   ['TC39 signal in template, 10 writes', 'bench-tc39-cell', `(() => { const s = window.benchTc39; for (let i = 0; i < 10; i++) s.set(s.get() + 1); return String(s.get()); })()`, ['stencilrs']],
   ['TC39 store read in tracked render() (each renders)', 'bench-tracked-cell', `(() => { const s = window.benchTracked; s.set(s.get() + 1); return String(s.get()); })()`, ['stencilrs']],
@@ -64,27 +66,31 @@ async function fill(page, tag) {
   }, tag);
 }
 
-async function change(page, write) {
-  return page.evaluate(async (write) => {
+async function change(page, write, times = 1) {
+  return page.evaluate(async ([write, times]) => {
+   let total = 0;
+   for (let k = 0; k < times; k++) {
     const host = document.getElementById('cells');
     const shown = () => host.lastElementChild.shadowRoot.querySelector('b').textContent;
     const t = performance.now();
     const want = eval(write);
-    if (shown() !== want) await Promise.resolve();
+    // Microtasks first, so an update on one is not charged a timer's latency (both runtimes alike).
+    for (let i = 0; i < 20 && shown() !== want; i++) await Promise.resolve();
     const deadline = t + 2000;
     while (shown() !== want) {
       if (performance.now() > deadline) throw new Error(`no update: shows ${shown()}, want ${want}`);
       await new Promise((r) => setTimeout(r, 0));
     }
-    const wall = performance.now() - t;
+    total += performance.now() - t;
     const first = host.firstElementChild.shadowRoot.querySelector('b').textContent;
     if (first !== want) throw new Error(`first cell shows ${first}, want ${want}`);
-    return wall;
-  }, write);
+   }
+   return total / times;
+  }, [write, times]);
 }
 
 const results = {};
-for (const [name, tag, write, rts] of CASES) {
+for (const [name, tag, write, rts, times = 1] of CASES) {
   for (const rt of rts) (results[name] ??= {})[rt] = { wall: [], cold: [], create: [] };
   for (let i = 0; i < RUNS; i++) {
     for (const rt of rts) { // runtimes interleaved run by run
@@ -97,9 +103,9 @@ for (const [name, tag, write, rts] of CASES) {
         await page.reload();
         await page.waitForFunction(() => customElements.get('bench-cell'));
         r.create.push(await fill(page, tag));
-        r.cold.push(await change(page, write)); // first change on this page
+        r.cold.push(await change(page, write)); // first change on this page (always one write)
         for (let w = 0; w < 5; w++) await change(page, write); // warm-up
-        r.wall.push(await change(page, write)); // warm
+        r.wall.push(await change(page, write, times)); // warm
       } catch (e) { r.error = e.message.split('\n')[0]; }
     }
   }

@@ -241,11 +241,72 @@ const subscribes = (v) => typeof v.peek === 'function' && typeof v.subscribe ===
 const isSignal = (v) => subscribes(v) || (sig !== null && sig.is(v));
 const follow = (p) => {
   const s = p.$s;
+  if (!subscribes(s)) return sig.watch(s, (v) => put(p, v, typeof v === 'string' || typeof v === 'number' ? String(v) : null));
   const apply = (v) => p.set(v);
-  if (!subscribes(s)) return sig.watch(s, apply);
   // On the server a render happens once: nothing to watch, nothing to leak per request.
   if (SERVER) return apply(s.peek()), null;
-  return s.subscribe(apply);
+  return join(s, p);
+};
+// A signal's new value into a part. Text is the common case: `t` is the value as text (made once
+// per write by the caller, or null), written straight to a hole already showing text (NodePart) or
+// to a text-only element's text (TextPart, no `defer`). Anything else goes through `set`.
+const put = (p, v, t) => {
+  if (t !== null && p.text && !p.defer && (p instanceof NodePart || p instanceof TextPart)) {
+    if (p instanceof NodePart) {
+      if (p.v !== v) (p.v = v), p.text.data !== t && (p.text.data = t);
+    } else if (p.s !== t) (p.s = t), (p.text.data = t);
+  } else p.set(v);
+};
+// Stencil signals: one subscription per source signal, however many parts show it, fanned out to
+// its parts, synchronously on each write (Stencil's own semantic; `batch()` groups them).
+// Preact makes an effect per `subscribe`, which was the cost of a thousand cells on one signal.
+const fan = new Map();
+const join = (s, p) => {
+  let e = fan.get(s);
+  if (!e) {
+    e = { parts: [], n: 0, firing: false, holes: false, off: null };
+    const run = (v) => {
+      e.firing = true;
+      const a = e.parts;
+      // Text is the common case: made once here, and written straight to each text node.
+      const t = typeof v === 'string' || typeof v === 'number' ? String(v) : null;
+      try {
+        for (let i = 0; i < a.length; i++) {
+          const p = a[i];
+          if (p !== null) put(p, v, t);
+        }
+      } finally {
+        // A part that throws (as a subscriber's effect would) still leaves the list consistent.
+        e.firing = false;
+      }
+      if (e.holes) {
+        e.holes = false;
+        let j = 0;
+        for (let i = 0; i < a.length; i++) if (a[i] !== null) (a[j] = a[i]).$i = j++;
+        a.length = j;
+      }
+    };
+    fan.set(s, e);
+    e.off = s.subscribe(run); // runs now, with no parts yet
+  }
+  p.$i = e.parts.push(p) - 1;
+  e.n++;
+  p.set(s.peek());
+  return () => {
+    if (p.$i < 0) return;
+    const a = e.parts;
+    if (e.firing) (a[p.$i] = null), (e.holes = true);
+    else {
+      // Swap with the last: order among a signal's parts doesn't matter.
+      const last = a.pop();
+      if (last !== p) (a[p.$i] = last).$i = p.$i;
+    }
+    p.$i = -1;
+    if (--e.n === 0) {
+      fan.delete(s);
+      e.off();
+    }
+  };
 };
 const bind = (p, v, host) => {
   if (v !== null && typeof v === 'object' && isSignal(v)) {

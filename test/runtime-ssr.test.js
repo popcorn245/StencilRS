@@ -569,9 +569,10 @@ test('a signal passed to the template follows it: server value, then bound on lo
         const p = document.querySelector('ssr-live p');
         return { text: p.textContent, cls: p.className, same: p === window.before, watchers: globalThis.__ssrLive.watchers };
       });
-    assert.deepEqual(await state(), { text: 'on', cls: 'on', same: true, watchers: 2 });
+    // One subscription for the signal, however many parts show it (the text and the class).
+    assert.deepEqual(await state(), { text: 'on', cls: 'on', same: true, watchers: 1 });
     await page.evaluate(() => (globalThis.__ssrLive.value = 'off'));
-    assert.deepEqual(await state(), { text: 'off', cls: 'off', same: true, watchers: 2 });
+    assert.deepEqual(await state(), { text: 'off', cls: 'off', same: true, watchers: 1 });
     // Removed from the page, it lets go of the signal.
     await page.evaluate(() => document.querySelector('ssr-live').remove());
     assert.equal((await page.evaluate(() => globalThis.__ssrLive.watchers)), 0);

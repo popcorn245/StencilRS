@@ -2,7 +2,7 @@ import { Component, Prop } from '@stencil/core';
 import { hits, parity, rows } from '../../shared/bound-store';
 
 /**
- * Experimental, stencilrs runtime only: signals passed to the template as they are (`{hits}`,
+ * stencilrs runtime only: signals passed to the template as they are (`{hits}`,
  * not `{hits.get()}`). Each one updates its own text or attribute; the component doesn't render.
  */
 @Component({

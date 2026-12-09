@@ -1,4 +1,4 @@
-// Experimental: TC39 Signals (Stage 1) for Stencil components. See signals.js.
+// TC39 Signals (following the Stage 1 proposal) for Stencil components. See signals.js.
 import { Signal as TC39 } from 'signal-polyfill';
 
 export { TC39 as Signals };

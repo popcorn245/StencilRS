@@ -1,5 +1,5 @@
-// Experimental: `@Signal()` and `@Computed()` for Stencil components, on TC39 Signals
-// (https://github.com/tc39/proposal-signals, Stage 1) through `signal-polyfill` (shipped with stencilrs).
+// `@Signal()` and `@Computed()` for Stencil components, on TC39 Signals
+// (https://github.com/tc39/proposal-signals, Stage 1, which this follows) through `signal-polyfill` (shipped with stencilrs).
 // Enable it with `stencilrs({ signals: true })` in your Vite config: no separate install.
 //
 //   import { Signal, Computed } from '@popcorn245/stencilrs/signals';
@@ -27,24 +27,36 @@ export const signal = (value, options) => new TC39.State(value, options);
 export const computed = (fn, options) => new TC39.Computed(fn, options);
 
 // The stencilrs runtime binds a signal passed as a part's value (`{count}`) to that part: see
-// "Signals bound to parts" in runtime.js. One watcher serves every binding; each is a Computed
-// that reads the signal and applies its value, re-run on a microtask after the signal changes.
+// "Signals bound to parts" in runtime.js. Bindings are grouped per source signal: one Computed
+// reads the signal and hands its value to every part bound to it, so a write costs one
+// computed run plus one cheap call per part, not a computed per part. One watcher serves every
+// group and flushes on a microtask, so several writes make one DOM update.
 let flushing = false;
+const flush = () => {
+  flushing = false;
+  for (const c of bindings.getPending()) {
+    try {
+      c.get();
+    } catch (e) {
+      console.error(e);
+    }
+  }
+  bindings.watch();
+};
 const bindings = new TC39.subtle.Watcher(() => {
   if (flushing) return;
   flushing = true;
-  queueMicrotask(() => {
-    flushing = false;
-    for (const c of bindings.getPending()) {
-      try {
-        c.get();
-      } catch (e) {
-        console.error(e);
-      }
-    }
-    bindings.watch();
-  });
+  queueMicrotask(flush);
 });
+/** signal → { fns: Set of apply callbacks, c: the Computed the watcher holds } (gone when empty) */
+const groups = new Map();
+const run = (fn, v) => {
+  try {
+    fn(v);
+  } catch (e) {
+    console.error(e);
+  }
+};
 const parts = {
   is: (v) => v instanceof TC39.State || v instanceof TC39.Computed,
   /** Applies the signal's value now and after each change; returns how to stop. */
@@ -54,14 +66,44 @@ const parts = {
       apply(signal.get());
       return () => {};
     }
-    // Only the signal is tracked: what applying it reads (a child component rendering, say) is not.
-    const c = new TC39.Computed(() => {
-      const v = signal.get();
-      TC39.subtle.untrack(() => apply(v));
-    });
-    c.get();
-    bindings.watch(c);
-    return () => bindings.unwatch(c);
+    let g = groups.get(signal);
+    if (g) {
+      // The group already holds the current value: apply it to the newcomer alone. Only the
+      // signal is tracked, never what applying it reads (a child component rendering, say).
+      let v, failed;
+      try {
+        v = signal.get();
+      } catch (e) {
+        failed = e;
+      }
+      g.fns.add(apply);
+      if (failed) console.error(failed);
+      else TC39.subtle.untrack(() => run(apply, v));
+    } else {
+      const fns = new Set([apply]);
+      g = {
+        fns,
+        c: new TC39.Computed(() => {
+          const v = signal.get();
+          TC39.subtle.untrack(() => {
+            for (const fn of fns) run(fn, v);
+          });
+        }),
+      };
+      groups.set(signal, g);
+      try {
+        g.c.get();
+      } catch (e) {
+        console.error(e);
+      }
+      bindings.watch(g.c);
+    }
+    return () => {
+      const h = groups.get(signal);
+      if (!h || !h.fns.delete(apply) || h.fns.size) return;
+      groups.delete(signal);
+      bindings.unwatch(h.c);
+    };
   },
 };
 // Whichever of the two modules loads first, the runtime gets it.
