@@ -258,6 +258,27 @@ about aliases all at once and stopped compiling the compiler's metadata literal 
 events and form submit is the same) and `npm --prefix examples/ui-kit run check:fold-flags` (the 56 component-derived flags of the ui-kit's 136
 components against the ones `stencil build` writes into `collection-manifest.json`) guard it.
 
+## Sharing `Intl` formatters (`intlCache`)
+
+Building an `Intl.DateTimeFormat` (or any `Intl` formatter) looks up locale data and generates patterns; formatting with an existing one is cheap. Code that builds one per use
+(Ionic's `ion-datetime` does, once per calendar cell) spends most of its time there. With `intlCache` (default `true`) the plugin rewrites, in the project's own modules (not `node_modules`),
+`new Intl.X(locales, options)` for `DateTimeFormat`, `NumberFormat`, `Collator`, `PluralRules`, `RelativeTimeFormat`, `ListFormat`, `DisplayNames` and `Segmenter` into a call to a small shared
+module (`intl-cache.js`, also exported as `@popcorn245/stencilrs/intl`) that returns one formatter per constructor, locales and options.
+
+```js
+stencilrs({ intlCache: false }); // off: every `new Intl.X(...)` builds a new formatter, as written
+```
+
+It runs after Vite's TypeScript transform, so plain `.ts` helper modules are covered. What it leaves alone: modules that declare or import a binding named `Intl`, calls without `new`,
+spread arguments, more than two arguments, `Intl` reached any other way (`globalThis.Intl.X`, `Intl['X']`), and `mode: 'spec-page'` (Vitest) builds.
+
+A formatter is shared only when the key is exact: `locales` is `undefined`, a string or an array of strings, and `options` is `undefined` or a plain object whose own values are all strings,
+numbers (finite), booleans or `undefined`. Getters, nested objects, `Date` or `Temporal` values and `Intl.Locale` objects build a fresh formatter as before. Each constructor keeps at most 256
+formatters (least recently used goes first), and a call that throws caches nothing.
+
+What can be observed: two calls with equal arguments return the same object (`a === b`), and a formatter built without a `timeZone` keeps the time zone that was current when it was first built.
+Code that mutates a formatter or compares identities would see that; turn the option off for it.
+
 ## Folders the dev server does not watch (`watchIgnore`)
 
 Vite's file watcher (chokidar) opens one `fs.watch` per file under the project root, about 0.9 ms

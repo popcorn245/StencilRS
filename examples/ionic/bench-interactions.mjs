@@ -80,6 +80,13 @@ const SCENARIOS = {
     script: `go.onclick = () => { const t = document.createElement('template'); t.innerHTML = Array.from({ length: ${APPEND} }, (_, i) => '<ion-item><ion-label>New ' + i + '</ion-label><ion-note slot="end">n</ion-note></ion-item>').join(''); l.append(t.content); };`,
     steps: [{ name: 'append', target: '#go', evt: 'click', settle: 1200 }, { name: 'append-again', target: '#go', evt: 'click', settle: 1200 }],
   },
+  // paint is the time from the click to the first frame with the calendar's days in it (`ready`), not to the next frame
+  'datetime-mount': {
+    body: `<button id="go">mount</button><div id="host"></div>`,
+    script: `go.onclick = (e) => { const t0 = e.timeStamp; const dt = document.createElement('ion-datetime'); dt.presentation = 'date'; dt.value = '2026-12-07'; host.append(dt);
+      const wait = () => dt.shadowRoot?.querySelector('.calendar-day') ? requestAnimationFrame(() => { const c = new MessageChannel(); c.port1.onmessage = () => { window.__ready = performance.now() - t0; }; c.port2.postMessage(0); }) : requestAnimationFrame(wait); wait(); };`,
+    steps: [{ name: 'mount', target: '#go', evt: 'click', ready: true, settle: 1500 }],
+  },
   datetime: {
     body: `<ion-datetime presentation="date" value="2026-12-07"></ion-datetime>`,
     steps: [{ name: 'next-month', target: 'ion-datetime .calendar-next-prev ion-button:last-child', evt: 'click', settle: 1000 }],
@@ -164,7 +171,7 @@ async function runOnce(build, name, profile) {
     const pt = step.target ? await point(page, step.target) : null;
     if (step.focus) await page.locator(step.focus).first().focus();
     await page.waitForTimeout(150);
-    await page.evaluate((t) => { __ev.length = 0; __lt.length = 0; __arm(t); }, step.evt);
+    await page.evaluate((t) => { __ev.length = 0; __lt.length = 0; window.__ready = null; __arm(t); }, step.evt);
     await cdp.send('Emulation.setCPUThrottlingRate', { rate: CPU });
     if (profile) { await cdp.send('Profiler.enable'); await cdp.send('Profiler.setSamplingInterval', { interval: 100 }); await cdp.send('Profiler.start'); }
     if (TRACE) await browser.startTracing(page, { categories: ['devtools.timeline', 'disabled-by-default-devtools.timeline'] });
@@ -175,7 +182,7 @@ async function runOnce(build, name, profile) {
     const trace = TRACE ? JSON.parse((await browser.stopTracing()).toString()) : null;
     const prof = profile ? (await cdp.send('Profiler.stop')).profile : null;
     await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
-    const d = await page.evaluate(() => ({ paint: __paint, ev: [...__ev], lt: [...__lt] }));
+    const d = await page.evaluate((ready) => ({ paint: ready ? window.__ready : __paint, ev: [...__ev], lt: [...__lt] }), !!step.ready);
     const ms = (k) => (m1[k] - m0[k]) * 1000;
     out[step.name] = {
       paint: d.paint, eventTiming: d.ev.length ? Math.max(...d.ev) : 0, script: ms('ScriptDuration'), task: ms('TaskDuration'), style: ms('RecalcStyleDuration'), layout: ms('LayoutDuration'),
