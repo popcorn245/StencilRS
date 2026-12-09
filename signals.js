@@ -48,7 +48,11 @@ const bindings = new TC39.subtle.Watcher(() => {
   flushing = true;
   queueMicrotask(flush);
 });
-/** signal → { fns: Set of apply callbacks, c: the Computed the watcher holds } (gone when empty) */
+/**
+ * signal → { fn: the one apply callback (fns null), or fns: Set of them (fn null), c: the Computed
+ * the watcher holds, v: the value being delivered } (gone when empty). A signal of its own is the
+ * common case and gets no Set: it is made when a second part joins, dropped when back to one.
+ */
 const groups = new Map();
 const run = (fn, v) => {
   try {
@@ -76,20 +80,22 @@ const parts = {
       } catch (e) {
         failed = e;
       }
-      g.fns.add(apply);
+      if (g.fns) g.fns.add(apply);
+      else (g.fns = new Set([g.fn, apply])), (g.fn = null);
       if (failed) console.error(failed);
       else TC39.subtle.untrack(() => run(apply, v));
     } else {
-      const fns = new Set([apply]);
-      g = {
-        fns,
-        c: new TC39.Computed(() => {
-          const v = signal.get();
-          TC39.subtle.untrack(() => {
-            for (const fn of fns) run(fn, v);
-          });
-        }),
+      g = { fn: apply, fns: null, c: null, v: undefined };
+      const deliver = () => {
+        const v = g.v;
+        const fns = g.fns;
+        if (fns === null) run(g.fn, v);
+        else for (const fn of fns) run(fn, v);
       };
+      g.c = new TC39.Computed(() => {
+        g.v = signal.get();
+        TC39.subtle.untrack(deliver);
+      });
       groups.set(signal, g);
       try {
         g.c.get();
@@ -100,7 +106,19 @@ const parts = {
     }
     return () => {
       const h = groups.get(signal);
-      if (!h || !h.fns.delete(apply) || h.fns.size) return;
+      if (!h) return;
+      if (h.fns === null) {
+        if (h.fn !== apply) return;
+        h.fn = null;
+      } else {
+        if (!h.fns.delete(apply)) return;
+        if (h.fns.size > 1) return;
+        if (h.fns.size === 1) {
+          [h.fn] = h.fns;
+          h.fns = null;
+          return;
+        }
+      }
       groups.delete(signal);
       bindings.unwatch(h.c);
     };
