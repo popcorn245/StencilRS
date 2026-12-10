@@ -132,7 +132,7 @@ else globalThis.__RS_SIGNALS__ = parts;
 const TRK = Symbol('stencilrs.signals');
 const PATCHED = Symbol.for('stencilrs.signals.patched');
 // The stencilrs runtime's elements schedule themselves; Stencil's go through its forceUpdate.
-const rerender = (inst) => (inst.__schedule ? inst.__schedule() : forceUpdate(inst));
+const rerender = (inst) => (inst.__rerender ? inst.__rerender() : inst.__schedule ? inst.__schedule() : forceUpdate(inst));
 /** field / getter name → the instance slot holding its Signal.State / Signal.Computed */
 const stateKeys = new Map();
 const computedKeys = new Map();
@@ -181,15 +181,15 @@ const shared = new TC39.subtle.Watcher(() => {
   queueMicrotask(flushPending);
 });
 
-const renderOf = (t, render) =>
-  t.comp ||
-  (t.comp = Object.assign(
-    new TC39.Computed(() => {
-      t.tick.get(); // every render pulls a fresh vnode tree, whatever else changed (props, @State)
-      return render.call(t.inst);
-    }),
-    { [TRK]: t },
-  ));
+const renderOf = (t, render) => {
+  if (t.comp) return t.comp;
+  const c = new TC39.Computed(() => {
+    t.tick.get(); // every render pulls a fresh vnode tree, whatever else changed (props, @State)
+    return render.call(t.inst);
+  });
+  c[TRK] = t;
+  return (t.comp = c);
+};
 
 /**
  * The TC39 `Signal.State` behind a `@Signal()` field (or the `Signal.Computed` behind a
