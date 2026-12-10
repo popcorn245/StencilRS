@@ -1,7 +1,7 @@
 // The stylesheet output cache (vite-css.js): a build in which every stylesheet hits loads neither Sass nor lightningcss,
 // keys are root-relative (a moved checkout still hits), and a changed input recompiles.
 import assert from 'node:assert/strict';
-import { cpSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, test } from 'node:test';
@@ -113,4 +113,43 @@ test('stylesheet cache: cache false and a transform function never read or write
   } finally {
     process.chdir(cwd);
   }
+});
+
+const cacheOf = (dir, name) => join(dir, 'node_modules', '.cache', 'stencilrs', name);
+const age = (dir, files, seconds) => {
+  const t = Date.now() / 1000 - 3600 + seconds;
+  for (const f of files) utimesSync(join(dir, 'src', f), t, t);
+};
+
+test('stylesheet cache: each cache is one file (index.json), not one file per stylesheet', () => {
+  const dir = makeProject('p5');
+  run(dir);
+  for (const name of ['sass', 'css']) assert.deepEqual(readdirSync(cacheOf(dir, name)), ['index.json'], name);
+  const css = JSON.parse(readFileSync(join(cacheOf(dir, 'css'), 'index.json'), 'utf8'));
+  assert.equal(Object.keys(css.entries).length, 2, 'both sheets are in it');
+  assert.deepEqual(run(dir).seen, [], 'and a warm build reads them back');
+});
+
+test('stylesheet cache: a dependency is trusted by its (mtime, size) stamp across processes, and a change of either is seen', () => {
+  const dir = makeProject('p6');
+  const files = ['_vars.scss', 'a.scss', 'b.css'];
+  age(dir, files, 0); // old enough that its stamp is recorded (a file modified within 2 s is always hashed again)
+  const cold = run(dir);
+  const stamps = JSON.parse(readFileSync(join(cacheOf(dir, 'stamps'), 'index.json'), 'utf8')).entries;
+  assert.deepEqual(Object.keys(stamps), ['src/_vars.scss'], 'the Sass partial is stamped');
+  assert.deepEqual(run(dir).seen, [], 'a warm build hits');
+  // Same size, other content, other mtime: the stamp differs, so the partial is hashed and the sheet recompiles.
+  writeFileSync(join(dir, 'src', '_vars.scss'), '$c: blue;'.replace('blue', 'lime'));
+  age(dir, ['_vars.scss'], 5);
+  const edited = run(dir);
+  assert.ok(edited.seen.includes('sass'), 'recompiled');
+  assert.match(edited.out[0], /color:\s*(?:lime|#0f0)/);
+  assert.equal(edited.out[2], cold.out[2], 'the plain sheet still hits');
+  // Same mtime, other size: seen too.
+  writeFileSync(join(dir, 'src', '_vars.scss'), '$c: limegreen;');
+  age(dir, ['_vars.scss'], 5);
+  assert.ok(run(dir).seen.includes('sass'));
+  // Touched without a change: the stamp differs but the content hash is the same, so the entry still hits.
+  age(dir, ['_vars.scss'], 9);
+  assert.deepEqual(run(dir).seen, []);
 });
