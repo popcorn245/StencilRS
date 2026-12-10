@@ -187,9 +187,16 @@ const REF = new Proxy(
 const tags = new Map(); // tag -> class
 const cssText = (style) => (Array.isArray(style) ? style.map(cssText).join('') : typeof style === 'function' ? style() : style) || '';
 // Written as is, so the renderer's placeholder characters (U+0001..U+0008) cannot be in it.
+// Whether `:defined` can be in a <style> of the output (see `warnDefined`): a style's CSS has it, or a template has a <style>.
+let MAYBE_DEFINED = false;
+const cssChecked = new Set();
 const cssOf = (style) => {
   const css = cssText(style);
-  if (/[\u0000-\u0008]/.test(css)) fallback('a control character in a style');
+  if (!cssChecked.has(css)) {
+    if (/[\u0000-\u0008]/.test(css)) fallback('a control character in a style');
+    if (css.includes(':defined')) MAYBE_DEFINED = true;
+    cssChecked.add(css);
+  }
   return css;
 };
 
@@ -393,6 +400,7 @@ const parse = (html) => {
       i = j;
       if (inSvg ? selfClose : VOID.has(tag)) continue;
       if (tag === 'style') {
+        MAYBE_DEFINED = true;
         const close = html.indexOf('</style', j);
         if (close < 0) fallback('an unclosed <style>');
         if (close > j) el.kids.push({ t: 't', data: html.slice(j, close), raw: true });
@@ -683,6 +691,7 @@ const styleOp = (ops, v) => {
 /** A template instance: what `instantiate` and `update` of runtime.js make. */
 class Frame {
   constructor(s, H, base) {
+    this.$k = 1;
     this.s = s;
     this.H = H;
     this.base = base;
@@ -698,6 +707,7 @@ class Frame {
 /** A keyed list (`setList`): the claims of its entries and what each one renders. */
 class List {
   constructor(H) {
+    this.$k = 2;
     this.H = H;
     this.starts = null;
     this.marks = null;
@@ -782,7 +792,10 @@ const build = (tmpl, vals, H, offset) => {
     f.pc = new Array(n);
   }
   for (let i = 0; i < n; i++) {
-    const [m, type, name] = parts[i];
+    const part = parts[i];
+    const m = part[0];
+    const type = part[1];
+    const name = part[2];
     const v = vals[i + offset];
     if (isSignal(v)) fallback('a signal bound to a part');
     const inst = m >= 0 && f.insts !== null && s.cmpOfM[m] !== undefined ? f.insts[s.cmpOfM[m]] : undefined;
@@ -873,6 +886,7 @@ const buildValue = (v, H, conn = false) => {
 };
 class Text {
   constructor(n, s, H) {
+    this.$k = 3;
     this.n = n;
     this.s = s;
     this.H = H;
@@ -908,7 +922,8 @@ const buildList = (items, H, conn) => {
       if (i > 0 && piece instanceof Frame) piece.el = list;
     }
     total += CNT + 2;
-    list.items[i] = conn ? emitValue(piece) : piece;
+    if (conn) emitValue(piece, (list.items[i] = []));
+    else list.items[i] = piece;
   }
   list.conn = conn;
   // `~<last claim>:<nodes>` on the first start mark: the client steps over a list nothing in it has to run. Whether
@@ -922,37 +937,37 @@ const buildList = (items, H, conn) => {
 };
 
 // ---------------------------------------------------------------------------------------------
-// Phase B: the markup, as one string. What the numbering pass fills in later (a component's `s-rs`, the id of the
-// component that claimed a node, the start and end of a list) is a marker in it: a control character, an index and
-// U+0006. Control characters (U+0000..U+0008) are never data (`esc` falls back on them), so a marker cannot be
-// forged, and the pass counts the markers it finds against the ones made.
+// Phase B: the markup, as a list of pieces. What the numbering pass fills in later (a component's `s-rs`, the id of the
+// component that claimed a node, the start and end of a list) is a marker among them: a number, `val * 16 + kind`. A
+// piece is a string, a marker, or a list of pieces (a component's content, written before its host's tag is).
 
-const M_HOST = '\u0001', M_LISTSTART = '\u0002', M_LISTEND = '\u0003', M_DOT = '\u0004', M_COLON = '\u0005';
+const M_HOST = 1, M_LISTSTART = 2, M_LISTEND = 3, M_DOT = 4, M_COLON = 5;
 // compactIds: what a regular list leaves out of its entries 1.. (see `elidable`) is a marker with an index into `RC.elv`
 // (the text as the server writes it for a list that is not regular); the numbering pass writes that text back, and blanks it
 // when the list is kept as the server left it (`~`).
-const M_EO = '\u0007';
-let MARKS = 0;
-const mark = (kind, val) => {
-  MARKS++;
-  return `${kind}${val}\u0006`;
-};
+const M_EO = 7;
+const mark = (kind, val) => val * 16 + kind;
 
-/** One or two claim numbers of a node, as `marks` writes them: bare for the component the node is written in, else with its id. */
-const claims = (buf, H, a, b, kind) => {
+/** One or two claim numbers of a node, as `marks` writes them: bare for the component the node is written in, else with its id. Pushes what is complete to `w`, returns the rest. */
+const claims = (w, buf, H, a, b, kind) => {
   if (H === CTX) return b === undefined ? buf + a : `${buf}${a},${b}`;
   const m = mark(kind, H.__idx);
-  if (b === undefined) return buf + m + a;
-  MARKS++;
-  return `${buf}${m}${a},${m}${b}`;
+  if (b === undefined) {
+    w.push(buf, m);
+    return String(a);
+  }
+  w.push(buf, m);
+  const first = `${a},`;
+  w.push(first, m);
+  return String(b);
 };
 
-const emitValue = (p) => {
-  if (typeof p === 'string') return p;
-  if (p instanceof Frame) return emitFrame(p);
-  if (p instanceof List) return emitList(p);
-  if (p instanceof Text) return claims('<!--^t', p.H, p.n, undefined, M_DOT) + `-->${p.s}`;
-  return '';
+const emitValue = (p, w) => {
+  if (typeof p === 'string') w.push(p);
+  else if (p === null || p === undefined) return;
+  else if (p.$k === 1) emitFrame(p, w);
+  else if (p.$k === 2) emitList(p, w);
+  else if (p.$k === 3) w.push(claims(w, '<!--^t', p.H, p.n, undefined, M_DOT) + `-->${p.s}`);
 };
 
 /**
@@ -986,9 +1001,9 @@ const elidable = (list) => {
   return true;
 };
 
-const emitList = (list) => {
+const emitList = (list, w) => {
   const items = list.items;
-  if (items === null) return '';
+  if (items === null) return;
   const H = list.H;
   const len = items.length;
   let k = -1;
@@ -1000,33 +1015,40 @@ const emitList = (list) => {
   let bodies = items;
   if (!list.conn) {
     bodies = new Array(len);
-    for (let i = 0; i < len; i++) bodies[i] = emitValue(items[i]);
+    for (let i = 0; i < len; i++) emitValue(items[i], (bodies[i] = []));
   }
-  let out = '';
   const el = k >= 0 && list.pieces !== null && elidable(list);
   list.elide = el;
   if (el) {
     // Entry 0 whole; then, between two bodies, the marker of the entry before and the start of the next, in one piece.
-    out = claims('<!--^t', H, list.starts[0], undefined, M_DOT) + mark(M_LISTSTART, k) + '-->' + bodies[0] + claims('<!--^', H, list.marks[0], undefined, M_DOT) + '-->';
+    let buf = claims(w, '<!--^t', H, list.starts[0], undefined, M_DOT);
+    w.push(buf, mark(M_LISTSTART, k));
+    w.push('-->', bodies[0]);
+    buf = claims(w, '<!--^', H, list.marks[0], undefined, M_DOT);
+    w.push(buf + '-->');
     for (let i = 1; i < len; i++) {
       // As a number, until the pass needs the text (`elvText`): the start of the entry, negated when no marker precedes it.
       list.eids.push(RC.elv.push(i > 1 ? list.starts[i] : -list.starts[i]) - 1);
-      out += mark(M_EO, RC.elv.length - 1) + bodies[i];
+      w.push('', mark(M_EO, RC.elv.length - 1), bodies[i]);
     }
     list.eids.push(RC.elv.push(`<!--^${list.marks[len - 1]}-->`) - 1);
-    out += mark(M_EO, RC.elv.length - 1);
+    w.push('', mark(M_EO, RC.elv.length - 1));
   } else {
     for (let i = 0; i < len; i++) {
-      let buf = claims('<!--^t', H, list.starts[i], undefined, M_DOT);
-      if (i === 0 && k >= 0) buf += mark(M_LISTSTART, k);
-      out += buf + '-->' + bodies[i] + claims('<!--^', H, list.marks[i], undefined, M_DOT) + '-->';
+      let buf = claims(w, '<!--^t', H, list.starts[i], undefined, M_DOT);
+      if (i === 0 && k >= 0) {
+        w.push(buf, mark(M_LISTSTART, k));
+        buf = '';
+      }
+      w.push(buf + '-->', bodies[i]);
+      buf = claims(w, '<!--^', H, list.marks[i], undefined, M_DOT);
+      w.push(buf + '-->');
     }
   }
-  if (k >= 0) out += mark(M_LISTEND, k);
-  return out;
+  if (k >= 0) w.push('', mark(M_LISTEND, k));
 };
 
-const emitFrame = (f) => {
+const emitFrame = (f, w) => {
   const s = f.s;
   const prog = s.prog;
   const H = f.H;
@@ -1056,31 +1078,53 @@ const emitFrame = (f) => {
         buf += str;
         if (H && f.el !== null && op.top >= 0 && H === CTX) {
           // Entry 1.. of a list that may leave its claims out (`elidable`); the numbering pass decides.
-          const e = RC.elv.push(claims(' r:n="', H, f.base + op.top, op.m >= 0 ? f.base + s.T + op.m : undefined, M_DOT) + '"') - 1;
+          const e = RC.elv.push(claims(w, ' r:n="', H, f.base + op.top, op.m >= 0 ? f.base + s.T + op.m : undefined, M_DOT) + '"') - 1;
           f.el.eids.push(e);
           f.wrapped = true;
-          buf += mark(M_EO, e);
+          w.push(buf, mark(M_EO, e));
+          buf = '';
         } else if (H && (op.top >= 0 || op.m >= 0)) {
-          buf = (op.top >= 0 ? claims(buf + ' r:n="', H, f.base + op.top, op.m >= 0 ? f.base + s.T + op.m : undefined, M_DOT) : claims(buf + ' r:n="', H, f.base + s.T + op.m, undefined, M_DOT)) + '"';
+          w.push(buf);
+          buf = (op.top >= 0 ? claims(w, ' r:n="', H, f.base + op.top, op.m >= 0 ? f.base + s.T + op.m : undefined, M_DOT) : claims(w, ' r:n="', H, f.base + s.T + op.m, undefined, M_DOT)) + '"';
         }
-        if (res) buf += mark(M_HOST, res.idx);
-        if (op.m >= 0 && f.rse && f.rse[op.m]) buf = claims(buf + ' r:e="', H, f.rse[op.m].join(','), undefined, M_COLON) + '"';
+        if (res) {
+          w.push(buf, mark(M_HOST, res.idx));
+          buf = '';
+        }
+        if (op.m >= 0 && f.rse && f.rse[op.m]) {
+          w.push(buf);
+          buf = claims(w, ' r:e="', H, f.rse[op.m].join(','), undefined, M_COLON) + '"';
+        }
         buf += '>';
-        if (res) buf += res.inner;
+        if (res) {
+          w.push(buf, res.inner);
+          buf = '';
+        }
         break;
       }
-      case PART:
-        buf += emitValue(f.ph[op.i]);
+      case PART: {
+        const v = f.ph[op.i];
+        if (typeof v === 'string') buf += v;
+        else {
+          w.push(buf);
+          buf = '';
+          emitValue(v, w);
+        }
         break;
+      }
       case MARK:
         if (!H) {
           if (op.m < 0 && op.data !== '' && op.data !== 'rs') buf += `<!--${op.data}-->`;
         } else {
-          buf = (op.top >= 0 ? claims(buf + '<!--^', H, f.base + op.top, op.m >= 0 ? f.base + s.T + op.m : undefined, M_DOT) : claims(buf + '<!--^', H, f.base + s.T + op.m, undefined, M_DOT)) + '-->';
+          w.push(buf);
+          buf = (op.top >= 0 ? claims(w, '<!--^', H, f.base + op.top, op.m >= 0 ? f.base + s.T + op.m : undefined, M_DOT) : claims(w, '<!--^', H, f.base + s.T + op.m, undefined, M_DOT)) + '-->';
         }
         break;
       case TEXT:
-        if (H) buf = claims(buf + '<!--^t', H, f.base + op.top, undefined, M_DOT) + '-->';
+        if (H) {
+          w.push(buf);
+          buf = claims(w, '<!--^t', H, f.base + op.top, undefined, M_DOT) + '-->';
+        }
         buf += escText(op.data);
         break;
       case CTXIN: {
@@ -1094,7 +1138,7 @@ const emitFrame = (f) => {
         break;
     }
   }
-  return buf;
+  if (buf !== '') w.push(buf);
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -1131,8 +1175,8 @@ const renderComponent = (host) => {
   host.__f |= CONNECTED_ONCE;
   meta.reflectAll(host);
   for (const [ev] of meta.listeners) RC.listen[ev] = (RC.listen[ev] | 0) + 1;
-  hook(host, '__connected', 'connectedCallback');
-  hook(host, 'componentWillLoad', 'componentWillLoad');
+  if (host.__connected !== undefined) hook(host, '__connected', 'connectedCallback');
+  if (host.componentWillLoad !== undefined) hook(host, 'componentWillLoad', 'componentWillLoad');
   const root = RC.root;
   const shadow = !!meta.shadow;
   let rc = root;
@@ -1159,13 +1203,13 @@ const renderComponent = (host) => {
   host.__f &= ~DIRTY;
   // render
   host.__rc++;
-  let content = '';
+  const content = [];
   const ctx = CTX;
   RC.root = rc;
   CTX = host;
   try {
     if (typeof host.render === 'function') {
-      hook(host, 'componentWillRender', 'componentWillRender');
+      if (host.componentWillRender !== undefined) hook(host, 'componentWillRender', 'componentWillRender');
       const outer = RENDERING;
       RENDERING = host;
       let out;
@@ -1189,13 +1233,13 @@ const renderComponent = (host) => {
             if (v != null && v !== '') styleOp(host.__ops, v);
           } else fallback(`<Host> part type ${type}`);
         }
-        content = emitFrame(build(out.$t, out.v, host, hostParts.length));
+        emitFrame(build(out.$t, out.v, host, hostParts.length), content);
       } else {
         // A list written straight into the (connected) host: its entries connect last to first.
-        content = emitValue(buildValue(out, host, true));
+        emitValue(buildValue(out, host, true), content);
       }
-      content += '<!--^0-->';
-      hook(host, 'componentDidRender', 'componentDidRender');
+      content.push('<!--^0-->');
+      if (host.componentDidRender !== undefined) hook(host, 'componentDidRender', 'componentDidRender');
     }
   } finally {
     RC.root = root;
@@ -1204,10 +1248,10 @@ const renderComponent = (host) => {
   if (host.__f & DIRTY) fallback('state changed during the first render');
   host.__f |= RENDERED;
   host.__ops.push(['c', 'hydrated']);
-  hook(host, 'componentDidLoad', 'componentDidLoad');
+  if (host.componentDidLoad !== undefined) hook(host, 'componentDidLoad', 'componentDidLoad');
   host.__f |= HAS_LOADED;
   let inner = content;
-  if (shadow) inner = `<template shadowrootmode="open"${meta.delegatesFocus ? ' shadowrootdelegatesfocus' : ''}>${styles.join('')}${content}</template>`;
+  if (shadow) inner = [`<template shadowrootmode="open"${meta.delegatesFocus ? ' shadowrootdelegatesfocus' : ''}>${styles.join('')}`, content, '</template>'];
   // Usual case (a scoped component): the host's only attribute is its class list.
   let classOnly = null;
   for (const op of host.__ops) {
@@ -1348,7 +1392,6 @@ export async function createStringRenderer(load, { resumable = true, url = 'http
 
   const run = (html, resume, ld, cid, nonce) => {
     FELL = null;
-    MARKS = 0;
     let tmpl = pageCache.get(html);
     if (!tmpl) {
       if (pageCache.size >= PAGES) pageCache.delete(pageCache.keys().next().value);
@@ -1360,11 +1403,13 @@ export async function createStringRenderer(load, { resumable = true, url = 'http
     try {
       compiled(tmpl, true);
       const f = build(tmpl, [], null, 0);
-      const out = number(emitFrame(f), page, resume, ld, cid, nonce);
-      if (ld && resume) warnDefined(out);
+      const w = [];
+      emitFrame(f, w);
+      const out = number(w, page, resume, ld, cid, nonce);
+      if (ld && resume && MAYBE_DEFINED) warnDefined(out);
       if (FELL !== null) throw new Fallback(FELL);
       // What a component's `disconnectedCallback` does when the page is thrown away.
-      for (const host of page.hosts) hook(host, '__disconnected', 'disconnectedCallback');
+      for (const host of page.hosts) if (host.__disconnected !== undefined) hook(host, '__disconnected', 'disconnectedCallback');
       if (FELL !== null) throw new Fallback(FELL);
       return { html: out, ctx: page };
     } catch (e) {
@@ -1397,11 +1442,10 @@ const positional = (state, n) => {
   return a;
 };
 
-/** The numbering pass: the markers of the markup become ids, `s-rs`, list skips and the state script. */
-const MARKER = /([\u0001-\u0005\u0007\u0008])(\d+)\u0006/;
+/** The numbering pass: the markers among the pieces of the markup become ids, `s-rs`, list skips and the state script. */
 /** What an elided mark writes when the list is not kept as the server left it (see `RC.elv`): a string as it is, else the comments of a start. */
 const elvText = (v) => (typeof v === 'string' ? v : v > 0 ? `<!--^${v - 1}--><!--^t${v}-->` : `<!--^t${-v}-->`);
-const number = (html, page, resume, ld, cid, nonce = '') => {
+const number = (w, page, resume, ld, cid, nonce = '') => {
   const bare = cid === true || cid === 'ids';
   const state = resume ? {} : null;
   const types = new Set();
@@ -1410,72 +1454,84 @@ const number = (html, page, resume, ld, cid, nonce = '') => {
   const startAt = [];
   const startCount = [];
   const elAt = [];
+  const OUT = [page.root.styles.join('')];
   let next = 0;
   let stateless = 0;
-  // [text, kind, index, text, kind, index, ..., text]: each marker's kind slot becomes what it stands for.
-  const OUT = html.split(MARKER);
-  if ((OUT.length - 1) / 3 !== MARKS) fallback('a control character in the markup');
-  for (let i = 1; i < OUT.length; i += 3) {
-    const val = +OUT[i + 1];
-    OUT[i + 1] = '';
-    switch (OUT[i]) {
-      case M_HOST: {
-        const host = page.hosts[val];
-        const id = ++next;
-        ids[val] = id;
-        let now = false;
-        if (state) {
-          const entry = stateEntry(host);
-          for (const type of host.__evs || []) {
-            if (DELEGATED.has(type)) types.add(type);
-            else if (ELEMENT_ON.has(`on${type}`)) now = true;
+  // Walks the pieces in document order; a marker's slot in OUT becomes what it stands for.
+  const walk = (list) => {
+    for (let n = 0; n < list.length; n++) {
+      const x = list[n];
+      if (typeof x === 'string') {
+        if (x !== '') OUT.push(x);
+        continue;
+      }
+      if (typeof x !== 'number') {
+        walk(x);
+        continue;
+      }
+      const kind = x & 15;
+      const val = x >> 4;
+      const i = OUT.length;
+      switch (kind) {
+        case M_HOST: {
+          const host = page.hosts[val];
+          const id = ++next;
+          ids[val] = id;
+          let now = false;
+          if (state) {
+            const entry = stateEntry(host);
+            for (const type of host.__evs || []) {
+              if (DELEGATED.has(type)) types.add(type);
+              else if (ELEMENT_ON.has(`on${type}`)) now = true;
+            }
+            if (entry === null) {
+              now = true;
+              stateless++;
+            } else if (entry) state[id] = entry;
           }
-          if (entry === null) {
-            now = true;
-            stateless++;
-          } else if (entry) state[id] = entry;
+          const tag = host.constructor.__meta.tag;
+          seen.add(tag);
+          if (now) eager.add(tag);
+          OUT.push(` s-rs${bare ? '' : `="${id}"`}${now ? ' s-rh' : ''}`);
+          break;
         }
-        const tag = host.constructor.__meta.tag;
-        seen.add(tag);
-        if (now) eager.add(tag);
-        OUT[i] = ` s-rs${bare ? '' : `="${id}"`}${now ? ' s-rh' : ''}`;
-        break;
-      }
-      case M_LISTSTART:
-        startAt[val] = i;
-        startCount[val] = stateless;
-        OUT[i] = '';
-        break;
-      case M_LISTEND: {
-        const list = page.lists[val];
-        if (state && stateless === startCount[val]) {
-          if (list.elide) {
-            const len = list.items.length;
-            OUT[startAt[val]] = `~${list.last}:${list.total - 2 * (len - 1)}*${len}`;
-            for (const e of list.eids) elAt[e] = -1;
-          } else OUT[startAt[val]] = `~${list.last}:${list.total}`;
+        case M_LISTSTART:
+          startAt[val] = i;
+          startCount[val] = stateless;
+          OUT.push('');
+          break;
+        case M_LISTEND: {
+          const list = page.lists[val];
+          if (state && stateless === startCount[val]) {
+            if (list.elide) {
+              const len = list.items.length;
+              OUT[startAt[val]] = `~${list.last}:${list.total - 2 * (len - 1)}*${len}`;
+              for (const e of list.eids) elAt[e] = -1;
+            } else OUT[startAt[val]] = `~${list.last}:${list.total}`;
+          }
+          break;
         }
-        OUT[i] = '';
-        break;
+        case M_EO:
+          elAt[val] = i;
+          OUT.push('');
+          break;
+        case M_DOT:
+          OUT.push(`${ids[val]}.`);
+          break;
+        default:
+          OUT.push(`${ids[val]}:`);
       }
-      case M_EO:
-        elAt[val] = i;
-        OUT[i] = '';
-        break;
-      case M_DOT:
-        OUT[i] = `${ids[val]}.`;
-        break;
-      default:
-        OUT[i] = `${ids[val]}:`;
     }
-  }
+  };
+  walk(w);
   // What a list that is not kept as the server left it (or not regular) writes in full; kept lists were blanked above (-1).
   for (let e = 0; e < elAt.length; e++) if (elAt[e] >= 0) OUT[elAt[e]] = elvText(page.elv[e]);
-  let out = page.root.styles.join('') + OUT.join('');
   if (state) {
     const e = [...types].join(',');
-    out += `<script type="rs/state" e="${e}"${ld ? ` ld="${ld}" lt="${[...seen].filter((t) => !eager.has(t))}"` : ''}>${JSON.stringify(bare ? positional(state, next) : state).replace(/</g, '\\u003c')}</script>`;
-    if (e) out += `<script${nonce}>(d=>{const q=[],t="${e}".split(","),f=e=>q.push([e,e.composedPath()]);for(const k of t)d.addEventListener(k,f,!0);d.__rsq={q,off(){for(const k of t)d.removeEventListener(k,f,!0)}};d.dispatchEvent(new Event("rsinit"))})(document)</script>`;
+    const json = JSON.stringify(bare ? positional(state, next) : state);
+    OUT.push(`<script type="rs/state" e="${e}"${ld ? ` ld="${ld}" lt="${[...seen].filter((t) => !eager.has(t))}"` : ''}>${json.includes('<') ? json.replace(/</g, '\\u003c') : json}</script>`);
+    if (e) OUT.push(`<script${nonce}>(d=>{const q=[],t="${e}".split(","),f=e=>q.push([e,e.composedPath()]);for(const k of t)d.addEventListener(k,f,!0);d.__rsq={q,off(){for(const k of t)d.removeEventListener(k,f,!0)}};d.dispatchEvent(new Event("rsinit"))})(document)</script>`);
   }
+  const out = OUT.join('');
   return out;
 };
