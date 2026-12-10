@@ -867,6 +867,10 @@ class ClassPart {
   }
 }
 
+const importantRe = /\s*!\s*important\s*$/i;
+/** The property name `style.setProperty()` expects for a style object key (as Stencil's `toCssPropertyName`). */
+const cssPropName = (k) => (k.includes('-') ? k : k === 'cssFloat' ? 'float' : k.replace(/^webkit(?=[A-Z])|[A-Z]/g, '-$&').toLowerCase());
+
 class StylePart {
   constructor(el) {
     this.el = el;
@@ -883,7 +887,10 @@ class StylePart {
     for (const k in this.cur) if (!(k in v)) k.includes('-') ? style.removeProperty(k) : (style[k] = '');
     for (const k in v) {
       const x = v[k];
-      if (this.cur[k] !== x) k.includes('-') ? style.setProperty(k, x) : (style[k] = x);
+      if (this.cur[k] === x) continue;
+      // `'red !important'`: assigning it through `style[k]` / `setProperty(k, v)` is dropped by the browser (Stencil rc.20+)
+      if (typeof x === 'string' && x.includes('!') && importantRe.test(x)) style.setProperty(cssPropName(k), x.replace(importantRe, ''), 'important');
+      else k.includes('-') ? style.setProperty(k, x) : (style[k] = x);
     }
     this.cur = { ...v };
   }
