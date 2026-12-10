@@ -28,6 +28,8 @@ const serve = (html, clientDir) =>
     const server = createServer((req, res) => {
       const path = decodeURIComponent(new URL(req.url, 'http://x').pathname);
       if (path === '/') return void res.writeHead(200, { 'content-type': 'text/html' }).end(html);
+      // Chromium asks for /favicon.ico on its own schedule; a 404 there lands in the console errors the tests check, or not, by timing.
+      if (path === '/favicon.ico') return void res.writeHead(204).end();
       const file = join(clientDir, path);
       if (!file.startsWith(clientDir) || !existsSync(file) || !statSync(file).isFile()) return void res.writeHead(404).end();
       res.writeHead(200, { 'content-type': TYPES[extname(file)] ?? 'application/octet-stream' }).end(readFileSync(file));
