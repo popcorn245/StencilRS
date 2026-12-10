@@ -17,8 +17,8 @@
   },
   "devDependencies": {
     "@popcorn245/stencilrs": "file:..",
-    "@stencil/core": "5.0.0-rc.19",
-    "@stencil/unplugin": "5.0.0-rc.19",
+    "@stencil/core": "5.0.0-rc.21",
+    "@stencil/unplugin": "5.0.0-rc.21",
     "ionicons": "8.1.0",
     "playwright": "1.63.0",
     "sass": "1.99.0",
