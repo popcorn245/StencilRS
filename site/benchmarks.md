@@ -82,13 +82,6 @@ const L = 'list-50', DSD = 'declarative-shadow-dom'
 
 # Benchmarks
 
-::: tip Newer run
-The charts below are the reference-machine runs of 2026-11-21 and 2026-11-22. `next` was rerun on 2026-12-07, after the warm-build CSS cache
-and the other recent speed work, in a 4 vCPU cloud container: ui-kit warm `vite build` 8.4× faster than Stencil v5, Ionic cold build 18.5× and
-warm build 31× faster than Stencil 5, SSR output still byte-identical. Compare those ratios, not the milliseconds:
-[docs/bench-2026-12-07.md](https://github.com/popcorn245/StencilRS/blob/next/docs/bench-2026-12-07.md). A reference-machine run replaces these charts.
-:::
-
 Two sets of numbers: the ui-kit (a small library, measured on the maintainer's machine) and [Ionic](#ionic-one-source-three-compilers) (94 components, measured on a quiet desktop).
 
 Measured {{ b.date }} on {{ b.machine }}. Stencil {{ b.versions.stencil }} (TypeScript {{ b.versions.typescript }}),
