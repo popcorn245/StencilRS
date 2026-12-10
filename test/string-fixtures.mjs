@@ -544,6 +544,29 @@ export class XLightUse { render() { return <x-light><b slot="a">A</b>rest</x-lig
   'x-lightplain': `import { Component, Prop, h } from '@stencil/core';
 @Component({ tag: 'x-lightplain', encapsulation: { type: 'none' }, styles: 'x-lightplain{display:block}' })
 export class XLightPlain { @Prop() n = 1; render() { return <div class="lp">{this.n}</div>; } }`,
+  // A template with no component and no attribute part, rendered again and again with texts, nulls, numbers and markup in its values
+  // (the string renderer writes the text around the values once per shape of values, see `emitSimple`).
+  'x-leaf': `import { Component, Prop, State, h } from '@stencil/core';
+@Component({ tag: 'x-leaf', encapsulation: { type: 'scoped' }, styles: '.k{color:red}' })
+export class XLeaf {
+  @Prop() a: any;
+  @Prop() b: any;
+  @State() n = 0;
+  render() { return <p class="k"><b>{this.a}</b><i onClick={() => this.n++}>{this.b}</i><u>x{this.a}{this.n}</u>tail</p>; }
+}`,
+  'x-leaves': `import { Component, h } from '@stencil/core';
+@Component({ tag: 'x-leaves', encapsulation: { type: 'scoped' } })
+export class XLeaves {
+  render() {
+    return <div>{[['t', 1], [null, 0], ['', 'x<y&z'], [false, 'tail'], ['t', 1], [0, null], [undefined, undefined], ['\u2665', 2.5], [true, ['a']]].map(([a, b]: any[], i) => <x-leaf key={i} a={a} b={b}></x-leaf>)}<x-leaf a="solo" b="one"></x-leaf></div>;
+  }
+}`,
+  'x-leafhost': `import { Component, Host, Prop, h } from '@stencil/core';
+@Component({ tag: 'x-leafhost', encapsulation: { type: 'scoped' } })
+export class XLeafHost {
+  @Prop() v: any = 'v';
+  render() { return <Host class="h"><span>{this.v}</span><span>{this.v}</span></Host>; }
+}`,
 };
 
 /** Pages: [name, html, options?, fallbackReason?]. A reason (substring) means the string renderer must fall back. */
@@ -555,6 +578,9 @@ export const PAGES = [
   ['<Host>, reflect, shadow + slot element', '<x-host kind="b" n="2"></x-host>'],
   ['functional component, state set in componentWillLoad', '<x-fn rows="4"></x-fn>'],
   ['nested components, list in list', '<x-nest></x-nest>'],
+  ['text-only templates in a list of components, every shape of values', '<x-leaves></x-leaves>'],
+  ['the same page again: the text around the values is made once', '<x-leaves></x-leaves><x-leafhost></x-leafhost><x-leafhost v="w"></x-leafhost>'],
+  ['the same page, not resumable', '<x-leaves></x-leaves><x-leafhost></x-leafhost>', { resumable: false }],
   ['text around two components', 'hello <ssr-badge count="1"></ssr-badge> and <ssr-badge count="2"></ssr-badge>!'],
   ['a global counter in fields and hooks: the order components run in', '<x-order></x-order>'],
   ['a list returned straight from render: entries connect last to first', '<x-rootlist></x-rootlist>'],
