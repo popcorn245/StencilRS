@@ -36,9 +36,11 @@ const patched = await load([runtimePatchesPlugin(MOCK_DOC), expose]);
 const HTML = `<!doctype html><html lang="en"><head><title>t</title></head><body>
 <div id="a" class="x y" data-n="1"><p>one</p>text<!-- c --><span part="p q" slot="s">two</span><svg xlink:href="#z" viewBox="0 0 1 1"><use xlink:href="#q"></use></svg></div>
 <ul><li class="i">1</li><li>2</li><li class="i">3</li></ul>
+<meta name="csp-nonce" content="n"><link rel="Preconnect" href="x"><p class="Foo  bar&#9;baz" id="P" title=""><b data-x="a b">q</b><B DATA-Y>r</B></p><svg viewBox="0 0 1 1"><linearGradient id="g"></linearGradient><circle class="c"></circle></svg>
 </body></html>`;
 
 /** Runs the same script of operations on a window from each bundle; the observable results must match exactly. */
+const li0 = (ul) => ul.firstElementChild;
 const observe = ({ MockWindow }) => {
   const out = [];
   const win = new MockWindow(HTML);
@@ -79,6 +81,30 @@ const observe = ({ MockWindow }) => {
   for (const sel of ['li.i', 'li.i', 'ul > li:first-child', 'p, span[part~="q"]', '[slot]', 'svg use', 'li:not(.i)', 'div#a']) {
     out.push(sel, doc.querySelectorAll(sel).map((e) => e.nodeName + e.textContent).join('|'), ul.querySelectorAll(sel).length, doc.querySelector(sel)?.nodeName ?? null);
   }
+  // single compound selectors take a tree walk instead of nwsapi: same elements, same order, same nulls
+  const detached = doc.createElement('section');
+  detached.innerHTML = '<i class="k"><b class="k j">x</b></i><b>y</b>';
+  const frag2 = doc.createDocumentFragment();
+  frag2.appendChild(doc.createElement('q')).className = 'k';
+  const describe = (e) => (e == null ? null : `${e.nodeName}#${e.getAttribute('id') ?? ''}.${e.getAttribute('class') ?? ''}:${e.textContent.slice(0, 6)}`);
+  for (const sel of ['li', 'LI', '*', '.i', 'li.i', '.x.y', '.y.x', '.Foo', '.foo', '.bar', '.baz', '#a', '#A', 'div#a', '#P', 'p#P.Foo', '[slot]', '[SLOT]', '[part=p]', '[part="p q"]', '[part=q]', 'span[slot=s]', 'meta[name="csp-nonce"]', 'meta[name=csp-nonce]', 'meta[name="x"]', 'link[rel=preconnect]', 'link[rel="Preconnect"]', '[data-x="a b"]', '[data-x]', '[data-y]', 'b', 'B', 'svg', 'circle', 'lineargradient', 'linearGradient', '[viewbox]', '[viewBox]', '.c', '[title]', '[title=""]', 'style', 'head', 'title', 'html', 'body', 'p.nope', 'p[class]', '.k', 'i.k', '[xlink:href]', 'li[class=i]', 'li, p', 'li,p', 'b, B , circle', 'li, ', ', li', 'li,,p', 'b:not([data-x])', 'b:not([data-x]), svg', 'b:not([data-x]):not([data-y])', 'meta:not([name])', 'li:not(.i)', 'li, .i', '[data-x="a,b"]', 'p, [slot], meta[name=csp-nonce]']) {
+    for (const ctx of [doc, doc.head, doc.body, ul, detached, frag2, a, doc.querySelector('p[title]')]) {
+      let r;
+      try {
+        r = `${ctx.querySelectorAll(sel).map(describe).join('|')}/${describe(ctx.querySelector(sel))}`;
+      } catch (e) {
+        r = `throws ${e.constructor.name}`;
+      }
+      out.push(sel, r);
+    }
+    for (const el of [li0(ul), doc.querySelector('b'), doc.querySelector('circle'), doc.querySelector('meta'), detached.firstElementChild, doc.documentElement, a]) {
+      try {
+        out.push(sel, describe(el.closest(sel)), el.matches(sel));
+      } catch (e) {
+        out.push(sel, `throws ${e.constructor.name}`);
+      }
+    }
+  }
   const li = ul.firstElementChild;
   out.push(li.closest('ul').nodeName, li.closest('ul').nodeName, li.closest('.nope'), li.matches('li.i'), li.matches('li.i'), li.matches('p'));
   for (const bad of ['', '[', ':::', '1x', 'a >']) {
@@ -104,22 +130,22 @@ test('the selector parse cache hands out a fresh array each time (nwsapi rewrite
   const win = new patched.MockWindow(HTML);
   const first = win.document.querySelectorAll('li.i').length;
   for (let i = 0; i < 3; i++) assert.equal(win.document.querySelectorAll('li.i').length, first);
-  assert.equal(win.document.querySelectorAll('ul li.i, p').length, 3);
+  assert.equal(win.document.querySelectorAll('ul li.i, span').length, 3);
 });
 
 test('every runtime patch has a name, a summary and an anchor, and selectPatches opts out by name', () => {
-  assert.deepEqual(RUNTIME_PATCHES.map((p) => p.name), ['selectorCache', 'attributes', 'elementChildren', 'idBase']);
+  assert.deepEqual(RUNTIME_PATCHES.map((p) => p.name), ['selectorCache', 'attributes', 'elementChildren', 'simpleSelectors', 'idBase']);
   for (const p of RUNTIME_PATCHES) assert.ok(p.summary && p.anchor && typeof p.apply === 'function', p.name);
-  assert.equal(selectPatches(true).length, 4);
+  assert.equal(selectPatches(true).length, 5);
   assert.equal(selectPatches(false).length, 0);
-  assert.deepEqual(selectPatches({ attributes: false }).map((p) => p.name), ['selectorCache', 'elementChildren', 'idBase']);
+  assert.deepEqual(selectPatches({ attributes: false }).map((p) => p.name), ['selectorCache', 'elementChildren', 'simpleSelectors', 'idBase']);
   assert.throws(() => selectPatches({ nope: false }), /unknown runtime patch "nope"/);
 });
 
 test('a retired patch (Stencil does it itself now) is still accepted by name, and changes nothing', () => {
   assert.deepEqual(RETIRED_PATCHES, ['cssCache']);
   assert.deepEqual(selectPatches({ cssCache: false }), RUNTIME_PATCHES);
-  assert.deepEqual(selectPatches({ cssCache: true, idBase: false }).map((p) => p.name), ['selectorCache', 'attributes', 'elementChildren']);
+  assert.deepEqual(selectPatches({ cssCache: true, idBase: false }).map((p) => p.name), ['selectorCache', 'attributes', 'elementChildren', 'simpleSelectors']);
 });
 
 // ---- guards: a module that has the anchor but not the rest of the code throws, naming the patch ----
@@ -127,7 +153,7 @@ const only = (name) => RUNTIME_PATCHES.filter((p) => p.name === name);
 const real = (await import('node:fs')).readFileSync(runner, 'utf8');
 
 test('each mock-doc patch applies to the installed runner, once', () => {
-  for (const name of ['selectorCache', 'attributes', 'elementChildren', 'idBase']) {
+  for (const name of ['selectorCache', 'attributes', 'elementChildren', 'simpleSelectors', 'idBase']) {
     const { applied, code } = patchRuntime(real, only(name));
     assert.deepEqual(applied, [name]);
     assert.notEqual(code, real);
@@ -158,11 +184,38 @@ test('elementChildren throws when a tree walk changed', () => {
   assert.throws(() => patchRuntime('function getElementsByTagName(elm, tagName, foundElms) {', only('elementChildren')), /"elementChildren"/);
 });
 
+test('simpleSelectors throws when one of the four element query methods changed', () => {
+  assert.throws(() => patchRuntime(real.replace('.match(selector, this);', '.match(selector, this, 1);'), only('simpleSelectors')), /"simpleSelectors".*matches.*found 0/s);
+  assert.throws(() => patchRuntime(real.replace('.select(selector, this)[0] ?? null;', '.select(selector, this).at(0) ?? null;'), only('simpleSelectors')), /"simpleSelectors".*querySelector.*found 0/s);
+});
+
+test('simpleSelectors answers a simple selector without nwsapi, and leaves the rest to it', () => {
+  const win = new patched.MockWindow(HTML);
+  const doc = win.document;
+  let asked = 0;
+  const nwsapi = doc._getDOMSelector();
+  for (const method of ['select', 'closest', 'match']) {
+    const original = nwsapi[method];
+    nwsapi[method] = function (...args) {
+      asked++;
+      return original.apply(this, args);
+    };
+  }
+  const nwsapiBefore = asked;
+  doc.head.querySelector('meta[name=csp-nonce]');
+  doc.body.querySelectorAll('li, p');
+  doc.querySelector('li').closest('ul');
+  doc.querySelector('li').matches('li[data-n]');
+  assert.equal(asked, nwsapiBefore, 'single compounds and comma lists of them never reach nwsapi');
+  doc.querySelectorAll('ul > li');
+  assert.equal(asked, nwsapiBefore + 1, 'a combinator does');
+});
+
 test('the plugin fails the build when an enabled patch found no module', async () => {
   const plugin = runtimePatchesPlugin(true);
   assert.equal(plugin.transform('const nothing = 1;'), null);
-  assert.throws(() => plugin.buildEnd(), /runtime patch\(es\) selectorCache, attributes, elementChildren, idBase found no module/);
-  const ok = runtimePatchesPlugin({ selectorCache: false, attributes: false, elementChildren: false, idBase: false });
+  assert.throws(() => plugin.buildEnd(), /runtime patch\(es\) selectorCache, attributes, elementChildren, simpleSelectors, idBase found no module/);
+  const ok = runtimePatchesPlugin({ selectorCache: false, attributes: false, elementChildren: false, simpleSelectors: false, idBase: false });
   assert.doesNotThrow(() => ok.buildEnd());
 });
 

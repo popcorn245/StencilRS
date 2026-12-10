@@ -113,6 +113,127 @@ function $stencilrsRawAttributes(elm) {
     },
   },
   {
+    name: 'simpleSelectors',
+    summary: "`closest`, `matches`, `querySelector` and `querySelectorAll` answer a single compound selector (a tag and attribute tests, or a comma list of them: `style`, `ion-app`, `meta[name=csp-nonce]`, `[slot]`, `ion-toggle:not([disabled]), ion-radio:not([disabled])`) with a plain tree walk, not nwsapi's compile-and-run (Stencil's own `addStyle` asks `meta[name=csp-nonce]` and `style` per component, `closest('ion-app')` per Ionic component; nwsapi also collects every match for `querySelector`, then takes the first). Anything else goes to nwsapi",
+    anchor: '\tclosest(selector) {\n\t\treturn (this.ownerDocument ?? this)._getDOMSelector().closest(selector, this);',
+    apply: (code) => {
+      let out = code;
+      out = swap(
+        'simpleSelectors',
+        out,
+        '\tclosest(selector) {\n\t\treturn (this.ownerDocument ?? this)._getDOMSelector().closest(selector, this);',
+        '\tclosest(selector) {\n\t\tconst simple = $stencilrsSimple(selector);\n\t\tif (simple !== null) return $stencilrsClosest(this, simple);\n\t\treturn (this.ownerDocument ?? this)._getDOMSelector().closest(selector, this);',
+      );
+      out = swap(
+        'simpleSelectors',
+        out,
+        '\tmatches(selector) {\n\t\treturn (this.ownerDocument ?? this)._getDOMSelector().match(selector, this);',
+        '\tmatches(selector) {\n\t\tconst simple = $stencilrsSimple(selector);\n\t\tif (simple !== null) return this.nodeType === 1 && simple(this);\n\t\treturn (this.ownerDocument ?? this)._getDOMSelector().match(selector, this);',
+      );
+      out = swap(
+        'simpleSelectors',
+        out,
+        '\tquerySelector(selector) {\n\t\treturn (this.ownerDocument ?? this)._getDOMSelector().select(selector, this)[0] ?? null;',
+        '\tquerySelector(selector) {\n\t\tconst simple = $stencilrsSimple(selector);\n\t\tif (simple !== null) return $stencilrsFind(this, simple, null);\n\t\treturn (this.ownerDocument ?? this)._getDOMSelector().select(selector, this)[0] ?? null;',
+      );
+      out = swap(
+        'simpleSelectors',
+        out,
+        '\tquerySelectorAll(selector) {\n\t\treturn (this.ownerDocument ?? this)._getDOMSelector().select(selector, this);',
+        '\tquerySelectorAll(selector) {\n\t\tconst simple = $stencilrsSimple(selector);\n\t\tif (simple !== null) {\n\t\t\tconst found = [];\n\t\t\t$stencilrsFind(this, simple, found);\n\t\t\treturn found;\n\t\t}\n\t\treturn (this.ownerDocument ?? this)._getDOMSelector().select(selector, this);',
+      );
+      return (
+        out +
+        region(
+          'simpleSelectors',
+          `const $stencilrsSimpleCache = new Map();
+// Attributes whose value HTML compares case-insensitively in a selector: left to nwsapi.
+const $stencilrsCaseless = new Set(["accept", "accept-charset", "align", "alink", "axis", "bgcolor", "charset", "checked", "clear", "codetype", "color", "compact", "declare", "defer", "dir", "direction", "disabled", "enctype", "face", "frame", "hreflang", "http-equiv", "lang", "language", "link", "media", "method", "multiple", "nohref", "noresize", "noshade", "nowrap", "readonly", "rel", "rev", "rules", "scope", "scrolling", "selected", "shape", "target", "text", "type", "valign", "valuetype", "vlink"]);
+const $stencilrsCompound = /^(?:([a-z][a-z0-9-]*)|\\*)?((?:\\[[a-z][a-z0-9-]*(?:=(?:"[^"'\\\\,]*"|[\\w-]+))?\\])*)((?::not\\(\\[[a-z][a-z0-9-]*\\]\\))*)$/;
+const $stencilrsPart = /\\[([a-z][a-z0-9-]*)(?:=(?:"([^"'\\\\,]*)"|([\\w-]+)))?\\]/g;
+/** A predicate for a selector that is one compound (or a comma list of them), or null for anything else (nwsapi handles those). */
+function $stencilrsSimple(selector) {
+	if (typeof selector !== "string") return null;
+	let test = $stencilrsSimpleCache.get(selector);
+	if (test !== void 0) return test;
+	test = $stencilrsCompileList(selector);
+	if ($stencilrsSimpleCache.size >= 1024) $stencilrsSimpleCache.clear();
+	$stencilrsSimpleCache.set(selector, test);
+	return test;
+}
+function $stencilrsCompileList(selector) {
+	if (!selector.includes(",")) return $stencilrsCompileSimple(selector);
+	const tests = [];
+	for (const one of selector.split(",")) {
+		const test = $stencilrsCompileSimple(one.trim());
+		if (test === null) return null;
+		tests.push(test);
+	}
+	return (e) => {
+		for (let i = 0; i < tests.length; i++) if (tests[i](e)) return true;
+		return false;
+	};
+}
+function $stencilrsCompileSimple(selector) {
+	const m = selector.length > 0 ? $stencilrsCompound.exec(selector) : null;
+	if (m === null) return null;
+	const tag = m[1] ?? null;
+	const rest = m[2];
+	const attrs = [];
+	$stencilrsPart.lastIndex = 0;
+	let part;
+	while ((part = $stencilrsPart.exec(rest)) !== null) {
+		const value = part[2] ?? part[3] ?? null;
+		// \`class\`, \`id\` and \`style\` have rules of their own in nwsapi, and some values compare case-insensitively: those stay with it.
+		if (part[1] === "class" || part[1] === "id" || part[1] === "style") return null;
+		if (value !== null && (value === "" || $stencilrsCaseless.has(part[1]))) return null;
+		attrs.push(part[1], value);
+	}
+	const absent = [];
+	for (const not of m[3].matchAll(/:not\\(\\[([a-z][a-z0-9-]*)\\]\\)/g)) {
+		if (not[1] === "class" || not[1] === "id" || not[1] === "style") return null;
+		absent.push(not[1]);
+	}
+	if (tag === null && rest === "" && absent.length === 0) return null;
+	const upper = tag === null ? null : tag.toUpperCase();
+	return (e) => {
+		if (upper !== null) {
+			const name = e.nodeName;
+			if (name !== upper && name.toLowerCase() !== tag) return false;
+		}
+		for (let i = 0; i < attrs.length; i += 2) {
+			if (attrs[i + 1] === null) {
+				if (!e.hasAttribute(attrs[i])) return false;
+			} else if (e.getAttribute(attrs[i]) !== attrs[i + 1]) return false;
+		}
+		for (let i = 0; i < absent.length; i++) if (e.hasAttribute(absent[i])) return false;
+		return true;
+	};
+}
+function $stencilrsClosest(from, test) {
+	for (let e = from; e; e = e.parentElement) if (e.nodeType === 1 && test(e)) return e;
+	return null;
+}
+/** Descendants of \`root\` (not root itself) that pass \`test\`, in document order: the first one, or all of them pushed to \`all\`. */
+function $stencilrsFind(root, test, all) {
+	const nodes = root.childNodes;
+	for (let i = 0, ii = nodes.length; i < ii; i++) {
+		const node = nodes[i];
+		if (node.nodeType !== 1) continue;
+		if (test(node)) {
+			if (all === null) return node;
+			all.push(node);
+		}
+		const hit = $stencilrsFind(node, test, all);
+		if (hit !== null && all === null) return hit;
+	}
+	return null;
+}`,
+        )
+      );
+    },
+  },
+  {
     name: 'idBase',
     summary: "the `idBase` render option: a render with `idBase: n` numbers its hydration ids (`s-id`, `c-id`, `o.`/`t.` annotations) from n, with counters of its own, instead of the process-wide ones that only ever grow. Renders without it are untouched",
     anchor: '\tdoc[STENCIL_DOC_DATA] = opts.fullDocument === false ? fragmentDocData : createDocData();',
