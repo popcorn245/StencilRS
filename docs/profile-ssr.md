@@ -71,6 +71,7 @@ one guard test per patch).
 |---|---|
 | `cssCache` | memoizes `scopeCss` / `expandPartSelectors` across renders, keyed by (style text, scope id); module scope, so it survives the per-render runtime |
 | `selectorCache` | memoizes nwsapi's `parse` of a selector string (a fresh array per hit, nwsapi edits it in place), capped at 4096 entries |
+| `simpleSelectors` | `closest` / `matches` / `querySelector` / `querySelectorAll` answer one tag-and-attribute compound (`style`, `ion-app`, `meta[name=csp-nonce]`, `[slot]`, `x:not([disabled])`) or a comma list of them with a plain tree walk instead of nwsapi (which also collects every match for `querySelector`). `class`, `id`, `style`, case-insensitive HTML attributes and anything with a combinator or other pseudo stay with nwsapi (its class matching differs from mock-doc's `getElementsByClassName`). Differential test over ~70 selectors x 8 contexts |
 | `attributes` | element attribute methods reach the map behind the Proxy once per element (cached by identity of `attributes`, so replacing `attributes` is honoured); lookups are a plain loop |
 | `idBase` | not a speed patch: the `idBase` render option (hydration ids from a per-render counter instead of the process-wide one); byte-identical while unset (A/B: within noise of the same hydrate app without it) |
 | `elementChildren` | `children`, `childElementCount`, `firstElementChild` and the tree walks of `getElementsByTagName` / `getElementsByClassName` loop over `childNodes` instead of `filter` closures and an array per node |
@@ -159,3 +160,16 @@ code), serializer ~8% (`walk`), selector engine ~7% (`closest` from `hostContext
 compile, `collect`), `proxyHostElement` + `reWireGetterSetter` ~6% (`Object.defineProperty` per member per element), annotations
 ~4%, parse + window ~7%. The per-element member wiring and the annotation walks were tried and are within noise (see above); what is left is Stencil's
 own render work and the live-state scavenges, which a text patch does not remove.
+
+## Round 3 (#323): `simpleSelectors`, and what did not work
+
+Profile of list-50 dsd before: nwsapi (`_querySelectorAll` 5.4%, `collect` 4.6%, `_closest` 2.8%, compile 1%) was about 8-9% of the samples, mostly
+Stencil's own per-component `addStyle` (`querySelector('meta[name="csp-nonce"]')`, `querySelector('style')`), Ionic's `hostContext`
+(`closest`), and `item`'s `hasCover` / `getFirstInteractive` (comma lists of tags). With `simpleSelectors` the same profile has 4% (the rest is Ionic's
+selectors with `:not(.x)`, descendants, etc.). Not done / not possible:
+
+- **`reuseWindow` (Stencil's own option) by default.** Reusing the window skips the per-render `MockWindow` + runtime rebuild, but Ionic keeps
+  module-level counters (`ion-tg-N` ids of `ion-toggle`, etc.) that the per-render runtime rebuild resets; with a reused window the second render
+  of list-50 has `ion-tg-50`, `ion-tg-100` ... where Stencil renders `ion-tg-0`. Not byte-identical, so not enabled.
+- **Larger young generation** (`--min-semi-space-size=32 --max-semi-space-size=64`): thread CPU per render over 7 interleaved process runs each, no
+  difference outside the noise (the container ran at load 5-8).
