@@ -117,7 +117,7 @@ const claim = (host, shape, make) => {
 const adopting = (host) => F_HYDRATE && !!(host && host.__adoptMap);
 
 const instantiate = (orig, host) => {
-  const tmpl = rescope(orig, host);
+  const tmpl = F_LIGHT ? rescope(orig, host) : orig;
   if (!tmpl.el) prepare(tmpl);
   if (F_HYDRATE && adopting(host)) {
     const inst = adoptInstance(tmpl, host);
@@ -1530,7 +1530,7 @@ const relocates = (Cstr) => {
   if (r === undefined) {
     r = false;
     for (let c = Cstr; c && c !== Base; c = Object.getPrototypeOf(c)) {
-      if (!Object.prototype.hasOwnProperty.call(c, '__slot') || c.__slot) {
+      if (!Object.hasOwn(c, '__slot') || c.__slot) {
         r = true;
         break;
       }
@@ -1616,14 +1616,11 @@ export class Base extends (F_LIGHT ? Light : HTMLElement) {
     const own = Object.getOwnPropertyNames(this).length !== 0;
     this.__f = 0;
     this.__v = new Map();
-    this.__root = null;
-    this.__host = null;
     this.__seq = 0;
-    this.__ps = undefined;
     const meta = this.constructor.__meta;
     let early = null;
     if (own) for (const name of meta.names) {
-      if (Object.prototype.hasOwnProperty.call(this, name)) {
+      if (Object.hasOwn(this, name)) {
         (early ||= []).push([name, this[name]]);
         delete this[name];
         // An attribute a template wrote only because this tag wasn't defined yet (`AttrPart`).
@@ -2088,7 +2085,7 @@ export const define = (Cstr, meta, register = true) => {
   }
   // The user's connected/disconnected callbacks run inside Base's.
   for (const [cb, own] of [['connectedCallback', '__connected'], ['disconnectedCallback', '__disconnected']]) {
-    if (Object.prototype.hasOwnProperty.call(proto, cb)) {
+    if (Object.hasOwn(proto, cb)) {
       Object.defineProperty(proto, own, { value: proto[cb], configurable: true });
       delete proto[cb];
     }
