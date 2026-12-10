@@ -158,6 +158,9 @@ minifier, `target: es2022`; `examples/starter/bench/size` (`node run.mjs`, `feat
 | **default (`'auto'`)**: shadow DOM, hydration and resuming | 18,429 | 6,996 | 6,312 |
 | default + light + signals + vnode | 23,958 | 8,632 | 7,812 |
 
+Re-measured on `next` at #326 (same app, same harness settings; the table above is the spike's): whole runtime 11,701 B gzip, `'client'` 5,668 B, default 8,926 B;
+after the runtime stopped shipping the scoped-style template rewriting (`rescope`, light DOM only) in builds without `light` and dropped constructor fields nothing reads: whole 11,693, `'client'` 5,350 B (brotli 4,845), default 8,622 B (brotli 7,825).
+The runtime grew since the spike (style modes, scope classes, `compactIds`, lazy define, signal fan-out), so the default is not yet under Solid's 5.0 KB (issue #326).
 The same app in other frameworks (gzip): Solid 5.0 KB, Preact 6.6 KB, Lit 7.0 KB, Svelte 13.0 KB, Qwik 24.2 KB (client-rendered), Stencil's runtime 25.6 KB.
 The 500-card load page (`bench/load`, default `'auto'`, hydrating and resuming) is 8.5 KB of JS gzip, 9.6 KB whole.
 What stays in the 4.5 KB is the part every component needs (template parser, instances, lists, `class`/`style`/attribute/event/ref parts,
