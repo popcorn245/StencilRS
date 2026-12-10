@@ -32,21 +32,25 @@ export declare function createRenderer(
      */
     lazyDefine?: 'wake' | 'idle' | null | false;
     /**
-     * Opt-in, off by default: a resumable page writes each host's `s-rs` bare and the state script as an array by host
-     * id, instead of numbering every host and keying the state. The client numbers the hosts in document order itself.
-     * 500-card page: 15.9 to 13.0 KB gzip (-19%). Needs the whole page to be one render, in document order (not for
-     * fragments the client sees out of order, or pages that are split and stitched). See docs/spike-html-weight.md.
+     * Which marks and ids of a resumable page are left out. Default `'lists'`.
      *
-     * `true` also leaves out the marks of a regular list's entries after the first (a list whose entries are each one element, with
-     * claim numbers that are arithmetic; the client computes them when the list changes): 13.0 to about 8 KB gzip on the 500-card page.
-     * `'ids'` is the ids and the state only. A list that is not regular keeps all its marks.
+     * - `'lists'` (the default): a regular list (two or more entries, each one element of the same host, claim numbers that are
+     *   arithmetic) keeps the marks of its first entry only, and the list mark carries the count; the client writes the rest back
+     *   when the list changes. Any other list keeps every mark. 500-card page: 15.9 to 10.1 KB gzip (-37%).
+     * - `false`: every mark of every list, as before `'lists'` became the default.
+     * - `'ids'`: each host's `s-rs` is written bare and the state script is an array by host id; the client numbers the hosts
+     *   in document order itself. Needs the whole page to be one render, in document order (not for fragments the client sees
+     *   out of order, or pages that are split and stitched), which is why it is not the default. 15.9 to 13.0 KB gzip.
+     * - `true`: `'ids'` and `'lists'` together: 6.9 KB gzip.
+     *
+     * See docs/spike-html-weight.md.
      */
-    compactIds?: boolean | 'ids';
+    compactIds?: boolean | 'ids' | 'lists';
     /** `renderer: 'string'`: called with the reason, for each page rendered by the happy-dom renderer instead. */
     onFallback?: (reason: string, html: string) => void;
   },
 ): Promise<
-  ((html: string, options?: { resumable?: boolean; /** Per render, see `lazyDefine` above. */ lazyDefine?: 'wake' | 'idle' | null | false; /** Per render, see `compactIds` above. */ compactIds?: boolean | 'ids'; /** A CSP nonce (base64 or base64url only, else a TypeError) for the inline event-queue script of a resumable render. The `rs/state` data block carries none (not executed, so CSP does not apply). Per render: fresh per response. */ nonce?: string }) => Promise<string>) & {
+  ((html: string, options?: { resumable?: boolean; /** Per render, see `lazyDefine` above. */ lazyDefine?: 'wake' | 'idle' | null | false; /** Per render, see `compactIds` above. */ compactIds?: boolean | 'ids' | 'lists'; /** A CSP nonce (base64 or base64url only, else a TypeError) for the inline event-queue script of a resumable render. The `rs/state` data block carries none (not executed, so CSP does not apply). Per render: fresh per response. */ nonce?: string }) => Promise<string>) & {
     /** `renderer: 'string'`: how many pages fell back to the happy-dom renderer, and why the last one did. */
     fallbacks?: number;
     lastFallback?: string | null;

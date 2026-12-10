@@ -202,7 +202,7 @@ test('client: resuming hydrates nothing on load, then only what an event reaches
 
 test('server: compactIds writes s-rs bare and the state as an array by document order, and nothing else changes', async () => {
   const page = '<ssr-list items="a,b,c"></ssr-list><ssr-card heading="Other"></ssr-card>';
-  const plain = await render(page);
+  const plain = await render(page, { compactIds: false });
   const compact = await render(page, { compactIds: true });
   assert.match(compact, /<script type="rs\/state" e="click">\[0,.*\{.*\}/);
   assert.doesNotMatch(compact, / s-rs="/);
@@ -262,7 +262,9 @@ async function servePage(browser, html) {
 test('server: a list with nothing to run on the client says how far it reaches', async () => {
   const html = await render('<ssr-shop></ssr-shop>');
   // Its first node's mark carries the list's last claim and how many nodes it spans.
-  assert.match(html, /<ul><!--\^t\d+~\d+:\d+-->/);
+  assert.match(html, /<ul><!--\^t\d+~\d+:\d+(\*\d+)?-->/);
+  // Every mark, with `compactIds: false`.
+  assert.match(await render('<ssr-shop></ssr-shop>', { compactIds: false }), /<ul><!--\^t\d+~\d+:\d+-->/);
   // Not when resuming is off: every component hydrates, so the list must too.
   assert.doesNotMatch(await render('<ssr-shop></ssr-shop>', { resumable: false }), /~\d+:\d+/);
 });
@@ -276,8 +278,8 @@ test('client: a woken component keeps a server list as it is until the list chan
     await page.click('ssr-shop button');
     await tick();
     assert.equal(await page.textContent('ssr-shop button'), '1');
-    // The list wasn't touched: its items still carry the server's marks.
-    assert.equal(await page.evaluate(() => document.querySelectorAll('ssr-shop li[r\\:n]').length), 3);
+    // The list wasn't touched: it is regular, so only its first item carries the server's marks (the others are derived when the list changes).
+    assert.equal(await page.evaluate(() => document.querySelectorAll('ssr-shop li[r\\:n]').length), 1);
     // Now it changes: the server's items are adopted in place, then moved.
     await page.evaluate(() => (document.querySelector('ssr-shop').items = 'ccc,a,bb,dddd'));
     await tick();

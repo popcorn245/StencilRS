@@ -109,7 +109,7 @@ const warnDefined = (html) => {
   }
 };
 
-async function createDomRenderer(load, { url = 'http://localhost/', settleRounds = 20, resumable = true, lazyDefine, compactIds = false } = {}, isolate) {
+async function createDomRenderer(load, { url = 'http://localhost/', settleRounds = 20, resumable = true, lazyDefine, compactIds = 'lists' } = {}, isolate) {
   lazyDefine = lazyMode(lazyDefine);
   const { Window } = await import('happy-dom');
   // Script evaluation stays explicitly off (happy-dom's default today; pinned so a default change cannot enable it).
@@ -168,7 +168,8 @@ async function createDomRenderer(load, { url = 'http://localhost/', settleRounds
       if (now) eager.add(host.localName);
       return id;
     };
-    nextId.cid = cid;
+    nextId.cid = cid === true || cid === 'ids';
+    nextId.lists = cid === true || cid === 'lists';
     nextId.stateless = () => (state ? stateless : -1);
     let out = '';
     out += serializeKids(document.body.firstChild, ids, nextId, null);
@@ -177,7 +178,7 @@ async function createDomRenderer(load, { url = 'http://localhost/', settleRounds
     // `e`: the events to delegate, for the components that wait.
     if (state) {
       const e = [...types].join(',');
-      out += `<script type="rs/state" e="${e}"${ld ? ` ld="${ld}" lt="${[...seen].filter((t) => !eager.has(t))}"` : ''}>${JSON.stringify(cid ? Array.from({ length: next + 1 }, (_, i) => state[i] || 0) : state).replace(/</g, '\\u003c')}</script>`;
+      out += `<script type="rs/state" e="${e}"${ld ? ` ld="${ld}" lt="${[...seen].filter((t) => !eager.has(t))}"` : ''}>${JSON.stringify(nextId.cid ? Array.from({ length: next + 1 }, (_, i) => state[i] || 0) : state).replace(/</g, '\\u003c')}</script>`;
       // Interactive before the runtime arrives: this catches those events until it does (which
       // replays them, see `replay` in runtime.js), and says so with an `rsinit` event.
       if (e) out += `<script${nonceText}>(d=>{const q=[],t="${e}".split(","),f=e=>q.push([e,e.composedPath()]);for(const k of t)d.addEventListener(k,f,!0);d.__rsq={q,off(){for(const k of t)d.removeEventListener(k,f,!0)}};d.dispatchEvent(new Event("rsinit"))})(document)</script>`;
@@ -207,7 +208,7 @@ async function createDomRenderer(load, { url = 'http://localhost/', settleRounds
  * render of the default renderer does.
  */
 async function createHybrid(load, options) {
-  const { url, resumable = true, lazyDefine, compactIds = false, onFallback = null } = options;
+  const { url, resumable = true, lazyDefine, compactIds = 'lists', onFallback = null } = options;
   const { createStringRenderer } = await import('./runtime-string.js');
   let strRender;
   try {
@@ -379,7 +380,7 @@ function serializeKids(first, ids, nextId, ctx) {
       const r = n.__rsr;
       const s = nextId.stateless();
       if (r && n.__rsh.__rc === 1 && s >= 0 && s === o.s && !o.merged && /^<!--\^t[\d.,]+-->$/.test(out[o.i])) {
-        const len = nextId.cid === true ? elideList(out, kids, o.i, ctx, r[1]) : 0;
+        const len = nextId.lists ? elideList(out, kids, o.i, ctx, r[1]) : 0;
         out[o.i] = `${out[o.i].slice(0, -3)}~${r[1]}:${count - o.c - 2 * Math.max(len - 1, 0)}${len ? `*${len}` : ''}-->`;
       }
       open.delete(n);

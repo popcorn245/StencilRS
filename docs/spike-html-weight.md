@@ -310,3 +310,27 @@ list mark, `*500` turned into `*500.7`, that the client verifies on the entries'
   components, the `compactIds` numbering recurses into shadow roots (covered by the fixture test with shadow badges, not by a big page).
 * Firefox/WebKit untested; Chromium only. Streaming pages untested. Throttled-network load time not measured (only bytes).
 * Brotli sizes use a 4 MB window; a CDN's default window may be smaller, which shrinks the dedupe of the state against the content.
+
+## 6. Default: `compactIds: 'lists'` (issue #325)
+
+Section 4 left regular lists opt-in because of the render-time cost and the ids' document-order assumption. The two are separable: the list
+elision does not use bare ids (the claim numbers stay explicit, the state stays keyed by id), so `compactIds` now has a `'lists'` value and it is
+the **default** of `createRenderer`, `createStringRenderer` and the per-render option. `false` gives the previous full-marks format, `'ids'` and `true`
+are as before. `'ids'` stays opt-in (document order of stitched or streamed pages).
+
+Bytes, 500-card page (gzip level 9 / brotli q11, window 4 MB; deterministic, `bench/load/spike-lists.mjs`):
+
+| Page | Raw B | Gzip B | Brotli B | Gzip over Lit (el.) / Lit (tpl) / Solid / Astro |
+|---|---:|---:|---:|---|
+| before (`false`, the old default) | 178,481 | 15,944 | 6,834 | 3.51x / 4.53x / 3.44x / 4.91x |
+| **after (`'lists'`, the new default)** | 159,111 | **10,072** | **4,636** | **2.21x / 2.86x / 2.17x / 3.10x** |
+| `'ids'` (opt-in) | 172,693 | 12,976 | 6,046 | 2.85x / 3.68x / 2.80x / 4.00x |
+| `true` (opt-in) | 153,323 | 6,907 | 3,582 | 1.52x / 1.96x / 1.49x / 2.13x |
+
+The excess over each competitor (gzip bytes above Lit el. 4,548, Lit tpl 3,522, Solid 4,633, Astro 3,244) went from 11.4 / 12.4 / 11.3 / 12.7 KB to
+5.5 / 6.5 / 5.4 / 6.8 KB: halved on all four.
+
+Render time. The elided marks used to be wrapped in two markers each (4 per entry); now one marker per piece indexes the text in a side array
+(`RC.elv`, comment starts as bare numbers), and the pass writes the text back only for lists that are not kept as the server left them. Interleaved
+A/B, `render.sync`, 300 pairs, median per-pair ratio: `'lists'` / `false` 1.05 to 1.06 (was 1.14 to 1.25 with the wrapped markers; `cpu-prof`:
+2,196 ms against 2,265 ms for 600 renders, +3%). `'ids'` / `false` 1.01. The box ran other agents, so absolute ms moved between runs (2.7 to 3.7 ms).

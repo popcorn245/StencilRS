@@ -9,7 +9,7 @@ const bench = new URL('..', import.meta.url);
 const render = await createStringRenderer(() => import('../dist-load-stencilrs-server/string/entry-server.js'));
 const shell = readFileSync(new URL('dist-load-stencilrs/index.html', bench), 'utf8');
 const rows = [];
-for (const [name, opt] of [['default', false], ['ids', 'ids'], ['lists', true]]) {
+for (const [name, opt] of [['default', false], ['ids', 'ids'], ['lists', true], ['listsonly', 'lists']]) {
   const body = await render('<load-app></load-app>', { compactIds: opt });
   const dir = new URL(`dist-load-v-${name}/`, bench);
   cpSync(new URL('dist-load-stencilrs/', bench), dir, { recursive: true });

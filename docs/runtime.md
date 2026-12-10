@@ -311,26 +311,28 @@ nonce must be fresh per response. The `<script type="rs/state">` data block carr
 apply to it. Without a nonce the output is byte-identical to before. `engine.nonce(...)` is middleware that sets `res.locals.stencil.nonce`
 (the same as `res.render(view, { stencil: { nonce } })`); a nonce per request is part of the render options, so it misses `renderCache`.
 
-### Smaller resumable HTML: `compactIds` (opt-in)
+### Smaller resumable HTML: `compactIds` (`'lists'` by default)
 
 ```js
 const render = await createRenderer(load, { compactIds: true }); // or per render: render(html, { compactIds: true })
 ```
 
-Most of a resumable page's gzipped weight is marks and state, not content. `compactIds` trims both:
+Most of a resumable page's gzipped weight is marks and state, not content. `compactIds` has three parts:
 
-- `s-rs` is written bare and the state script becomes an array; the client numbers hosts in document order.
-- A regular list (two or more entries, each one element of the same host, claim numbers in step) keeps only its first
-  entry's marks; the list mark carries the count (`~2005:502*500`) and the client writes the rest back before it reads them.
-  Any other list keeps every mark.
+- `'lists'` (the default): a regular list (two or more entries, each one element of the same host, claim numbers in step) keeps only
+  its first entry's marks; the list mark carries the count (`~2005:502*500`) and the client writes the rest back before it reads
+  them. Any other list keeps every mark. `compactIds: false` writes every mark, as before this was the default.
+- `'ids'`: `s-rs` is written bare and the state script becomes an array; the client numbers hosts in document order. Opt-in.
+- `true`: both.
 
-The 500-card benchmark page: 15,918 → 6,884 B gzip (-57%), 6,751 → 3,567 B brotli. Client load and first click
-unchanged in Chromium; the client runtime grows about 200 B gzip; the string renderer takes about 20% longer
-(+0.45 ms for 500 entries). `compactIds: 'ids'` keeps only the first part.
+The 500-card benchmark page (gzip / brotli): `false` 15,944 / 6,834 B; `'lists'` (default) 10,072 / 4,636 B (-37%);
+`'ids'` 12,976 / 6,046 B; `true` 6,907 / 3,582 B (-57%). Client load and first click unchanged in Chromium; the client runtime
+carries about 200 B gzip for lists. The string renderer takes about 3 to 6% longer with lists (the numbering pass blanks the left-out marks).
 
-Limits: ids rely on document order, so do not use it on pages that are stitched, reordered or streamed out of order.
-The streaming and islands responders do not pass it through yet (they render default pages). A third party that
-reorders a list's entries before the runtime reads them is not detected. Details: [spike-html-weight.md](spike-html-weight.md).
+Limits: ids rely on document order, so do not use `'ids'` on pages that are stitched, reordered or streamed out of order; that
+is why it is not the default. Lists do not rely on ids, but a third party that reorders a list's entries before the runtime reads
+them is not detected. The streaming and islands responders pass the renderer's default through. Details:
+[spike-html-weight.md](spike-html-weight.md).
 
 ### Lazy define: `lazyDefine: 'wake'` (the default, deviates from the web platform)
 
