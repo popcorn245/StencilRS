@@ -78,6 +78,16 @@ const ssrMed = (page, mode, k) => ssr.timing[k].results[`${page}.${mode}`].media
 const ssrX = (a, b) => `${(a / b).toFixed(1)}×`
 const ssrEqual = ssr.equal ? 'it was, on all ' + ssr.comparisons + ' combinations' : 'it was not: see the JSON'
 const L = 'list-50', DSD = 'declarative-shadow-dom'
+
+// Signals (examples/starter/bench/signals): one page per runtime, 1,000 cells, Chromium.
+import sig from './data/benchmarks-signals.json'
+import mem from './data/benchmarks-signals-members.json'
+const sm = (c) => (c ? `${c.summary.median}` : 'n/a')
+const sigHead = ['Case', 'Stencil runtime', 'stencilrs', 'Stencil, first change', 'stencilrs, first change', 'Create 1,000: Stencil', 'Create 1,000: stencilrs']
+const sigRows = sig.rows.map((r) => [r.name, sm(r.stencil?.warm), sm(r.stencilrs?.warm), sm(r.stencil?.first), sm(r.stencilrs?.first), sm(r.stencil?.create), sm(r.stencilrs?.create)])
+const memHead = ['Scope', 'Kind', 'Stencil runtime: work (shown)', 'stencilrs: work (shown)']
+const ws = (x) => (x ? `${x.work.summary.median} (${x.shown.summary.median})` : 'n/a')
+const memRows = mem.rows.map((r) => [r.scope, r.kind, ws(r.stencil), ws(r.stencilrs)])
 </script>
 
 # Benchmarks
@@ -434,6 +444,33 @@ npm run build:ssr && npm run build:hydrate   # Stencil 5's hydrate app and stenc
 npm run check:ssr                            # byte-for-byte parity of the two
 node bench-ssr.mjs --machine "my machine"    # writes ../../site/data/benchmarks-ionic-ssr.json; --help lists the options
 ```
+
+## Signals and component state
+
+1,000 cells on one page, each a component, in Chromium ({{ sig.machine.browser }}) on {{ sig.machine.cpu }}, {{ sig.machine.os }};
+Stencil {{ sig.versions.stencil }}. Every case is the same page on Stencil's own runtime and on the stencilrs runtime; TC39 and
+`@Signal()` rows exist only on stencilrs. Medians of {{ sig.runs }} runs, ms; lower is better. Full guide to which one to use:
+[docs/signals.md](https://github.com/popcorn245/StencilRS/blob/next/docs/signals.md).
+
+### A change, until every cell shows it
+
+{{ sig.units }}.
+
+<DataTable :head="sigHead" :rows="sigRows" />
+
+Stencil's runtime waits for the next animation frame before it renders a `@Prop`, `@State` or store change, which is most of its
+time in the rows where each cell renders; stencilrs renders in the same task. A signal placed in the template renders nothing on
+either runtime: only the text that shows it changes.
+
+### `@Prop`, `@State`, `@Signal()` or a signal in the template
+
+{{ mem.units }}.
+
+<DataTable :head="memHead" :rows="memRows" />
+
+`node bench/signals/run.mjs 21 --out ../../site/data/benchmarks-signals.json` and
+`node bench/signals/members.mjs 21 --out ../../site/data/benchmarks-signals-members.json` in `examples/starter`, after
+building `bench/signals/vite.stencil.config.ts` and `vite.stencilrs.config.ts`. `CHROME` picks the browser.
 
 ## Reproduce
 
