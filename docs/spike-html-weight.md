@@ -334,3 +334,50 @@ Render time. The elided marks used to be wrapped in two markers each (4 per entr
 (`RC.elv`, comment starts as bare numbers), and the pass writes the text back only for lists that are not kept as the server left them. Interleaved
 A/B, `render.sync`, 300 pairs, median per-pair ratio: `'lists'` / `false` 1.05 to 1.06 (was 1.14 to 1.25 with the wrapped markers; `cpu-prof`:
 2,196 ms against 2,265 ms for 600 renders, +3%). `'ids'` / `false` 1.01. The box ran other agents, so absolute ms moved between runs (2.7 to 3.7 ms).
+
+## 7. Default: `compactIds: 'auto'` (issue #325)
+
+Bare ids (`true`) are 6.9 KB against 10.1 KB for `'lists'` on the 500-card page, and were left opt-in because they rest on document order. The
+default is now `'auto'`: the renderer picks per render, `true` when it knows it wrote the whole page and `'lists'` otherwise. Explicit `false`,
+`'lists'`, `'ids'` and `true` mean what they did.
+
+What the renderer can know. It sees one thing, the markup it is given. It resolves to `true` when that markup is a complete document: it opens
+(after a BOM, whitespace and comments) with `<!doctype` or `<html` and ends with `</html>` (`compact-ids.js`). Everything else, a fragment, an island,
+a body part for a shell, a cut-off document, is `'lists'`. The decision is made once per render, from the input, before either renderer runs, so the
+string renderer, the happy-dom renderer and the hybrid one's fallback agree (each page is byte-identical between them for every mode). It cannot see
+how the output is sent: a document that is streamed out of order or stitched after the render needs `compactIds: 'lists'`.
+
+Per path:
+
+| Path | Resolves to | Why |
+|---|---|---|
+| `render('<app/>')`, a fragment or body part (the bench page, any page inserted into a shell) | `'lists'` | a part that is stitched into another page; order is not the renderer's to promise |
+| `render('<!doctype html><html>...</html>')`, one call | `true` | the whole page, in one piece, in document order. The string renderer does not take a document, so the hybrid one hands it to happy-dom (as it did before); the output is the head's and the body's content |
+| `resumable: false` | no ids written | nothing to compact |
+| Express engine, islands, streaming (`stencilEngine`, `express-islands.js`, `express-stream.js`) | not applicable | they render through Stencil's hydrate app, which has no `compactIds` (grep); ids are `s-id` with an `idBase` per island, unchanged |
+| explicit `false`, `'lists'`, `'ids'`, `true` | as given | |
+
+Mixing. The client already told the encodings apart per host (`s-rs` bare or `s-rs="n"`) and per page (the state is an array or an object). What it
+did not do is stop a host of one kind from reading the state of a page of the other kind: a bare page that gets a fragment rendered with `'lists'`
+stitched in (host `s-rs="1"`) would have read the first host's state by its number (test: the heading of the stitched card came back as the page's
+first card's). `connectedCallback` now takes state from the page only when the host's kind matches the page's (`__sid` set, and the state script's
+first character is `[`); a host of the other kind hydrates over its markup, takes no state, and renders again if the markup does not match. This is
+safety, not support: two resumable renders in one page still have one state script, and the client reads the first.
+
+Bytes (500-card page, gzip 9 / brotli 11, `bench/load/spike-lists.mjs`; `LAZY_DEFINE=null` for `spike-check.mjs`):
+
+| Input | Raw B | Gzip B | Brotli B |
+|---|---:|---:|---:|
+| fragment, before (`'lists'`) and after (`'auto'`) | 159,111 | 10,072 | 4,636 |
+| document, before (`'lists'`) | 159,111 | 10,072 | 4,636 |
+| **document, after (`'auto'`)** | **153,323** | **6,907** | **3,582** |
+
+The 500-card bench renders a fragment (`<load-app>` inserted into `index.html`), so its default stays at 10.1 KB; a caller that renders the whole
+document gets 6.9 KB (1.52x Lit el., 1.96x Lit tpl, 1.49x Solid, 2.13x Astro in gzip).
+
+Render time (`bench/load/spike-server-time.mjs 300`): `'lists'` against `'auto'` on a fragment, median per-pair ratio 0.99 (the check is a regex that
+fails on the first character); string renderer 2.8 ms for both. A document is rendered by happy-dom, about 110 ms on this page, as it was.
+
+Chromium (`check.mjs`, `spike-check.mjs`): the fragment and the document page pass, as do all variants; a page served in 12 chunks with the module script
+in `<head>` (`async`) resumes for the fragment page, the document page and every explicit mode (500 cards, names, clicks, no errors). That check
+did not break bare ids either: the runtime numbers on first need and the state script comes last, so it is no proof for out-of-order streams.

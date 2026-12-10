@@ -9,9 +9,11 @@
 // Once loaded, the plugin is brought up to date by replaying the hooks that already ran (`config`,
 // `configResolved`, `configureServer`, `buildStart`) and then called from vite.js's own hooks.
 // The inventory of what @stencil/unplugin does, and which of it is where, is in docs/vite-plugin.md.
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync } from 'node:fs';
 import { readFile, readdir } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
+
+import { readSource } from './vite-css.js';
 
 const VIRTUAL_GLOBAL_IMPORTS = ['stencil-hydrate', 'stencil-component-globals', 'stencil-css-components'];
 const VIRTUAL_GLOBAL_ID_RE = new RegExp(`^(${VIRTUAL_GLOBAL_IMPORTS.join('|')})$`);
@@ -31,7 +33,7 @@ export const virtualGlobalAlias = (userConfig, env) => ({
 /** Does a stylesheet mention one of the virtual global stylesheet imports? */
 export const mentionsVirtualGlobalImport = (file) => {
   try {
-    return VIRTUAL_GLOBAL_IMPORT_RE.test(readFileSync(file, 'utf8'));
+    return VIRTUAL_GLOBAL_IMPORT_RE.test(readSource(file));
   } catch {
     return false;
   }

@@ -228,6 +228,64 @@ test('server: compactIds writes s-rs bare and the state as an array by document 
   assert.deepEqual(state(compact), Array.from({ length: ids.length + 1 }, (_, i) => obj[i] || 0));
 });
 
+const docOf = (body) => `<!doctype html><html><head></head><body>${body}</body></html>`;
+const stateOf = (h) => JSON.parse(h.match(/<script type="rs\/state"[^>]*>(.*?)<\/script>/)[1]);
+
+test("server: compactIds 'auto' (the default) writes bare ids for a complete document and 'lists' for anything else", async () => {
+  const body = '<ssr-list items="a,b,c"></ssr-list><ssr-card heading="Other"></ssr-card>';
+  const doc = docOf(body);
+  // No option: auto. A fragment keeps 'lists' (ids written out, the state an object); a complete document gets bare ids.
+  assert.equal(await render(body), await render(body, { compactIds: 'lists' }));
+  assert.equal(await render(body, { compactIds: 'auto' }), await render(body, { compactIds: 'lists' }));
+  assert.equal(await render(doc), await render(doc, { compactIds: true }));
+  assert.doesNotMatch(await render(body), / s-rs(?!=")/);
+  assert.match(await render(doc), / s-rs[ >]/);
+  assert.ok(Array.isArray(stateOf(await render(doc))));
+  assert.ok(!Array.isArray(stateOf(await render(body))));
+  // The same page, written as the fragment and as the document: only the ids and the state differ.
+  const norm = (h) => h.replace(/ s-rs(="\d+")?/g, ' s-rs').replace(/<script type="rs\/state".*?<\/script>/, '');
+  assert.notEqual(await render(doc), await render(body));
+  assert.match(norm(await render(doc)), /<ssr-list/);
+  // Not a complete document: a body part, a document cut off, a fragment that merely mentions a doctype.
+  for (const part of ['<!doctype html><html><head></head><body>' + body, '<html><body>' + body, body + '</html>', `<div><!doctype html></div>${body}`]) {
+    assert.equal(await render(part), await render(part, { compactIds: 'lists' }), part.slice(0, 40));
+  }
+  // A document with a BOM, a leading comment, a bare <html> tag and an upper-case doctype is still a document.
+  for (const full of [`﻿<!-- c -->\n${doc}\n`, `<html><head></head><body>${body}</body></html>`, `<!DOCTYPE HTML><HTML><BODY>${body}</BODY></HTML>`]) {
+    assert.equal(await render(full), await render(full, { compactIds: true }), full.slice(0, 40));
+  }
+  // Explicit values keep their meaning for a document, too.
+  for (const cid of [false, 'lists', 'ids', true]) {
+    const out = await render(doc, { compactIds: cid });
+    assert.equal(/ s-rs[ >]/.test(out), cid === 'ids' || cid === true, String(cid));
+  }
+  assert.ok(!Array.isArray(stateOf(await render(doc, { compactIds: false }))));
+  // Without resuming there are no ids to leave out.
+  assert.equal(await render(doc, { resumable: false }), await render(doc, { resumable: false, compactIds: true }));
+});
+
+test("client: a bare page that gets a fragment of 'lists' stitched in (or the reverse) resumes its own hosts and gives the fragment's none of their state", chromiumOnly, async () => {
+  const whole = await render(docOf('<ssr-card heading="Alpha"></ssr-card>')); // auto: bare ids, state by position
+  const piece = await render('<ssr-card heading="Beta"></ssr-card>'); // auto: 'lists' (ids written out, state an object)
+  assert.ok(Array.isArray(stateOf(whole)) && !Array.isArray(stateOf(piece)));
+  const markup = (h) => h.replace(/<script[\s\S]*$/, '').replace(/^<style[\s\S]*?<\/style>/, '');
+  const browser = await chromium.launch();
+  try {
+    for (const [name, page1, other, heading1, heading2] of [['bare page, listed fragment', whole, piece, 'Alpha', 'Beta'], ['listed page, bare fragment', piece, whole, 'Beta', 'Alpha']]) {
+      const { page, errors, define } = await servePage(browser, page1);
+      // The second part arrives (stitched) before the components load.
+      await page.evaluate((h) => document.body.insertAdjacentHTML('beforeend', h), markup(other));
+      await define();
+      const headings = await page.evaluate(() => [...document.querySelectorAll('ssr-card')].map((c) => c.heading));
+      assert.deepEqual(headings, [heading1, heading2], name);
+      assert.deepEqual(errors, [], name);
+      await page.close();
+    }
+  } finally {
+    await browser.close();
+  }
+});
+
 test('client: a compactIds page resumes like a default one (ids by document order, shadow hosts included)', chromiumOnly, async () => {
   const html = await render('<ssr-list items="a,b,c"></ssr-list><ssr-card heading="Other"></ssr-card>', { compactIds: true });
   const browser = await chromium.launch();

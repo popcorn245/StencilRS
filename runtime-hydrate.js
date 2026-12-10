@@ -497,7 +497,10 @@ const wakeAncestors = (el, type) => {
 
 /** Whether a server-rendered host that is connecting waits for something to need it (and has its state ready or on the way); see Resuming. */
 const canResume = (el, id) => {
-  if (!hasState()) return false;
+  // A page's ids are all bare (its state is an array) or all written out (an object). A host of the other kind (a fragment
+  // rendered on its own and stitched in) would read another host's state by its number, so it takes none: it hydrates over its
+  // markup and renders again if that does not match.
+  if (!hasState() || (el.__sid !== undefined) !== (stateEl.textContent.charCodeAt(0) === 91)) return false;
   const wait = !el.hasAttribute('s-rh') && classCanWait(el.constructor);
   el.__ps = id;
   if (!wait) loadStateOf(el);

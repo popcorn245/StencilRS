@@ -358,27 +358,35 @@ nonce must be fresh per response. The `<script type="rs/state">` data block carr
 apply to it. Without a nonce the output is byte-identical to before. `engine.nonce(...)` is middleware that sets `res.locals.stencil.nonce`
 (the same as `res.render(view, { stencil: { nonce } })`); a nonce per request is part of the render options, so it misses `renderCache`.
 
-### Smaller resumable HTML: `compactIds` (`'lists'` by default)
+### Smaller resumable HTML: `compactIds` (`'auto'` by default)
 
 ```js
-const render = await createRenderer(load, { compactIds: true }); // or per render: render(html, { compactIds: true })
+const render = await createRenderer(load, { compactIds: 'lists' }); // or per render: render(html, { compactIds: true })
 ```
 
-Most of a resumable page's gzipped weight is marks and state, not content. `compactIds` has three parts:
+Most of a resumable page's gzipped weight is marks and state, not content. `compactIds` has these values:
 
-- `'lists'` (the default): a regular list (two or more entries, each one element of the same host, claim numbers in step) keeps only
+- `'auto'` (the default): the renderer decides per render. It writes `true` when the markup it was given is a complete document (it opens with
+  a doctype or `<html>` and ends with `</html>`: the whole page, in one call), and `'lists'` for anything else (a fragment, an island, a body part
+  that goes into a shell). The renderer cannot see how its output is sent, so a document that is streamed out of order or stitched after the
+  render needs `compactIds: 'lists'`. The string renderer does not take a document: the hybrid one renders it with happy-dom, as it always did.
+- `'lists'`: a regular list (two or more entries, each one element of the same host, claim numbers in step) keeps only
   its first entry's marks; the list mark carries the count (`~2005:502*500`) and the client writes the rest back before it reads
-  them. Any other list keeps every mark. `compactIds: false` writes every mark, as before this was the default.
-- `'ids'`: `s-rs` is written bare and the state script becomes an array; the client numbers hosts in document order. Opt-in.
-- `true`: both.
+  them. Any other list keeps every mark.
+- `false`: every mark, as before lists became the default.
+- `'ids'`: `s-rs` is written bare and the state script becomes an array; the client numbers hosts in document order.
+- `true`: both `'ids'` and `'lists'`.
 
-The 500-card benchmark page (gzip / brotli): `false` 15,944 / 6,834 B; `'lists'` (default) 10,072 / 4,636 B (-37%);
-`'ids'` 12,976 / 6,046 B; `true` 6,907 / 3,582 B (-57%). Client load and first click unchanged in Chromium; the client runtime
+The 500-card benchmark page (gzip / brotli): `false` 15,944 / 6,834 B; `'lists'` 10,072 / 4,636 B (-37%);
+`'ids'` 12,976 / 6,046 B; `true` 6,907 / 3,582 B (-57%). The bench page is a fragment, so `'auto'` gives it the `'lists'` figure; the same page
+rendered as a document gives the `true` one. Client load and first click unchanged in Chromium; the client runtime
 carries about 200 B gzip for lists. The string renderer takes about 3 to 6% longer with lists (the numbering pass blanks the left-out marks).
 
-Limits: ids rely on document order, so do not use `'ids'` on pages that are stitched, reordered or streamed out of order; that
-is why it is not the default. Lists do not rely on ids, but a third party that reorders a list's entries before the runtime reads
-them is not detected. The streaming and islands responders pass the renderer's default through. Details:
+Limits: ids rely on document order. A host whose kind of id is not its page's (a bare page that gets a fragment rendered with `'lists'`
+stitched in, or the reverse) takes no state from the page: it hydrates over its markup and renders again if that does not match, instead of
+reading another host's state. Two resumable renders in one page still share one state script (the first), so stitching them is not supported
+in either mode. Lists do not rely on ids, but a third party that reorders a list's entries before the runtime reads
+them is not detected. Stencil's hydrate app (`stencilEngine`, islands, streaming) has no `compactIds`. Details:
 [spike-html-weight.md](spike-html-weight.md).
 
 ### Lazy define: `lazyDefine: 'wake'` (the default, deviates from the web platform)

@@ -25,20 +25,22 @@ export interface StringRenderOptions {
    */
   lazyDefine?: 'wake' | 'idle' | null | false;
   /**
-   * Which marks and ids of a resumable page are left out. Default `'lists'`.
+   * Which marks and ids of a resumable page are left out. Default `'auto'`.
    *
-   * - `'lists'` (the default): a regular list (two or more entries, each one element of the same host, claim numbers that are
-   *   arithmetic) keeps the marks of its first entry only, and the list mark carries the count; the client writes the rest back
-   *   when the list changes. Any other list keeps every mark. 500-card page: 15.9 to 10.1 KB gzip (-37%).
-   * - `false`: every mark of every list, as before `'lists'` became the default.
+   * - `'auto'` (the default): `true` when the markup passed to the render is a complete document (it opens with a doctype or
+   *   `<html>` and ends with `</html>`, so the renderer wrote the whole page in one call), `'lists'` for anything else
+   *   (a fragment, an island, a part to stitch into another page). A document streamed out of order or stitched after the
+   *   render needs `compactIds: 'lists'`. 500-card page: 15.9 to 6.9 KB gzip.
+   * - `'lists'`: a regular list (two or more entries, each one element of the same host, claim numbers that are
+   *   arithmetic) keeps the marks of its first entry only, and the list mark carries the count. 15.9 to 10.1 KB gzip (-37%).
+   * - `false`: every mark of every list.
    * - `'ids'`: each host's `s-rs` is written bare and the state script is an array by host id; the client numbers the hosts
-   *   in document order itself. Needs the whole page to be one render, in document order (not for fragments the client sees
-   *   out of order, or pages that are split and stitched), which is why it is not the default. 15.9 to 13.0 KB gzip.
+   *   in document order itself. Needs the whole page to be one render, in document order. 15.9 to 13.0 KB gzip.
    * - `true`: `'ids'` and `'lists'` together: 6.9 KB gzip.
    *
    * See docs/spike-html-weight.md.
    */
-  compactIds?: boolean | 'ids' | 'lists';
+  compactIds?: boolean | 'ids' | 'lists' | 'auto';
   /**
    * The URL of the client build's hydration chunk (`hydrateChunkHref`): a page with server-rendered components starts with
    * `<link rel="modulepreload" href="...">` for it, so the browser fetches it with the runtime instead of after it. Without it the

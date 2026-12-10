@@ -9,7 +9,7 @@ import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from 'n
 import { dirname, join, resolve } from 'node:path';
 
 import { transpileAsync, transpileMany } from './index.js';
-import { compilerMetaOf, hasComponentDecorator, normalizePath, stencilMeta } from './vite-docs.js';
+import { compilerMetaOf, hasComponentDecorator, normalizePath, stencilMeta } from './vite-meta.js';
 
 /**
  * Whether `foldRuntimeFlags` is on when the option is not given. The ONE place to flip the default: `false` makes the option opt-in
@@ -199,8 +199,21 @@ export function createFoldScanner({ resolveImports = true, compileOptions = null
     return c.promise;
   };
   /** A new build: results nobody asked for again are dropped. */
+  // The text of the files this scan read, until the bundler asks for it (`takeSource`): Vite's own load would read each file again.
+  let sources = new Map(); // file -> { stamp, text }
   const newBuild = () => {
     compiled = new Map();
+    sources = new Map();
+  };
+  /**
+   * The text the scan read of `file`, once; null if it did not, or (unless `trust`: a one-shot build, which does not see an edit made while it runs
+   * either way) the file's stat is no longer what it was when read.
+   */
+  const takeSource = (file, trust) => {
+    const s = sources.get(file);
+    if (!s) return null;
+    sources.delete(file);
+    return trust || stampOf(file) === s.stamp ? s.text : null;
   };
 
   /** The entry of a transpile result: `metas` (or `reason` when stencilrs cannot give them), `deps`. */
@@ -299,6 +312,7 @@ export function createFoldScanner({ resolveImports = true, compileOptions = null
           } catch {
             continue;
           }
+          sources.set(file, { stamp, text: source });
           entry = { stamp, deps: [], imports: unique(RELATIVE_IMPORT_RE, source), bare: unique(BARE_IMPORT_RE, source), signals: SIGNALS_RE.test(source), decorated: hasComponentDecorator(source), source, metas: [], done: false };
           cache.set(file, entry);
           if (entry.decorated) pending.push([file, entry]);
@@ -413,7 +427,7 @@ export function createFoldScanner({ resolveImports = true, compileOptions = null
     return { cmps, signalsImport, ssrImport: [...entriesOf.values()].some((e) => e.bare.some((s) => SSR_IMPORT_RE.test(s))), fallback, failed, prebuilt: [...prebuilt.values()], files: seen, watch: [...new Set([...entriesOf.values()].flatMap((e) => e.deps.map(([p]) => p)).concat(scannedFiles))], ms: performance.now() - started };
   }
 
-  return { scan, compile, newBuild };
+  return { scan, compile, newBuild, takeSource };
 }
 
 /** The component metadata of every component under `dirs` (default `root`), once, without a cache: for tools and tests. */

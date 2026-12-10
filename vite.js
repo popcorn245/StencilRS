@@ -39,10 +39,9 @@ import { buildId, foldBuildFlags, transpile, transpileAsync } from './index.js';
 import { createTypecheck, formatFailure } from './vite-typecheck.js';
 import { STENCIL_CSS_PREFIX, createCssPipeline, parseStencilCssId, resolveStencilCss } from './vite-css.js';
 import { createUnionOrderHint } from './vite-hint.js';
-import { configServerRenders, createFileFilter, createProject } from './vite-project.js';
+import { createFileFilter } from './vite-filter.js';
 import { bundledAppData, createFoldScanner, defaultBuildFlags, entryFilesOf, foldBuildReads, foldFlagsForBuild, foldRuntimeFlagsOption, foldedAppDataModule, unscannedRuntimeUsers } from './vite-fold.js';
 import { intlCacheOption, rewriteIntl } from './vite-intl.js';
-import { readCollections } from './ssr-collection.js';
 import { allFeatures, applyRuntimeFeatures, autoRuntimeFeatures, FeatureScan, lightOffError, resolveRuntimeFeatures } from './runtime-features.js';
 import { applyClientRuntimePatches } from './client-patches.js';
 import { buildStringVariant, isStringVariant, resolveStringRuntime } from './vite-string.js';
@@ -83,6 +82,30 @@ const RUNTIME_HOT_FILE = fileURLToPath(new URL('./runtime-hot.js', import.meta.u
 // The runtime's own files: what a module imports from them is not a use of the runtime (`runtimeFeatures`).
 // Forward slashes: Vite's module ids use them on Windows too, and `fileURLToPath` gives backslashes there. A backslash entry never
 // matched, so the feature scan loaded runtime.js, whose own transform waits for that scan: a build that never ends on Windows.
+/**
+ * `createProject` (vite-project.js) as a facade that imports the module on the first `start`, `note` or `changed`: a build with `docs` or
+ * `types` loads the scan and the docs generators, any other build never does. `root` is the working directory when the plugin was made.
+ */
+const lazyProject = (options) => {
+  const base = process.cwd();
+  let real = null;
+  let loading = null;
+  let root = null;
+  const load = () => (loading ??= import('./vite-project.js').then((m) => ((real = m.createProject({ ...options, root: base })), root !== null && real.setRoot(root), real)));
+  return {
+    setRoot(dir) {
+      root = dir;
+      real?.setRoot(dir);
+    },
+    get unsupported() {
+      return real?.unsupported ?? null;
+    },
+    manifestJson: () => real.manifestJson(),
+    start: async () => (await load()).start(),
+    note: async (file, code) => (await load()).note(file, code),
+    changed: async (file) => (await load()).changed(file),
+  };
+};
 const slash = (p) => p.replaceAll('\\', '/');
 const OWN_RUNTIME_SET = new Set([RUNTIME_FILE, RUNTIME_HOT_FILE, SIGNALS_FILE, ...['runtime-hydrate.js', 'runtime-server.js', 'islands-client.js', 'lazy-client.js'].map((f) => fileURLToPath(new URL(`./${f}`, import.meta.url)))].map(slash));
 const RUNTIME_HYDRATE_FILE = slash(fileURLToPath(new URL('./runtime-hydrate.js', import.meta.url)));
@@ -396,11 +419,12 @@ export function stencilrs(options = {}) {
   const collectionSource = new Map();
   const collectionOrigin = new Map();
   let collectionRoots = [];
-  const loadCollections = () => {
+  const loadCollections = async () => {
     collectionSource.clear();
     collectionOrigin.clear();
     collectionRoots = hydrateClient ? hydrateClient.collections.map((n) => `/node_modules/${n}/`) : [];
     if (!hydrateClient?.collections.length || isDev || specPage) return [];
+    const { readCollections } = await import('./ssr-collection.js'); // only a `hydrateClient.collections` build reads them
     const found = readCollections(root, hydrateClient.collections);
     for (const c of found) {
       collectionSource.set(c.file, c.code);
@@ -410,7 +434,7 @@ export function stencilrs(options = {}) {
   };
   const emitExtraTags = async (ctx) => {
     if (hydrateClient?.islands) ctx.emitFile({ type: 'chunk', id: fileURLToPath(new URL('./islands-client.js', import.meta.url)), fileName: 'islands.js', preserveSignature: 'strict' });
-    if (hydrateClient) for (const c of loadCollections()) emitSplit(ctx, c.file, c.tagName);
+    if (hydrateClient) for (const c of await loadCollections()) emitSplit(ctx, c.file, c.tagName);
     for (const [tag, file] of Object.entries((hydrateClient || lazy)?.tags ?? {})) {
       const resolved = await ctx.resolve(file, undefined, { skipSelf: true });
       if (!resolved) ctx.error(`[stencilrs] ${hydrateClient ? 'hydrateClient' : 'lazy'}.tags: cannot resolve ${JSON.stringify(file)} for <${tag}>`);
@@ -430,7 +454,9 @@ export function stencilrs(options = {}) {
   let logger = null;
   let isServe = false;
   const unionHint = createUnionOrderHint(() => logger, { serve: () => isServe });
-  const project = stencilOptions.docs || stencilOptions.types || userFilter ? createProject({ stencil: stencilOptions, resolveImports, onUnported: unionHint.note }) : null;
+  // The project scan and the docs generators (vite-project.js, vite-docs.js: 64 KB) are imported by the first call that needs them, and only
+  // by a build that has `docs`, `types`, `include` or `exclude`. The facade has the scan's own API (`unsupported` and `manifestJson` are read after `start`).
+  const project = stencilOptions.docs || stencilOptions.types || userFilter ? lazyProject({ stencil: stencilOptions, resolveImports, onUnported: unionHint.note }) : null;
   const DOCS_ID = '@stencil/unplugin/docs';
   const DOCS_MODULE = '\0stencil-docs:';
   const notifyDocsChanged = (server) => {
@@ -807,7 +833,7 @@ export function stencilrs(options = {}) {
                 appData,
                 // Only `hydrateClientSide: 'auto'` reads it. Loading stencil.config runs its imports (a Sass plugin pulls in sass-embedded:
                 // about 0.45 s on Windows), so a build that does not ask does not pay.
-                serverRenders: overrides.hydrateClientSide === 'auto' ? await configServerRenders(root) : false,
+                serverRenders: overrides.hydrateClientSide === 'auto' ? await (await import('./vite-project.js')).configServerRenders(root) : false,
                 root,
                 dirs: foldDirs.map((d) => resolve(root, d)).filter((d) => existsSync(d)),
                 signals,
@@ -1144,6 +1170,13 @@ export function stencilrs(options = {}) {
         }
         return { code: css.code, map: null };
       }
+      // The text the fold scan read a moment ago, so the file is read once, not by the scan and again by the bundler. Only for
+      // component files, which this plugin transforms anyway: any other script may belong to another plugin's own load hook
+      // (VitePress data loaders, for one), which answering here would bypass.
+      if (foldScanner && !id.startsWith(BASE_PREFIX) && !id.startsWith('\0') && !id.includes('?') && SCRIPT_RE.test(id)) {
+        const text = foldScanner.takeSource(slash(id), !this.meta?.watchMode);
+        if (text != null && text.includes('@Component')) return { code: text, map: null };
+      }
       if (!id.startsWith(BASE_PREFIX)) return fallbackPlugin.call('load', this, id);
       const file = id.slice(BASE_PREFIX.length);
       this.addWatchFile(file);
@@ -1222,6 +1255,7 @@ export function stencilrs(options = {}) {
     async buildEnd(error) {
       await foldPending; // a scan nobody waited for (no component, no runtime) is done before the build is
       unionHint.flush();
+      loadCss?.flush(); // the stylesheet cache is written once, here, not once per stylesheet
       // 'auto' was decided from the modules loaded from the entries; every module is known now. One that needs a feature the choice left out
       // (something loaded another way) must not be built into a page that fails at run time.
       if (featuresOn && !error && featureOption.mode !== 'all' && featureOption.mode !== 'explicit' && featuresChosen) {
@@ -1298,7 +1332,7 @@ export function stencilrs(options = {}) {
     transform(code, id) {
       const file = id.split('?')[0].replaceAll('\\', '/');
       if (specPage || id.startsWith('\0') || file.includes('/node_modules/') || !SCRIPT_RE.test(file) || file.endsWith('.d.ts') || OWN_RUNTIME_FILES.has(file) || file === INTL_CACHE_FILE) return null;
-      return rewriteIntl(code, id, INTL_CACHE_FILE);
+      return rewriteIntl(code, id, INTL_CACHE_FILE, this.parse ? (c) => this.parse(c, { lang: 'js' }) : undefined);
     },
   };
   const plugins = intlCache ? [plugin, intlPlugin] : [plugin];

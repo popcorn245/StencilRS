@@ -21,6 +21,7 @@ import { resolve } from 'node:path';
 
 import { hydrateChunkHref, hydrateChunkTag } from './hydrate-chunk.js';
 import { nonceAttr } from './nonce.js';
+import { resolveCompactIds } from './compact-ids.js';
 
 export { hydrateChunkHref };
 
@@ -112,7 +113,7 @@ const warnDefined = (html) => {
   }
 };
 
-async function createDomRenderer(load, { url = 'http://localhost/', settleRounds = 20, resumable = true, lazyDefine, compactIds = 'lists', hydrateChunk } = {}, isolate) {
+async function createDomRenderer(load, { url = 'http://localhost/', settleRounds = 20, resumable = true, lazyDefine, compactIds = 'auto', hydrateChunk } = {}, isolate) {
   lazyDefine = lazyMode(lazyDefine);
   const { Window } = await import('happy-dom');
   // Script evaluation stays explicitly off (happy-dom's default today; pinned so a default change cannot enable it).
@@ -129,6 +130,7 @@ async function createDomRenderer(load, { url = 'http://localhost/', settleRounds
   let queue = Promise.resolve();
   const renderPage = async (html, { resumable: resume = resumable, lazyDefine: ld = lazyDefine, compactIds: cid = compactIds, nonce, hydrateChunk: chunk = hydrateChunk } = {}) => {
     ld = lazyMode(ld);
+    cid = resolveCompactIds(cid, html);
     const nonceText = nonceAttr(nonce);
     // Fresh state per request: no styles or components left from the last one.
     document.body.replaceChildren();
@@ -212,7 +214,7 @@ async function createDomRenderer(load, { url = 'http://localhost/', settleRounds
  * render of the default renderer does.
  */
 async function createHybrid(load, options) {
-  const { url, resumable = true, lazyDefine, compactIds = 'lists', hydrateChunk, onFallback = null } = options;
+  const { url, resumable = true, lazyDefine, compactIds = 'auto', hydrateChunk, onFallback = null } = options;
   const { createStringRenderer } = await import('./runtime-string.js');
   let strRender;
   try {
