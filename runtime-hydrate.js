@@ -1,0 +1,593 @@
+// Hydration in place of server markup, and resuming it (docs/runtime.md): the half of runtime.js that only a page a server rendered needs.
+// It is a chunk of its own, loaded when the page has server-rendered hosts (`whenHydrate` in runtime.js), so a client-only app never fetches it.
+// A server preloads it (`<link rel="modulepreload">`: `hydrateChunk` of the renderers) so it arrives with the runtime.
+import { Base, NodePart, SlotPart, makePart, claim, pick, ins, detach, unbind, relocates, styleOf, shadowStyle, injectStyle, canAdopt, MISMATCH, SVG_NS, HAS_LOADED, DIRTY } from './runtime.js';
+
+/* eslint-disable no-undef */
+// The features runtime.js has (`runtimeFeatures`), as constants of a build; the whole runtime without one.
+const F_HYDRATE = typeof __RS_FEAT_HYDRATE__ === 'undefined' || !!__RS_FEAT_HYDRATE__;
+const F_RESUME = F_HYDRATE && (typeof __RS_FEAT_RESUME__ === 'undefined' || !!__RS_FEAT_RESUME__);
+const F_LIGHT = typeof __RS_FEAT_LIGHT__ === 'undefined' || !!__RS_FEAT_LIGHT__;
+const F_SIGNALS = typeof __RS_FEAT_SIGNALS__ === 'undefined' || !!__RS_FEAT_SIGNALS__;
+/* eslint-enable no-undef */
+
+/** What adopting checks server nodes against (the shape of each marked node and of the top level) and which marks sit at the top level, from the template's content. */
+const shapes = (tmpl) => {
+  const shape = (n) => (n.nodeType === 1 ? n.localName : n.nodeType);
+  const marked = pick(tmpl.el, tmpl.order);
+  tmpl.markShape = marked.map(shape);
+  tmpl.topMark = marked.map((n) => n.parentNode === tmpl.el);
+  tmpl.topShape = Array.from(tmpl.el.childNodes, shape);
+};
+
+/** The instance of a template over the server's nodes (the claimed ones), in place of a clone of it. */
+export const adopt = (tmpl, host) => {
+  if (!tmpl.markShape) shapes(tmpl);
+  const top = tmpl.topShape.map((shape) => claim(host, shape, null));
+  // The range's empty first node is not worth a mark: a new one goes where it was.
+  const start = document.createTextNode('');
+  ins(top[0].parentNode, start, top[0]);
+  top.unshift(start);
+  const marked = tmpl.markShape.map((shape) => claim(host, shape, null));
+  const parts = tmpl.parts.map(([m, type, name]) => makePart(type, marked[m], name, marked[m].namespaceURI === SVG_NS, host));
+  let topParts = null;
+  tmpl.parts.forEach(([m], i) => {
+    const p = parts[i];
+    if (tmpl.topMark[m] && (p instanceof NodePart || (F_LIGHT && p instanceof SlotPart))) (topParts ||= new Map()).set(p.m, p);
+  });
+  return { tmpl, frag: document.createDocumentFragment(), parts, start, end: top[top.length - 1], top, topParts };
+};
+
+/* Methods of NodePart that are features of their own, outside the class so that a build without them drops them. */
+/** A list kept as the server rendered it, adopted only once something in it changes (see `setList`). */
+export function undefer(part) {
+  const d = part.defer;
+  part.defer = null;
+  const host = part.host;
+  const map = host.__adoptMap, seq = host.__seq;
+  const { map: mine, logical } = scan(null, host.__rsid, d.first, part.m);
+  host.__adoptMap = mine;
+  host.__seq = d.a;
+  try {
+    part.setList(d.v);
+    unmark(mine, logical);
+  } catch (e) {
+    if (e !== MISMATCH) throw e;
+    // Not what the server rendered: its nodes go, and the list renders from scratch.
+    for (const n of mine.values()) detach(n);
+    part.list = null;
+  } finally {
+    host.__adoptMap = map;
+    host.__seq = seq;
+  }
+}
+
+/**
+ * A hydration mark in a comment: `^` then `t` when it stands for the text node after it, the
+ * claim numbers (`1.3,1.7`), `@<host>` for a logical child of that host, `!` when hidden.
+ * `^t1.9` · `^1.3` · `^t@2` · `^1.4,1.5@2`
+ */
+const parseMark = (d) => {
+  const t = d.charCodeAt(1) === 116; // t
+  let end = d.length;
+  const h = d.charCodeAt(end - 1) === 33; // !
+  if (h) end--;
+  const at = d.indexOf('@');
+  const til = d.indexOf('~');
+  const ids = d.slice(t ? 2 : 1, til >= 0 ? til : at < 0 ? end : at);
+  let r = null, c = 0, e = 0;
+  if (til >= 0) {
+    const s = d.slice(til + 1, at < 0 ? end : at);
+    const colon = s.indexOf(':');
+    const star = s.indexOf('*');
+    r = +s.slice(0, colon);
+    c = +s.slice(colon + 1, star < 0 ? s.length : star);
+    if (star >= 0) e = +s.slice(star + 1);
+  }
+  return { t, n: ids || null, l: at < 0 ? null : d.slice(at + 1, end), h, r, c, e };
+};
+
+/**
+ * Reads the hydration marks the server left for host `id` (see runtime-server.js): the claimed
+ * nodes by number, and the host's logical children, in document order. A `<!--^t...-->` comment
+ * stands for the text node after it (an empty one is made when the text was empty) and is
+ * removed, whichever host gets to it first. Another component's element is not entered unless
+ * it holds slotted content (`r:s`), since none of this host's nodes can be inside otherwise.
+ */
+/**
+ * A regular list (`^t6~2005:502*500`, compactIds): the server wrote the marks of its first entry only, and its element
+ * claims, starts and markers are arithmetic: entry `i` has start `a + 2i`, marker `a + 2i + 1`, and the first
+ * element's claim numbers minus `q * i`, with `q` the claims each entry took (the list spans `a` to `last`, `a + 2 * len`
+ * of them starts and markers). Writes them back as the server writes them for a list that is not regular, so the marks
+ * are read as usual. Anything that is not that shape is left as it is (the claims then do not match, and the host renders again).
+ */
+const expandList = (parent, n, m) => {
+  const a = +m.n;
+  const len = m.e;
+  const q = (m.r - a + 1) / len - 2;
+  const first = n.nextSibling;
+  const marker = first && first.nextSibling;
+  const base = first && first.nodeType === 1 && first.getAttribute('r:n');
+  if (!base || !marker || marker.nodeType !== 8 || !(q > 0)) return;
+  const xs = base.split(',').map(Number);
+  let el = marker.nextSibling;
+  for (let i = 1; i < len; i++) {
+    if (!el || el.nodeType !== 1) return;
+    const next = el.nextSibling;
+    el.setAttribute('r:n', xs.map((x) => x - q * i).join(','));
+    ins(parent, document.createComment(`^t${a + 2 * i}`), el);
+    ins(parent, document.createComment(`^${a + 2 * i + 1}`), next);
+    el = next;
+  }
+};
+
+const scan = (root, id, first = null, stop = null) => {
+  const map = new Map();
+  const logical = [];
+  const pre = `${id}.`;
+  // A bare number is a claim of the component the node is written in: this one while `mine`.
+  let mine = true;
+  const own = (ids) => {
+    if (ids) {
+      for (const k of ids.split(',')) {
+        if (k.startsWith(pre)) return +k.slice(pre.length);
+        if (mine && k.indexOf('.') < 0) return +k;
+      }
+    }
+    return null;
+  };
+  const read = (n, ids, l) => {
+    if (ids) {
+      for (const k of ids.split(',')) {
+        if (k.startsWith(pre)) map.set(+k.slice(pre.length), n);
+        else if (mine && k.indexOf('.') < 0) map.set(+k, n);
+      }
+    }
+    if (l === id) logical.push(n);
+  };
+  const visit = (parent, from, until) => {
+    for (let n = from || parent.firstChild; n && n !== until; n = n.nextSibling) {
+      if (n.nodeType === 1) {
+        const ids = n.getAttribute('r:n');
+        const l = n.getAttribute('r:l');
+        if (ids !== null || l !== null) read(n, ids, l);
+        const sr = sid(n);
+        if ((sr === null || sr === id) && !(n instanceof Base)) visit(n);
+        else if (n.hasAttribute('r:s') || n.__rss) {
+          // Another component holding slotted content: only marks with this one's id count.
+          const was = mine;
+          mine = false;
+          visit(n);
+          mine = was;
+        }
+      } else if (n.nodeType === 8 && n.data.charCodeAt(0) === 94 /* ^ */) {
+        const m = parseMark(n.data);
+        if (m.r !== null && n !== from) {
+          // The start of a list the client may keep as the server left it (`~<last claim>`):
+          // its nodes are read only if it changes. Its marker is the next mark of this host
+          // outside the list's claims.
+          const a = own(m.n);
+          if (a !== null) {
+            // `:<count>` is how many nodes the list spans; the node after them must be its marker.
+            let end = n;
+            for (let i = 0; i < m.c && end; i++) end = end.nextSibling;
+            let k = null;
+            if (end && end.nodeType === 8 && end.data.charCodeAt(0) === 94) k = own(parseMark(end.data).n);
+            if (k === null || (k >= a && k <= m.r)) end = null;
+            if (end) {
+              end.__rsd = { a, b: m.r, first: n };
+              n = end.previousSibling;
+              continue;
+            }
+          }
+        }
+        if (m.e && m.r !== null && own(m.n) !== null) expandList(parent, n, m);
+        if (m.t) {
+          let text = n.nextSibling;
+          if (!text || text.nodeType !== 3 || text.__rsMark !== undefined) text = ins(parent, document.createTextNode(''), n.nextSibling);
+          text.__rsMark = m;
+          detach(n);
+          n = text;
+        }
+        read(n, m.n, m.l);
+      } else if (n.nodeType === 3 && n.__rsMark) {
+        read(n, n.__rsMark.n, n.__rsMark.l);
+      }
+    }
+  };
+  if (first) visit(stop.parentNode, first, stop);
+  else visit(root);
+  return { map, logical };
+};
+
+/**
+ * A host's id: its `s-rs`. A page rendered with `compactIds` writes the attribute bare, and the ids are the
+ * hosts' places in document order (a host, then the hosts in its shadow tree, then those in its light
+ * children), as the server counted them. Numbered the first time one is needed, over the whole document; a host that
+ * parses later (a page still arriving when the runtime runs) gets the next number, which holds while the document only grows at its end.
+ */
+let sidK = 0;
+const sidWalk = (root) => {
+  for (const c of root.querySelectorAll('[s-rs]')) {
+    if (c.__sid === undefined && c.getAttribute('s-rs') === '') c.__sid = String(++sidK);
+    if (c.shadowRoot) sidWalk(c.shadowRoot);
+  }
+};
+export const sid = (el) => {
+  const v = el.__sid ?? el.getAttribute('s-rs');
+  if (v !== '') return v;
+  sidWalk(document);
+  return el.__sid ?? null;
+};
+
+const MARK_ATTRS = ['r:n', 'r:e'];
+/** After hydration: the host's own marks go. */
+const unmark = (map, logical) => {
+  for (const n of map.values()) if (n.nodeType === 1) for (const a of MARK_ATTRS) n.removeAttribute(a);
+  for (const n of logical) {
+    if (n.nodeType !== 1) continue;
+    n.removeAttribute('r:l');
+    if (n.hasAttribute('r:h')) {
+      n.removeAttribute('r:h');
+      if (n.hidden) n.__hid = true;
+    }
+  }
+};
+
+/**
+ * The fallback when the client's first render doesn't match the server's: render again from
+ * scratch. A shadow host empties its declarative shadow root; a light-DOM host takes back its
+ * logical children and drops the rest.
+ */
+const rehydrate = (host, shadow, id) => {
+  if (shadow) {
+    host.shadowRoot?.replaceChildren();
+    return;
+  }
+  const { logical } = scan(host, id);
+  for (const n of logical) {
+    if (n.nodeType !== 1) continue;
+    n.removeAttribute('r:l');
+    if (n.hasAttribute('r:h')) {
+      n.removeAttribute('r:h');
+      n.hidden = false;
+    }
+  }
+  host.replaceChildren(...logical);
+};
+
+// ---------------------------------------------------------------------------------------------
+// Resuming (lazy hydration)
+//
+// A server-rendered page carries each component's state (`<script type="rs/state">`, see
+// runtime-server.js), parsed the first time something needs it. A component that can wait
+// doesn't render on load: it stays as the server left it, and hydrates (in place, see
+// `__hydrate`) when something needs it: an event inside it (one capture listener per delegated
+// event type on the document hydrates every waiting component on the event's path before the
+// event reaches them), a property or state change, `forceUpdate`, `componentOnReady`, or an event a
+// child emits to it. A component waits only if nothing in it has to run on load: no
+// `componentWillLoad`/`componentDidLoad`/`connectedCallback`, no window or document listeners,
+// no signals, and no `s-rh` (the server's word that its state doesn't go through JSON, or that it
+// listens to a DOM event the document doesn't delegate). Events from before this script ran were
+// caught by the page's inline catcher and are replayed (`replay`).
+
+const SIGNALS = Symbol.for('stencilrs.signals.patched');
+// The page's state script: found on the first server-rendered component, parsed on first use.
+let stateEl, pageState;
+const hasState = () => {
+  if (stateEl === undefined) {
+    stateEl = document.querySelector('script[type="rs/state"]');
+    if (stateEl) for (const type of (stateEl.getAttribute('e') || '').split(',')) if (type) waitTypes.add(type);
+    const early = document.__rsq;
+    if (early) {
+      // The page's inline catcher (runtime-server.js) held the events from before this script
+      // ran. It stops now; they replay once the components are defined.
+      document.__rsq = null;
+      early.off();
+      if (early.q.length) setTimeout(() => replay(early.q));
+    }
+  }
+  return stateEl !== null;
+};
+/** Each early event: the waiting components it reaches wake, then its handlers run along its path. */
+const replay = (q) => {
+  for (const [e, path] of q) {
+    wakeFor(e.type, path);
+    for (const n of path) {
+      if (e.cancelBubble) break;
+      const p = n.__rsev && n.__rsev[e.type];
+      if (p && p.fn) p.fn(e);
+    }
+  }
+};
+const stateOf = (id) => {
+  if (pageState === undefined) pageState = stateEl ? JSON.parse(stateEl.textContent) : null;
+  return pageState && pageState[id];
+};
+const canWait = new WeakMap();
+const classCanWait = (Cstr) => {
+  let ok = canWait.get(Cstr);
+  if (ok === undefined) {
+    const p = Cstr.prototype;
+    const meta = Cstr.__meta;
+    ok = !p.componentWillLoad && !p.componentDidLoad && !p.__connected && !p[SIGNALS] && !meta.listeners.some(([, , target]) => target);
+    canWait.set(Cstr, ok);
+  }
+  return ok;
+};
+let delegating = false;
+/** Waiting components by their server id. */
+const waiting = new Map();
+/** Wakes the components whose handlers for `type` sit on `path` (innermost first), outermost first. */
+/** The event types some waiting component listens to. */
+const waitTypes = new Set();
+const wakeFor = (type, path) => {
+  if (!waitTypes.has(type)) return;
+  if (pending.size) for (const n of path) if (n.nodeType === 1 && pending.has(n.localName)) ensureDefined(n.localName);
+  let up = null;
+  for (let j = 0; j < path.length; j++) {
+    const n = path[j];
+    if (n.nodeType !== 1) continue;
+    const a = n.getAttribute('r:e');
+    if (a === null) continue;
+    const i = a.indexOf(':');
+    if (!a.slice(i + 1).split(',').includes(type)) continue;
+    let host;
+    if (i >= 0) host = waiting.get(a.slice(0, i));
+    else {
+      // Bare: the nearest component around the element.
+      for (let k = j + 1; k < path.length; k++) {
+        const p = path[k];
+        if (p instanceof Base) {
+          host = p.__lazy ? p : undefined;
+          break;
+        }
+      }
+    }
+    if (host) (up ||= []).push(host);
+  }
+  if (up) for (let i = up.length - 1; i >= 0; i--) resumeEl(up[i]);
+};
+const onWake = (e) => wakeFor(e.type, e.composedPath());
+// Lazy define (opt-in, `ld` on the state script: "wake" or "idle"): a tag whose every instance on the
+// page waits isn't registered until something needs it: an event on one of its instances (`wakeFor`), a
+// template or element the client renders with the tag (`ensureDefined` in `prepare` and the node
+// part), or, with "idle", when the browser has nothing else to do. Until then its instances stay
+// plain HTMLElements, as the server wrote them.
+const pending = new Map();
+let lazyMode, lazyTags;
+const ensureDefined = (tag) => {
+  const Cstr = pending.get(tag);
+  if (Cstr) {
+    pending.delete(tag);
+    unshim(tag);
+    if (!pending.size) watchAdded(false);
+    customElements.define(tag, Cstr);
+  }
+};
+const defineIdle = () => {
+  const run = () => {
+    for (const tag of pending.keys()) {
+      ensureDefined(tag);
+      break;
+    }
+    if (pending.size) later(run);
+  };
+  const later = (fn) => (globalThis.scheduler?.postTask ? scheduler.postTask(fn, { priority: 'background' }) : globalThis.requestIdleCallback ? requestIdleCallback(fn) : setTimeout(fn));
+  later(run);
+};
+// What a held-back tag's instances can't do yet: its methods. `componentOnReady` and the public methods
+// of the class (`@Method`s are plain methods) are installed on HTMLElement.prototype as accessors that
+// return a forwarder only for an element of a pending tag and are `undefined` for every other element, as
+// before. Calling one defines the tag, upgrades the element (a detached one isn't upgraded by define) and
+// calls the real method. Once the tag is defined the real method shadows the accessor, which is removed
+// when no pending tag has that name. `forceUpdate(el)` doesn't need one: it defines the tag itself.
+const shimmed = new Map(); // method name -> tags that hold it back
+const NOT_API = /^(constructor|render|(dis)?connectedCallback|adoptedCallback|attributeChangedCallback|form\w*Callback|component(Will|Did)\w+|componentShouldUpdate|_.*)$/;
+const upgrade = (el, name) => {
+  ensureDefined(el.localName);
+  customElements.upgrade(el);
+  if (typeof el[name] !== 'function') throw new TypeError(`${el.localName}.${name} is not a function`);
+};
+const methodsOf = (Cstr, meta) => {
+  // The compiler names the `@Method`s; a hand-written component (no `methods`) gets its public-looking ones.
+  if (meta.methods) return ['componentOnReady', ...meta.methods];
+  const own = new Set(meta.names);
+  for (const [, m] of meta.listeners) own.add(m);
+  for (const k in meta.watchers) for (const m of meta.watchers[k]) own.add(m);
+  const names = ['componentOnReady'];
+  for (const [k, d] of Object.entries(Object.getOwnPropertyDescriptors(Cstr.prototype))) if (typeof d.value === 'function' && !own.has(k) && !NOT_API.test(k) && !(k in HTMLElement.prototype)) names.push(k);
+  return names;
+};
+const shim = (tag, names) => {
+  for (const name of names) {
+    let tags = shimmed.get(name);
+    if (!tags) {
+      shimmed.set(name, (tags = new Set()));
+      const call = function (...args) {
+        upgrade(this, name);
+        return this[name](...args);
+      };
+      Object.defineProperty(HTMLElement.prototype, name, {
+        configurable: true,
+        get() {
+          return shimmed.get(name)?.has(this.localName) ? call : undefined;
+        },
+        // A value assigned to a not yet upgraded element is its own, as on any plain element.
+        set(value) {
+          Object.defineProperty(this, name, { value, writable: true, configurable: true, enumerable: true });
+        },
+      });
+    }
+    tags.add(tag);
+  }
+};
+const unshim = (tag) => {
+  for (const [name, tags] of shimmed)
+    if (tags.delete(tag) && !tags.size) {
+      shimmed.delete(name);
+      delete HTMLElement.prototype[name];
+    }
+};
+// Elements app code creates (`createElement`, `innerHTML`, `importNode`, a framework) don't go through the
+// runtime's templates, so nothing would define their tag. While any tag is held back, one observer on the
+// document defines the tag of an element that gets connected (a microtask later: not synchronously, but
+// before the next task, and before paint); it is disconnected when nothing is held back. Elements inside
+// a shadow root of another component's render are the runtime's own and are handled by `prepare`.
+let observer = null, watching = false;
+const wokenBy = (nodes) => {
+  for (const n of nodes) {
+    if (n.nodeType !== 1) continue;
+    if (pending.has(n.localName)) ensureDefined(n.localName);
+    // One selector of every tag still held back, read again after each define.
+    while (pending.size) {
+      const el = n.querySelector([...pending.keys()].join(','));
+      if (!el) break;
+      ensureDefined(el.localName);
+    }
+  }
+};
+const watchAdded = (on) => {
+  watching = on;
+  if (!on) {
+    observer?.disconnect();
+    observer = null;
+    return;
+  }
+  const start = () => {
+    if (!watching || observer) return;
+    observer = new MutationObserver((records) => {
+      for (const r of records) wokenBy(r.addedNodes);
+    });
+    observer.observe(document, { childList: true, subtree: true });
+  };
+  // Not while the parser is still adding the server's own instances (they are not new).
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start, { once: true });
+  else start();
+};
+/** True when the tag was held back: see above. */
+const deferDefine = (Cstr, tag, meta) => {
+  if (lazyMode === undefined) {
+    // `lt`: the tags the server found no instance of that hydrates on load.
+    const el = document.querySelector('script[type="rs/state"]');
+    lazyMode = el?.getAttribute('ld') || null;
+    lazyTags = new Set((el?.getAttribute('lt') || '').split(','));
+  }
+  if (!lazyMode || !lazyTags.has(tag) || !classCanWait(Cstr)) return false;
+  hasState(); // takes over from the inline catcher (events replay once the tag is defined)
+  delegate();
+  pending.set(tag, Cstr);
+  shim(tag, methodsOf(Cstr, meta));
+  if (!watching) watchAdded(true);
+  if (lazyMode === 'idle' && pending.size === 1) defineIdle();
+  return true;
+};
+const delegate = () => {
+  if (delegating) return;
+  delegating = true;
+  for (const type of waitTypes) document.addEventListener(type, onWake, { capture: true, passive: true });
+};
+/** Wakes the waiting components with a handler for an event `el` is about to dispatch. */
+const wakeAncestors = (el, type) => {
+  if (!waiting.size) return;
+  const path = [];
+  for (let n = el; n; n = n.parentNode || n.host) path.push(n);
+  wakeFor(type, path);
+};
+
+/** Whether a server-rendered host that is connecting waits for something to need it (and has its state ready or on the way); see Resuming. */
+const canResume = (el, id) => {
+  if (!hasState()) return false;
+  const wait = !el.hasAttribute('s-rh') && classCanWait(el.constructor);
+  el.__ps = id;
+  if (!wait) loadStateOf(el);
+  return wait;
+};
+/** The host waits: it is woken by an event, a change, `componentOnReady` or `forceUpdate`. */
+const parkEl = (el, id) => {
+  el.__lazy = true;
+  waiting.set(id, el);
+  delegate();
+};
+
+/** The server's state for this component (see Resuming), taken when first needed. */
+function loadStateOf(el) {
+  const id = el.__ps;
+  el.__ps = undefined;
+  const s = stateOf(id);
+  if (s) for (const k in s) el.__v.set(k, s[k]);
+}
+
+function resumeEl(el) {
+  if (!el.__lazy) return;
+  el.__lazy = false;
+  if (el.__ps !== undefined) loadStateOf(el);
+  waiting.delete(sid(el));
+  el.__load();
+}
+
+/** A template is about to be parsed: the held-back tags it writes are defined first. */
+const prepareHtml = (html) => {
+  if (pending.size) for (const tag of pending.keys()) if (html.includes(`<${tag}`)) ensureDefined(tag);
+};
+
+/** First render of a host over the server's nodes, keeping them. When they are not what the client renders, they go and it renders from scratch: false. */
+export const hydrate = (el, id, meta) => {
+  if (hydrateEl(el, id, meta)) return true;
+  rehydrate(el, !!meta.shadow, id);
+  return false;
+};
+
+/** First render over server markup, keeping its nodes. False (and nothing kept) on a mismatch. */
+function hydrateEl(el, id, meta) {
+  const shadow = !!meta.shadow;
+  const root = shadow ? el.shadowRoot : el;
+  if (!root || typeof el.render !== 'function') return false;
+  const { map, logical } = scan(root, id);
+  if (shadow) {
+    if (meta.style && canAdopt) {
+      shadowStyle(root, el.constructor, styleOf(el, meta));
+      for (const st of Array.from(root.children)) if (st.localName === 'style' && st.hasAttribute('sty-id')) detach(st);
+    }
+  } else if (F_LIGHT) {
+    if (meta.style) injectStyle(el.getRootNode(), el.constructor, styleOf(el, meta));
+    if (relocates(el.constructor)) {
+      el.__slotted = new Set();
+      el.__slotParts = new Map();
+      for (const n of logical) {
+        n.__lp = el;
+        el.__slotted.add(n);
+      }
+    }
+  }
+  el.__target = root;
+  el.__adoptMap = map;
+  el.__seq = 0;
+  el.__rsid = id;
+  el.__f &= ~DIRTY;
+  try {
+    el.__render(true);
+  } catch (e) {
+    if (e !== MISMATCH) console.error(e);
+    if (F_SIGNALS && el.__sb) for (const p of el.__sb) unbind(p, el);
+    el.__root = el.__host = el.__hostT = null;
+    if (F_LIGHT && !shadow) {
+      for (const n of logical) n.__lp = undefined;
+      el.__slotted = el.__slotParts = undefined;
+    }
+    return false;
+  } finally {
+    el.__adoptMap = null;
+  }
+  unmark(map, logical);
+  el.removeAttribute('r:e');
+  if (el.hasAttribute('r:s')) {
+    el.__rss = true;
+    el.removeAttribute('r:s');
+  }
+  el.__f |= HAS_LOADED;
+  return true;
+}
+
+// Resuming's half of what runtime.js calls (nothing when the build leaves it out).
+export const { resumable, park, loadState, resume, prepare, ensure, defer, wake } = F_RESUME ? { resumable: canResume, park: parkEl, loadState: loadStateOf, resume: resumeEl, prepare: prepareHtml, ensure: ensureDefined, defer: deferDefine, wake: wakeAncestors } : {};

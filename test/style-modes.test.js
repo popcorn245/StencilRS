@@ -106,7 +106,7 @@ try {
 test('client: one sheet per component and mode, the element\'s mode picks, each mode has its own scope classes', { skip: !chromium && 'playwright not installed' }, async () => {
   const dir = mkdtempSync(join(tmpdir(), 'rs-modes-'));
   void dir;
-  const files = { '/runtime.js': (await import('node:fs')).readFileSync(new URL('../runtime.js', import.meta.url), 'utf8') };
+  const files = { '/runtime.js': (await import('node:fs')).readFileSync(new URL('../runtime.js', import.meta.url), 'utf8'), '/runtime-hydrate.js': (await import('node:fs')).readFileSync(new URL('../runtime-hydrate.js', import.meta.url), 'utf8') };
   for (const [tag, enc] of SLOT_TAGS) {
     files[`/${tag}.js`] = compile(tag, enc)
       .replace(/import (\w+) from "[^"]*\.(ios|md)\.css\?[^"]*";/g, (_, id, mode) => `const ${id} = () => ${JSON.stringify(`.${mode}-${tag}{color:red}${enc === 'scoped' ? `.sc-${tag}-${mode}{color:blue}.sc-${tag}-${mode}-h{display:block}` : ''}`)};`)
@@ -126,7 +126,7 @@ test('client: one sheet per component and mode, the element\'s mode picks, each 
     const out = await page.evaluate(async () => {
       const { setMode } = await import('/runtime.js');
       setMode((el) => el.getAttribute('mode') || 'md');
-      await Promise.all([import('/mode-sh.js'), import('/mode-sc.js'), import('/mode-sl.js')]);
+      await Promise.all(['mode-sh', 'mode-sc', 'mode-sl'].map((t) => import(`/${t}.js`).then(() => customElements.whenDefined(t))));
       await Promise.all([...document.querySelectorAll('mode-sh, mode-sc, mode-sl')].map((e) => e.componentOnReady()));
       const sheets = [...document.querySelectorAll('mode-sh')].map((e) => e.shadowRoot.adoptedStyleSheets.map((s) => s.cssRules[0].cssText));
       return {
@@ -161,7 +161,7 @@ test('hydration: server-rendered mode styles are adopted per mode and the server
   const html = await render(PAGE + '<mode-sl><b>a</b></mode-sl>');
   globalThis.__rsMode = undefined;
   assert.match(html, /sty-id="mode-sh-ios"/);
-  const files = { '/runtime.js': readFileSync(new URL('../runtime.js', import.meta.url), 'utf8') };
+  const files = { '/runtime.js': readFileSync(new URL('../runtime.js', import.meta.url), 'utf8'), '/runtime-hydrate.js': readFileSync(new URL('../runtime-hydrate.js', import.meta.url), 'utf8') };
   for (const [tag, enc] of SLOT_TAGS) {
     files[`/${tag}.js`] = compile(tag, enc)
       .replace(/import (\w+) from "[^"]*\.(ios|md)\.css\?[^"]*";/g, (_, id, mode) => `const ${id} = () => ${JSON.stringify(`.${mode}-${tag}{color:red}${enc === 'scoped' ? `.sc-${tag}-${mode}{color:blue}.sc-${tag}-${mode}-h{display:block}` : ''}`)};`)
@@ -182,7 +182,7 @@ test('hydration: server-rendered mode styles are adopted per mode and the server
       const { setMode } = await import('/runtime.js');
       setMode(() => 'ios');
       const p = document.querySelector('mode-sc p');
-      await Promise.all([import('/mode-sh.js'), import('/mode-sc.js'), import('/mode-sl.js')]);
+      await Promise.all(['mode-sh', 'mode-sc', 'mode-sl'].map((t) => import(`/${t}.js`).then(() => customElements.whenDefined(t))));
       await Promise.all([...document.querySelectorAll('mode-sh, mode-sc, mode-sl')].map((e) => e.componentOnReady()));
       const sh = document.querySelector('mode-sh').shadowRoot;
       return {

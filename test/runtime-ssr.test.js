@@ -36,6 +36,19 @@ test('server: renders are independent', async () => {
   assert.equal(html, '<ssr-badge count="3" class="hydrated" s-rs="1"><template shadowrootmode="open"><style sty-id="ssr-badge">:host{color:red}</style><span class="n">3</span></template></ssr-badge>');
 });
 
+/**
+ * Imports the component modules in the page, then waits for the hydration chunk (runtime-hydrate.js) when the page has server-rendered hosts: it
+ * registers the tags, which takes a little after the modules have run (docs/runtime.md, "Hydration chunk").
+ */
+const load = async (page, files) => {
+  await page.evaluate((fs) => Promise.all(fs.map((f) => import(f))), files);
+  await page.evaluate(async () => {
+    const chunk = () => performance.getEntriesByType('resource').find((r) => r.name.endsWith('/runtime-hydrate.js'));
+    for (let i = 0; i < 400 && document.querySelector('[s-rs]') && !(chunk() && chunk().responseEnd > 0); i++) await new Promise((r) => setTimeout(r, 5));
+    await new Promise((r) => setTimeout(r, 20));
+  });
+};
+
 // PW_BROWSER picks the engine of the `lazy define` tests below; the others stay Chromium-only (skipped under another engine).
 import { browserType, chromium, engine, skipReason } from './browser-engine.mjs';
 
@@ -44,7 +57,7 @@ async function hydrateInChromium(html) {
   const page = await browser.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
-  const files = { '/runtime.js': readFileSync(new URL('../runtime.js', import.meta.url), 'utf8') };
+  const files = { '/runtime.js': readFileSync(new URL('../runtime.js', import.meta.url), 'utf8'), '/runtime-hydrate.js': readFileSync(new URL('../runtime-hydrate.js', import.meta.url), 'utf8') };
   const sources = compiledSources('/runtime.js');
   for (const tag in sources) files[`/${tag}.js`] = sources[tag];
   await page.route('http://rs.test/**', (route) => {
@@ -59,7 +72,7 @@ async function hydrateInChromium(html) {
     const badge = card.querySelector('ssr-badge');
     window.before = [card.querySelector('.card'), card.querySelector('button'), card.querySelector('b'), card.querySelector('i'), badge, badge.shadowRoot.querySelector('.n')];
   });
-  await page.evaluate(() => Promise.all(['/ssr-badge.js', '/ssr-card.js', '/ssr-list.js'].map((f) => import(f))));
+  await load(page, ['/ssr-badge.js', '/ssr-card.js', '/ssr-list.js']);
   await page.evaluate(() => document.querySelector('ssr-card').componentOnReady());
   const state = await page.evaluate(() => {
     const card = document.querySelector('ssr-card');
@@ -121,7 +134,7 @@ test('client: a component rendering into another one\'s slots hydrates in place,
     const page = await browser.newPage();
     const errors = [];
     page.on('pageerror', (e) => errors.push(e.message));
-    const files = { '/runtime.js': readFileSync(new URL('../runtime.js', import.meta.url), 'utf8') };
+    const files = { '/runtime.js': readFileSync(new URL('../runtime.js', import.meta.url), 'utf8'), '/runtime-hydrate.js': readFileSync(new URL('../runtime-hydrate.js', import.meta.url), 'utf8') };
     const sources = compiledSources('/runtime.js');
     for (const tag in sources) files[`/${tag}.js`] = sources[tag];
     await page.route('http://rs.test/**', (route) => {
@@ -132,7 +145,7 @@ test('client: a component rendering into another one\'s slots hydrates in place,
     await page.goto('http://rs.test/');
     await page.evaluate(() => (window.before = [...document.querySelectorAll('li, span[slot], ssr-card, .card')]));
     // Children before parents, the order a page that loads its modules separately can see.
-    await page.evaluate(() => Promise.all(['/ssr-badge.js', '/ssr-card.js', '/ssr-list.js'].map((f) => import(f))));
+    await load(page, ['/ssr-badge.js', '/ssr-card.js', '/ssr-list.js']);
     await page.evaluate(() => document.querySelector('ssr-list').componentOnReady());
     const kept = await page.evaluate(() => [...document.querySelectorAll('li, span[slot], ssr-card, .card')].map((n, i) => n === window.before[i]));
     assert.ok(kept.length === 6 && kept.every(Boolean), `kept ${kept}`);
@@ -169,7 +182,7 @@ test('client: resuming hydrates nothing on load, then only what an event reaches
     const page = await browser.newPage();
     const errors = [];
     page.on('pageerror', (e) => errors.push(e.message));
-    const files = { '/runtime.js': readFileSync(new URL('../runtime.js', import.meta.url), 'utf8') };
+    const files = { '/runtime.js': readFileSync(new URL('../runtime.js', import.meta.url), 'utf8'), '/runtime-hydrate.js': readFileSync(new URL('../runtime-hydrate.js', import.meta.url), 'utf8') };
     const sources = compiledSources('/runtime.js');
     for (const tag in sources) files[`/${tag}.js`] = sources[tag];
     await page.route('http://rs.test/**', (route) => {
@@ -179,7 +192,7 @@ test('client: resuming hydrates nothing on load, then only what an event reaches
     });
     await page.goto('http://rs.test/');
     await page.evaluate(() => (window.before = [...document.querySelectorAll('li')]));
-    await page.evaluate(() => Promise.all(['/ssr-badge.js', '/ssr-card.js', '/ssr-list.js'].map((f) => import(f))));
+    await load(page, ['/ssr-badge.js', '/ssr-card.js', '/ssr-list.js']);
     const waiting = () => page.evaluate(() => [...document.querySelectorAll('ssr-list, ssr-card, ssr-badge')].map((e) => `${e.localName}:${e.__lazy ? 'waiting' : 'awake'}`));
     assert.deepEqual(await waiting(), ['ssr-list:waiting', 'ssr-card:waiting', 'ssr-badge:waiting', 'ssr-card:waiting', 'ssr-badge:waiting']);
     // State came from the page: no render needed to read it.
@@ -244,7 +257,7 @@ async function servePage(browser, html) {
   const page = await browser.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
-  const files = { '/runtime.js': readFileSync(new URL('../runtime.js', import.meta.url), 'utf8') };
+  const files = { '/runtime.js': readFileSync(new URL('../runtime.js', import.meta.url), 'utf8'), '/runtime-hydrate.js': readFileSync(new URL('../runtime-hydrate.js', import.meta.url), 'utf8') };
   files['/runtime-hot.js'] = readFileSync(new URL('../runtime-hot.js', import.meta.url), 'utf8');
   const sources = compiledSources('/runtime.js');
   for (const tag in sources) files[`/${tag}.js`] = sources[tag];
@@ -254,7 +267,7 @@ async function servePage(browser, html) {
     return route.fulfill({ contentType: 'text/javascript', body: files[path] ?? '' });
   });
   await page.goto('http://rs.test/');
-  const define = () => page.evaluate(() => Promise.all(['/ssr-badge.js', '/ssr-card.js', '/ssr-list.js', '/ssr-shop.js', '/ssr-live.js', '/ssr-deco.js', '/ssr-gauge.js', '/ssr-regular.js', '/ssr-mixed.js', '/ssr-nest.js'].map((f) => import(f))));
+  const define = () => load(page, ['/ssr-badge.js', '/ssr-card.js', '/ssr-list.js', '/ssr-shop.js', '/ssr-live.js', '/ssr-deco.js', '/ssr-gauge.js', '/ssr-regular.js', '/ssr-mixed.js', '/ssr-nest.js']);
   const tick = () => page.evaluate(() => new Promise((r) => setTimeout(r, 20)));
   return { page, errors, define, tick };
 }
@@ -691,7 +704,7 @@ test('client: a regular list is the same page with and without its marks, until 
     const run = async (html) => {
       const { page: p, errors, tick } = await servePage(browser, html);
       await p.evaluate(() => (window.before = [...document.querySelectorAll('ssr-badge')]));
-      await p.evaluate(() => Promise.all(['/ssr-badge.js', '/ssr-regular.js'].map((f) => import(f))));
+      await load(p, ['/ssr-badge.js', '/ssr-regular.js']);
       await tick();
       const log = [];
       // Nobody woke: every host waits, the cards' badges included, and the server's nodes are still there.
@@ -746,7 +759,7 @@ test('client: lists in a list, and a list of entries of two shapes, resume like 
       const out = [];
       for (const compact of [true, 'ids']) {
         const { page: p, errors, tick } = await servePage(browser, await render(page, { compactIds: compact }));
-        await p.evaluate(() => Promise.all(['/ssr-badge.js', '/ssr-nest.js', '/ssr-mixed.js'].map((f) => import(f))));
+        await load(p, ['/ssr-badge.js', '/ssr-nest.js', '/ssr-mixed.js']);
         await tick();
         const log = [];
         for (const v of mutate) {
@@ -772,7 +785,7 @@ test('client: entries added after the list was resumed keep every server node, a
     for (const compact of [true, 'ids']) {
       const { page: p, errors, tick } = await servePage(browser, await render(page, { compactIds: compact }));
       await p.evaluate(() => (window.before = [...document.querySelectorAll('ssr-badge')]));
-      await p.evaluate(() => Promise.all(['/ssr-badge.js', '/ssr-regular.js'].map((f) => import(f))));
+      await load(p, ['/ssr-badge.js', '/ssr-regular.js']);
       await tick();
       const kept = () => p.evaluate(() => [...document.querySelectorAll('ssr-badge')].map((b) => window.before.indexOf(b) + ':' + b.shadowRoot.querySelector('.n').textContent));
       const log = [];
@@ -801,7 +814,7 @@ test('client: a 300-entry regular list reversed after resume keeps all its serve
     assert.deepEqual(lensOf(html), [300]);
     const { page, errors, tick } = await servePage(browser, html);
     await page.evaluate(() => (window.before = [...document.querySelectorAll('ssr-badge')]));
-    await page.evaluate(() => Promise.all(['/ssr-badge.js', '/ssr-regular.js'].map((f) => import(f))));
+    await load(page, ['/ssr-badge.js', '/ssr-regular.js']);
     await tick();
     await page.evaluate((v) => (document.querySelector('ssr-regular').items = v), names.slice().reverse().join(','));
     await tick();

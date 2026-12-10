@@ -11,6 +11,7 @@ import { pathToFileURL } from 'node:url';
 import { transpile } from '../index.js';
 import { createRenderer } from '../runtime-server.js';
 import { chromium, skipReason } from './browser-engine.mjs';
+import { settle } from './settle.mjs';
 
 const RUNTIME = pathToFileURL(new URL('../runtime.js', import.meta.url).pathname).href;
 const SRC = `import { Component, Prop, State, h } from '@stencil/core';
@@ -69,7 +70,7 @@ async function open(body, { mode }) {
   const page = await browser.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
-  const files = { '/runtime.js': readFileSync(new URL('../runtime.js', import.meta.url), 'utf8'), '/ta-demo.js': compile(SRC, '/runtime.js') };
+  const files = { '/runtime.js': readFileSync(new URL('../runtime.js', import.meta.url), 'utf8'), '/runtime-hydrate.js': readFileSync(new URL('../runtime-hydrate.js', import.meta.url), 'utf8'), '/ta-demo.js': compile(SRC, '/runtime.js') };
   await page.route('http://rs.test/**', (route) => {
     const path = new URL(route.request().url()).pathname;
     if (path === '/') return route.fulfill({ contentType: 'text/html', body: `<!doctype html><html><head></head><body>${body}</body></html>` });
@@ -78,6 +79,7 @@ async function open(body, { mode }) {
   await page.goto('http://rs.test/');
   if (mode === 'hydrate') await page.evaluate(() => { window.before = [...document.querySelectorAll('textarea')]; });
   await page.evaluate(() => import('/ta-demo.js'));
+  await settle(page);
   await page.evaluate(() => document.querySelector('ta-demo').componentOnReady());
   return { browser, page, errors };
 }
@@ -126,6 +128,7 @@ test('client: a dirty textarea keeps what the user typed when the rendered text 
   });
   await page.goto('http://rs.test/');
   await page.evaluate(() => import('/ta-demo.js'));
+  await settle(page);
   await page.evaluate(() => document.querySelector('ta-demo').componentOnReady());
   const q = (v) => page.evaluate((x) => {
     const el = document.querySelector('ta-demo');

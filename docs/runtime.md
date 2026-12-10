@@ -107,8 +107,8 @@ stencilrs({ runtime: 'stencilrs', runtimeFeatures: { vnode: false } }); // the p
 | `light` | components without shadow DOM: slot relocation, scoped and global styles, the `sc-` class | any component of the build has `encapsulation` `none` or `scoped` (metadata the compiler returns for it; Stencil's default is none), or a template has a `<slot>` part outside shadow DOM | 878 |
 | `vnode` | `h()` vnodes in node parts, `{...props}` spreads | the compiled code calls `h()`, uses a functional component or dynamic tag, or a template has a spread part | 362 |
 | `signals` | binding a signal passed to a template | a module imports `@stencil/core/signals` or `@popcorn245/stencilrs/signals`, or the plugin's `signals` option is on | 377 |
-| `hydrate` | hydration in place (claim scanning, `r:n` marks, mismatch fallback) | always, unless `'client'` or `hydrate: false` (a client build cannot tell that a server rendered its page) | 1,582 |
-| `resume` | the state script, event delegation, waking components, early-event replay (needs `hydrate`) | as `hydrate` | 910 |
+| `hydrate` | hydration in place (claim scanning, `r:n` marks, mismatch fallback), in a chunk of its own (see [Hydration chunk](#hydration-chunk)) | always, unless `'client'` or `hydrate: false` (a client build cannot tell that a server rendered its page) | 1,582 |
+| `resume` | the state script, event delegation, waking components, early-event replay (needs `hydrate`), in the same chunk | as `hydrate` | 910 |
 | `server` | the `SERVER` branches of `runtime-server.js` | never: a browser build does not render | 303 |
 | `hot` | hot-reload hooks | never: dev server only | 97 |
 
@@ -129,7 +129,7 @@ only reads `Build` or `getAssetPath` asks for nothing. If, after the runtime was
 plugin emitted a chunk the entries do not reach), the build fails naming the feature and the file, and says what to set. It never builds a broken page.
 
 **Hydration stays on under `'auto'`.** Nothing in a client build says whether a server rendered its html, and a build without hydration
-renders such a page again next to the server's nodes, so `'auto'` keeps `hydrate` and `resume`. An app no server renders opts out with
+renders such a page again next to the server's nodes, so `'auto'` keeps `hydrate` and `resume`, as a chunk that only a server-rendered page loads (below). An app no server renders opts out with
 `runtimeFeatures: 'client'` (auto without those two; `{ hydrate: false, resume: false }` is the same by hand, and `'client'` with
 `hydrateClient` is a build error). If a `'client'` build does meet a server-rendered host (`s-rs`), the runtime logs once,
 `server-rendered page, build without hydration (runtimeFeatures)`. `test/runtime-features-hydrate.test.js` runs the default build in Chromium
@@ -142,6 +142,47 @@ false` with a spread throws at run time (`spread is not in this build`).
 
 **Changing the default.** `DEFAULT_RUNTIME_FEATURES` in `runtime-features.js` is what `runtimeFeatures` is when not set: `'auto'`, or `'all'`
 for the whole runtime as before.
+
+### Hydration chunk
+
+Hydration and resuming (`runtime-hydrate.js`: the mark scanner, adopting server nodes, the state script, event delegation and waking, lazy define,
+the mismatch fallback) are about 3.3 KB of the default runtime, and a client-only page never uses them. They are a chunk of their own, loaded with a dynamic
+`import()` only when the page has server-rendered hosts when its first tag is defined: an element with `s-rs`, or the `rs/state` script. A page
+without them (a client-only app, which is every page of a `'client'`-sized app) never requests the chunk. `runtime.js` keeps the small hooks the
+render paths need (`claim` checks the host's adopt map, the node parts check `defer`); everything else is behind `H`, the chunk's exports.
+
+On a server-rendered page the runtime does not register a tag (`customElements.define`) until the chunk is here: the chunk decides which tags
+lazy define holds back, and a host must not upgrade, and so render, before hydration can adopt the server's nodes in it. The server's markup
+stays on screen meanwhile (declarative shadow DOM), and events are caught by the page's inline catcher and replayed, as before the runtime has
+arrived. A host the server rendered that connects while the chunk is still missing (its tag was defined before the page was seen as
+server-rendered, say a document still streaming in) waits for it too. Nothing renders twice and no state is lost; the order of everything
+else is unchanged.
+
+**Timing differences.** On a server-rendered page, after a module that defines components has run, `customElements.get(tag)` is `undefined`
+and the server's elements are not upgraded until the chunk has loaded and run (a few milliseconds with the preload below, one extra round trip without it).
+Code that needs a component right after `import()` waits with `customElements.whenDefined(tag)` (or `componentOnReady()` once the
+element exists). The `componentOnReady()` and `@Method` forwarders of a held-back tag (lazy define) are likewise installed when the chunk has run. A
+page without server-rendered hosts is unchanged. If the chunk fails to load the console shows `stencilrs: hydration chunk` and the server's
+markup stays as it is, not interactive (it is not rendered again beside the server's nodes).
+
+**Preloading it.** Without help the browser finds the chunk only once `runtime.js` runs. Servers that render with this runtime tell it earlier:
+`createRenderer` and `createStringRenderer` take `hydrateChunk` (a URL; per render too) and start a fragment that has components with
+`<link rel="modulepreload" href="...">`, so the chunk is fetched in parallel with the runtime. The URL is in what the build writes:
+
+```ts
+import { createRenderer, hydrateChunkHref } from '@popcorn245/stencilrs/runtime/server';
+// vite build (runtime: 'stencilrs') writes <outDir>/stencilrs-hydrate.json: { "file": "assets/runtime-hydrate-<hash>.js" }
+const hydrateChunk = hydrateChunkHref('dist/stencilrs-hydrate.json', '/');   // '/assets/runtime-hydrate-<hash>.js'
+const render = await createRenderer('./dist-server/entry.js', { hydrateChunk });
+```
+
+A `hydrateClient` build also lists it in `components.json` (`hydrate`), and the islands boot (`islands.client`, `<link rel="modulepreload">` and early hints)
+preloads it with the modules it loads at once. A build without the chunk (`'client'`, `hydrate: false`) writes none of this, and `hydrateChunkHref` gives `null`.
+
+Vite adds its own preload helper to any bundle that has a dynamic `import()` (about 0.75 KB gzip in the reference app, in the main chunk); an app that
+already lazy-loads something has it. `build.target` needs dynamic `import()` (every target Vite supports). `test/runtime-features-hydrate.test.js` checks
+that a client-only page does not request the chunk, that a server-rendered page with `hydrateChunk` has it fetched before the runtime is let go, and that
+one without it still hydrates.
 
 ### What each part costs (the reference app)
 
@@ -161,6 +202,9 @@ minifier, `target: es2022`; `examples/starter/bench/size` (`node run.mjs`, `feat
 Re-measured on `next` at #326 (same app, same harness settings; the table above is the spike's): whole runtime 11,701 B gzip, `'client'` 5,668 B, default 8,926 B;
 after the runtime stopped shipping the scoped-style template rewriting (`rescope`, light DOM only) in builds without `light` and dropped constructor fields nothing reads: whole 11,693, `'client'` 5,350 B (brotli 4,845), default 8,622 B (brotli 7,825).
 The runtime grew since the spike (style modes, scope classes, `compactIds`, lazy define, signal fan-out), so the default is not yet under Solid's 5.0 KB (issue #326).
+With hydration and resuming in a chunk of their own (above): default, client-only page **6,757 B gzip** (brotli 6,127; about 0.75 KB of it Vite's preload helper),
+a server-rendered page loads **3,790 B** (brotli 3,438) more in parallel, 10,547 B in all (the hooks left in the main chunk, the helper and the second gzip stream cost 1.9 KB over one file);
+`'client'` is unchanged (5,344 B, brotli 4,843); `runtimeFeatures: false` is 9,865 B + 3,898 B.
 The same app in other frameworks (gzip): Solid 5.0 KB, Preact 6.6 KB, Lit 7.0 KB, Svelte 13.0 KB, Qwik 24.2 KB (client-rendered), Stencil's runtime 25.6 KB.
 The 500-card load page (`bench/load`, default `'auto'`, hydrating and resuming) is 8.5 KB of JS gzip, 9.6 KB whole.
 What stays in the 4.5 KB is the part every component needs (template parser, instances, lists, `class`/`style`/attribute/event/ref parts,

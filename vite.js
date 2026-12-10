@@ -84,7 +84,8 @@ const RUNTIME_HOT_FILE = fileURLToPath(new URL('./runtime-hot.js', import.meta.u
 // Forward slashes: Vite's module ids use them on Windows too, and `fileURLToPath` gives backslashes there. A backslash entry never
 // matched, so the feature scan loaded runtime.js, whose own transform waits for that scan: a build that never ends on Windows.
 const slash = (p) => p.replaceAll('\\', '/');
-const OWN_RUNTIME_SET = new Set([RUNTIME_FILE, RUNTIME_HOT_FILE, SIGNALS_FILE, ...['runtime-server.js', 'islands-client.js', 'lazy-client.js'].map((f) => fileURLToPath(new URL(`./${f}`, import.meta.url)))].map(slash));
+const OWN_RUNTIME_SET = new Set([RUNTIME_FILE, RUNTIME_HOT_FILE, SIGNALS_FILE, ...['runtime-hydrate.js', 'runtime-server.js', 'islands-client.js', 'lazy-client.js'].map((f) => fileURLToPath(new URL(`./${f}`, import.meta.url)))].map(slash));
+const RUNTIME_HYDRATE_FILE = slash(fileURLToPath(new URL('./runtime-hydrate.js', import.meta.url)));
 const OWN_RUNTIME_FILES = { has: (file) => OWN_RUNTIME_SET.has(slash(file)) };
 const SIGNALS_FILE_SLASH = slash(SIGNALS_FILE);
 const SIGNALS_PEERS = new Set(['@stencil/core', 'signal-polyfill']);
@@ -140,11 +141,15 @@ export function watchIgnoreMatcher(root, folders) {
   };
 }
 
+/** The file of the bundle's hydration chunk (runtime-hydrate.js, docs/runtime.md), relative to the output directory; null when the build has none. */
+export const hydrateChunkOf = (bundle) => Object.values(bundle).find((c) => c.type === 'chunk' && c.moduleIds?.some((id) => slash(id.split('?')[0]) === RUNTIME_HYDRATE_FILE))?.fileName ?? null;
+
 /**
  * The manifest of a `hydrateClient` build: `tags` maps each tag to the module that defines it, `imports` lists the chunks each of those
  * modules needs (static imports of chunks of this build, transitively), for preloading. Paths are relative to the output directory.
  */
 export function componentManifest(bundle, files, uses = null) {
+  const hydrate = hydrateChunkOf(bundle);
   const tags = {};
   const imports = {};
   const closure = (name, seen = new Set()) => {
@@ -160,7 +165,7 @@ export function componentManifest(bundle, files, uses = null) {
     imports[chunk.fileName] = [...closure(chunk.fileName)];
   }
   const sorted = (o) => Object.fromEntries(Object.entries(o).sort(([a], [b]) => (a < b ? -1 : 1)));
-  return JSON.stringify({ version: 1, tags: sorted(tags), ...(uses ? { uses: sorted(uses) } : {}), imports: sorted(imports) }, null, 2) + '\n';
+  return JSON.stringify({ version: 1, ...(hydrate ? { hydrate } : {}), tags: sorted(tags), ...(uses ? { uses: sorted(uses) } : {}), imports: sorted(imports) }, null, 2) + '\n';
 }
 
 /** @stencil/unplugin's `resolveSpecifier`, which stencilrs' ancestor walk mirrors. */
@@ -878,7 +883,7 @@ export function stencilrs(options = {}) {
       // `runtimeFeatures`: what each module of the build asks of the runtime (a compiled one is recorded again, from its metadata, below).
       if (featuresOn && !transformOpts?.ssr && !id.startsWith(BASE_PREFIX) && !OWN_RUNTIME_FILES.has(file) && /\.[cm]?[jt]sx?$/.test(file)) featureScan.other(file, code);
       // `runtimeFeatures`: the runtime's own module gets its `__RS_FEAT_*__` constants as literals, before the bundler tree-shakes it.
-      if (featuresOn && !transformOpts?.ssr && code.includes('__RS_FEAT_SERVER__') && /\.[cm]?js$/.test(file)) {
+      if (featuresOn && !transformOpts?.ssr && code.includes('__RS_FEAT_') && /\.[cm]?js$/.test(file)) {
         return { code: applyRuntimeFeatures(code, await chooseFeatures(this)), map: null };
       }
       // `foldRuntimeFlags`: the runtime's reads of `BUILD.x` become the literals, which the bundler cannot do through the object itself.
@@ -1168,6 +1173,9 @@ export function stencilrs(options = {}) {
     },
 
     async generateBundle(outputOptions, bundle) {
+      // The hydration chunk's file name (it has a hash): what a server preloads (`hydrateChunk` of the renderers, `hydrateChunkHref`).
+      const hydrateFile = featuresOn && !ssr ? hydrateChunkOf(bundle) : null;
+      if (hydrateFile) this.emitFile({ type: 'asset', fileName: 'stencilrs-hydrate.json', source: `${JSON.stringify({ file: hydrateFile })}\n` });
       if (lazyActive() && splitFiles.size) lazyManifest = writeLazy(this, bundle, { files: splitFiles, scanned: scannedTags, options: lazy, componentManifest });
       if (hydrateClient?.split && hydrateClient.manifest && splitFiles.size) this.emitFile({ type: 'asset', fileName: hydrateClient.manifest, source: componentManifest(bundle, splitFiles) });
       // Before the bundle is written: a type error leaves no output. `dts` with a write waits for `writeBundle`.

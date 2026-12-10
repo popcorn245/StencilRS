@@ -15,6 +15,7 @@ import { createRenderer } from '../runtime-server.js';
 import { createStringRenderer } from '../runtime-string.js';
 import stencilrs from '../vite.js';
 import { PAGES, RUNTIME_URL, STRING_URL, sources, writeBundle } from './string-fixtures.mjs';
+import { settle } from './settle.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const domBundle = writeBundle(RUNTIME_URL);
@@ -41,6 +42,20 @@ test('string renderer: every fixture page is byte-identical to happy-dom, or fal
     identical++;
   }
   assert.ok(identical > 40 && fell > 25, `${identical} identical, ${fell} fell back`);
+});
+
+test('string renderer: hydrateChunk starts a page that has components with the modulepreload of the hydration chunk (per renderer, per render), and nothing else changes', async () => {
+  const [, html] = PAGES.find(([, h]) => h.includes('<'));
+  const plain = await strRender(html);
+  assert.match(plain, /s-rs/, 'sanity: the page has hosts');
+  const link = '<link rel="modulepreload" href="/assets/runtime-hydrate-x.js">';
+  assert.equal(await strRender(html, { hydrateChunk: '/assets/runtime-hydrate-x.js' }), link + plain);
+  assert.equal(strRender.sync(html, { hydrateChunk: '/assets/runtime-hydrate-x.js' }), link + plain);
+  const bound = await createStringRenderer(strBundle.load, { lazyDefine: null, hydrateChunk: '/assets/runtime-hydrate-x.js' });
+  assert.equal(await bound(html), link + plain);
+  assert.equal(await bound(html, { hydrateChunk: null }), plain, 'off per render');
+  assert.equal(await strRender('<p>no components</p>', { hydrateChunk: '/h.js' }), await strRender('<p>no components</p>'), 'nothing to hydrate: no link');
+  assert.match(await strRender(html, { hydrateChunk: '/a"b<c.js' }), /^<link rel="modulepreload" href="\/a&quot;b&lt;c\.js">/);
 });
 
 test('string renderer: a page renders the same after a fallback', async () => {
@@ -230,7 +245,7 @@ test('client: the string output hydrates keeping every server node, resumes, and
     const page = await browser.newPage();
     const errors = [];
     page.on('pageerror', (e) => errors.push(e.message));
-    const files = { '/runtime.js': readFileSync(join(root, 'runtime.js'), 'utf8') };
+    const files = { '/runtime.js': readFileSync(join(root, 'runtime.js'), 'utf8'), '/runtime-hydrate.js': readFileSync(join(root, 'runtime-hydrate.js'), 'utf8') };
     for (const [tag, code] of Object.entries(sources())) files[`/${tag}.js`] = code.replaceAll('"@popcorn245/stencilrs/runtime"', '"/runtime.js"');
     await page.route('http://rs.test/**', (route) => {
       const path = new URL(route.request().url()).pathname;
@@ -242,6 +257,7 @@ test('client: the string output hydrates keeping every server node, resumes, and
       window.before = [document.querySelector('x-click .c'), document.querySelector('x-click button'), document.querySelector('x-click .n')];
     });
     await page.evaluate(() => import('/x-click.js'));
+    await settle(page);
     await page.evaluate(() => document.querySelector('x-click').componentOnReady?.());
     const kept = await page.evaluate(() => [document.querySelector('x-click .c'), document.querySelector('x-click button'), document.querySelector('x-click .n')].map((n, i) => n === window.before[i]));
     assert.deepEqual(kept, [true, true, true], `resumable ${resumable}`);

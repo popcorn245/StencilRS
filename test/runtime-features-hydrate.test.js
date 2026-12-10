@@ -11,7 +11,7 @@ import { pathToFileURL } from 'node:url';
 import { build } from 'vite';
 
 import { transpile } from '../index.js';
-import { createRenderer } from '../runtime-server.js';
+import { createRenderer, hydrateChunkHref } from '../runtime-server.js';
 import stencilrs from '../vite.js';
 
 const fixture = join(import.meta.dirname, 'fixtures/runtime-features');
@@ -37,8 +37,11 @@ try {
 }
 const chromiumOnly = { skip: !chromium && 'playwright not installed', timeout: 120000 };
 
-/** The client: the fixture's components in a production browser build (default runtimeFeatures), as `/out.js`. */
-const client = async (entry, options = {}, { minify = true } = {}) => {
+/** The chunks of the builds `client` made, by file name (`runtime-hydrate-<hash>.js`): served next to `/out.js`. */
+const chunks = new Map();
+
+/** The client: the fixture's components in a production browser build (default runtimeFeatures), as `/out.js` (`all`: the code of every chunk, to look into). */
+const client = async (entry, options = {}, { minify = true, all = false } = {}) => {
   const result = await build({
     root: fixture,
     configFile: false,
@@ -46,7 +49,11 @@ const client = async (entry, options = {}, { minify = true } = {}) => {
     plugins: [stencilrs({ runtime: 'stencilrs', ...options })],
     build: { write: false, minify, lib: { entry: join(fixture, entry), formats: ['es'], fileName: 'out' } },
   });
-  return [result].flat().flatMap((r) => r.output).filter((o) => o.type === 'chunk').map((o) => o.code).join('\n');
+  const files = [result].flat().flatMap((r) => r.output);
+  const out = files.filter((o) => o.type === 'chunk');
+  for (const o of out) if (!o.isEntry) chunks.set(o.fileName, o.code);
+  client.manifest = files.find((o) => o.fileName === 'stencilrs-hydrate.json')?.source;
+  return all ? out.map((o) => o.code).join('\n') : out.find((o) => o.isEntry).code;
 };
 
 const SHADOW_PAGE = '<rf-panel><b slot="title">T</b>body text</rf-panel><rf-counter label="solo"></rf-counter>';
@@ -58,12 +65,17 @@ const visit = async (html, js, { clicks = 'rf-counter' } = {}) => {
   try {
     const page = await browser.newPage();
     const errors = [];
+    // What the page asked for, and whether the client script had been let go by then.
+    const requests = [];
+    let freed = false;
+    page.on('request', (r) => requests.push({ path: new URL(r.url()).pathname, afterRelease: freed }));
     page.on('pageerror', (e) => errors.push(e.message));
     page.on('console', (m) => ['error', 'warning'].includes(m.type()) && errors.push(m.text()));
     await page.route('http://rf.test/**', (route) => {
       const path = new URL(route.request().url()).pathname;
       if (path === '/') return route.fulfill({ contentType: 'text/html', body: `<!doctype html><html><head></head><body>${html}<script type="module" src="/out.js"></script></body></html>` });
-      return path === '/out.js' ? route.fulfill({ contentType: 'text/javascript', body: js }) : route.fulfill({ status: 404, body: '' });
+      if (path === '/out.js') return route.fulfill({ contentType: 'text/javascript', body: js });
+      return chunks.has(path.slice(1)) ? route.fulfill({ contentType: 'text/javascript', body: chunks.get(path.slice(1)) }) : route.fulfill({ status: 404, body: '' });
     });
     // The server's nodes (not its <style> tags: a shadow root's give way to an adopted sheet), before the client script runs: the page waits for the module's load by holding `/out.js` back.
     let release;
@@ -76,6 +88,7 @@ const visit = async (html, js, { clicks = 'rf-counter' } = {}) => {
     await page.waitForSelector(clicks, { state: 'attached' });
     const walk = `(() => { const out = []; const visit = (root) => { for (const el of root.querySelectorAll('*')) { if (el.localName !== 'style') out.push(el); if (el.shadowRoot) visit(el.shadowRoot); } }; visit(document.body); return out; })()`;
     const before = await page.evaluate(`(window.__server = ${walk}).length`);
+    freed = true;
     release();
     await page.waitForFunction(() => customElements.get('rf-counter') || customElements.get('rf-light'));
     await page.evaluate(() => new Promise((r) => setTimeout(r, 50)));
@@ -85,7 +98,7 @@ const visit = async (html, js, { clicks = 'rf-counter' } = {}) => {
       waiting: [...document.querySelectorAll('rf-panel, rf-counter, rf-light')].map((e) => e.localName + ':' + (e.__lazy ? 'waiting' : 'awake')),
       marks: document.querySelectorAll('[r\\\\:n],[r\\\\:l],[r\\\\:e]').length,
     })`);
-    return { page, browser, before, state, errors };
+    return { page, browser, before, state, errors, requests };
   } catch (e) {
     await browser.close();
     throw e;
@@ -109,7 +122,7 @@ const solo = (page) => page.evaluate(() => {
 
 test('default build (auto), resumable html: waits, then wakes on a click, keeping the server\'s nodes', chromiumOnly, async () => {
   const js = await client('shadow.ts');
-  const readable = await client('shadow.ts', {}, { minify: false });
+  const readable = await client('shadow.ts', {}, { minify: false, all: true });
   assert.ok(readable.includes('function hydrateEl') && readable.includes('function resumeEl') && !readable.includes('SlotPart ='), 'sanity: hydration and resuming are in this build, the light-DOM half is not');
   const html = await render(SHADOW_PAGE);
   assert.match(html, /<script type="rs\/state"/);
@@ -151,7 +164,7 @@ test('default build (auto), non-resumable html: every component hydrates on load
 test('build with resume: false, non-resumable html', chromiumOnly, async () => {
   const features = { server: false, hot: false, light: false, signals: false, vnode: false, resume: false };
   const js = await client('shadow.ts', { runtimeFeatures: features });
-  const readable = await client('shadow.ts', { runtimeFeatures: features }, { minify: false });
+  const readable = await client('shadow.ts', { runtimeFeatures: features }, { minify: false, all: true });
   assert.ok(!readable.includes('resumeEl') && readable.includes('function hydrateEl'));
   await withPage(await render(SHADOW_PAGE, { resumable: false }), js, async ({ page, state, before, errors }) => {
     assert.equal(state.kept, before);
@@ -164,7 +177,7 @@ test('build with resume: false, non-resumable html', chromiumOnly, async () => {
 
 test('a light-DOM component on the gated build: the plugin turns light on, and the slotted nodes stay the server\'s', chromiumOnly, async () => {
   const js = await client('all.ts');
-  assert.ok((await client('all.ts', {}, { minify: false })).includes('SlotPart ='), 'auto found the scoped component');
+  assert.ok((await client('all.ts', {}, { minify: false, all: true })).includes('SlotPart ='), 'auto found the scoped component');
   for (const resumable of [false, true]) {
     await withPage(await render(LIGHT_PAGE, { resumable }), js, async ({ page, state, before, errors }) => {
       assert.equal(state.kept, before, `resumable: ${resumable}`);
@@ -179,7 +192,7 @@ test('a light-DOM component on the gated build: the plugin turns light on, and t
 test('gated and whole-runtime builds hydrate the same page to the same result', chromiumOnly, async () => {
   const gated = await client('shadow.ts');
   const whole = await client('shadow.ts', { runtimeFeatures: false });
-  assert.ok(whole.length > gated.length);
+  assert.ok((await client('shadow.ts', { runtimeFeatures: false }, { all: true })).length > (await client('shadow.ts', {}, { all: true })).length);
   const html = await render(SHADOW_PAGE, { resumable: false });
   const results = [];
   for (const js of [gated, whole]) {
@@ -196,8 +209,58 @@ test('gated and whole-runtime builds hydrate the same page to the same result', 
 
 test('a build without hydration on a server-rendered page says so (never a silent second render)', chromiumOnly, async () => {
   const js = await client('shadow.ts', { runtimeFeatures: 'client' });
-  assert.ok(!(await client('shadow.ts', { runtimeFeatures: 'client' }, { minify: false })).includes('function hydrateEl'));
+  assert.ok(!(await client('shadow.ts', { runtimeFeatures: 'client' }, { minify: false, all: true })).includes('function hydrateEl'));
   await withPage(await render(SHADOW_PAGE, { resumable: false }), js, async ({ errors }) => {
     assert.equal(errors.filter((e) => /server-rendered page, build without hydration/.test(e)).length, 1, 'once for the page, not once per component');
+  });
+});
+
+const HYDRATE_CHUNK = /^\/runtime-hydrate-.*\.js$/;
+
+test('a client-only page (no server-rendered host) never fetches the hydration chunk', chromiumOnly, async () => {
+  const js = await client('shadow.ts');
+  assert.ok([...chunks.keys()].some((k) => HYDRATE_CHUNK.test(`/${k}`)), 'sanity: the default build has the chunk');
+  await withPage('<rf-counter label="solo"></rf-counter>', js, async ({ page, requests, errors }) => {
+    // The component rendered on the client, and nothing asked for the chunk.
+    assert.equal(await page.evaluate(() => document.querySelector('rf-counter').shadowRoot.querySelector('button').textContent.trim()), 'solo: 0');
+    await page.click('body > rf-counter button');
+    await page.evaluate(() => new Promise((r) => setTimeout(r, 30)));
+    assert.equal((await solo(page)).text, 'solo: 1');
+    assert.deepEqual(requests.filter((r) => HYDRATE_CHUNK.test(r.path)), []);
+    assert.deepEqual(errors, []);
+  });
+});
+
+test('a server-rendered page preloads the hydration chunk with the runtime (modulepreload), and hydrates when it is there', chromiumOnly, async () => {
+  const js = await client('shadow.ts');
+  const file = JSON.parse(client.manifest).file;
+  assert.match(`/${file}`, HYDRATE_CHUNK);
+  assert.equal(hydrateChunkHref(JSON.parse(client.manifest)), `/${file}`);
+  assert.equal(hydrateChunkHref({ hydrate: file }, '/static'), `/static/${file}`);
+  const html = await render(SHADOW_PAGE, { hydrateChunk: `/${file}` });
+  assert.match(html, new RegExp(`^<link rel="modulepreload" href="/${file.replace('.', '\\.')}">`));
+  assert.equal((await render('<p>no hosts</p>', { hydrateChunk: `/${file}` })).includes('modulepreload'), false, 'a fragment with nothing to hydrate does not preload');
+  assert.equal((await render(SHADOW_PAGE)).includes('modulepreload'), false, 'no hydrateChunk, no link');
+  await withPage(html, js, async ({ page, requests, state, before, errors }) => {
+    const asked = requests.filter((r) => HYDRATE_CHUNK.test(r.path));
+    assert.equal(asked.length, 1, 'fetched once');
+    assert.equal(asked[0].afterRelease, false, 'in parallel with the runtime: asked for before the client script was let go');
+    assert.equal(state.kept, before, 'hydrated over the server\'s nodes');
+    assert.equal((await solo(page)).text, 'solo: 0');
+    await page.click('body > rf-counter button');
+    await page.evaluate(() => new Promise((r) => setTimeout(r, 30)));
+    assert.equal((await solo(page)).text, 'solo: 1');
+    assert.deepEqual(errors, []);
+  });
+});
+
+test('a server-rendered page without the preload still hydrates (the chunk is fetched when the runtime finds the hosts)', chromiumOnly, async () => {
+  const js = await client('shadow.ts');
+  await withPage(await render(SHADOW_PAGE), js, async ({ requests, state, before, errors }) => {
+    const asked = requests.filter((r) => HYDRATE_CHUNK.test(r.path));
+    assert.equal(asked.length, 1);
+    assert.equal(asked[0].afterRelease, true);
+    assert.equal(state.kept, before);
+    assert.deepEqual(errors, []);
   });
 });
