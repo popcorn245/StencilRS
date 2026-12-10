@@ -912,7 +912,7 @@ const buildList = (items, H, conn) => {
   // A list written straight into a connected parent connects each entry as it is made (so, last to first); inside a
   // template that is not connected yet, the entries connect when the template does, first to last (`emitList`).
   list.items = new Array(len);
-  const lists = RC.cid === true && RC.resume;
+  const lists = (RC.cid === true || RC.cid === 'lists') && RC.resume;
   if (lists) list.pieces = new Array(len);
   let total = 0;
   for (let i = len - 1; i >= 0; i--) {
@@ -942,9 +942,10 @@ const buildList = (items, H, conn) => {
 // piece is a string, a marker, or a list of pieces (a component's content, written before its host's tag is).
 
 const M_HOST = 1, M_LISTSTART = 2, M_LISTEND = 3, M_DOT = 4, M_COLON = 5;
-// compactIds: what a regular list leaves out of its entries 1.. (see `elidable`) is written between these two, with the
-// same index, and the numbering pass blanks it when the list is kept as the server left it (`~`).
-const M_EO = 7, M_EC = 8;
+// compactIds: what a regular list leaves out of its entries 1.. (see `elidable`) is a marker with an index into `RC.elv`
+// (the text as the server writes it for a list that is not regular); the numbering pass writes that text back, and blanks it
+// when the list is kept as the server left it (`~`).
+const M_EO = 7;
 const mark = (kind, val) => val * 16 + kind;
 
 /** One or two claim numbers of a node, as `marks` writes them: bare for the component the node is written in, else with its id. Pushes what is complete to `w`, returns the rest. */
@@ -1026,17 +1027,12 @@ const emitList = (list, w) => {
     buf = claims(w, '<!--^', H, list.marks[0], undefined, M_DOT);
     w.push(buf + '-->');
     for (let i = 1; i < len; i++) {
-      const e = RC.el++;
-      list.eids.push(e);
-      w.push('', mark(M_EO, e));
-      if (i > 1) w.push(claims(w, '<!--^', H, list.marks[i - 1], undefined, M_DOT) + '-->');
-      w.push(claims(w, '<!--^t', H, list.starts[i], undefined, M_DOT) + '-->', mark(M_EC, e));
-      w.push(bodies[i]);
+      // As a number, until the pass needs the text (`elvText`): the start of the entry, negated when no marker precedes it.
+      list.eids.push(RC.elv.push(i > 1 ? list.starts[i] : -list.starts[i]) - 1);
+      w.push('', mark(M_EO, RC.elv.length - 1), bodies[i]);
     }
-    const e = RC.el++;
-    list.eids.push(e);
-    w.push('', mark(M_EO, e));
-    w.push(claims(w, '<!--^', H, list.marks[len - 1], undefined, M_DOT) + '-->', mark(M_EC, e));
+    list.eids.push(RC.elv.push(`<!--^${list.marks[len - 1]}-->`) - 1);
+    w.push('', mark(M_EO, RC.elv.length - 1));
   } else {
     for (let i = 0; i < len; i++) {
       let buf = claims(w, '<!--^t', H, list.starts[i], undefined, M_DOT);
@@ -1082,12 +1078,10 @@ const emitFrame = (f, w) => {
         buf += str;
         if (H && f.el !== null && op.top >= 0 && H === CTX) {
           // Entry 1.. of a list that may leave its claims out (`elidable`); the numbering pass decides.
-          const e = RC.el++;
+          const e = RC.elv.push(claims(w, ' r:n="', H, f.base + op.top, op.m >= 0 ? f.base + s.T + op.m : undefined, M_DOT) + '"') - 1;
           f.el.eids.push(e);
           f.wrapped = true;
           w.push(buf, mark(M_EO, e));
-          buf = claims(w, ' r:n="', H, f.base + op.top, op.m >= 0 ? f.base + s.T + op.m : undefined, M_DOT) + '"';
-          w.push(buf, mark(M_EC, e));
           buf = '';
         } else if (H && (op.top >= 0 || op.m >= 0)) {
           w.push(buf);
@@ -1389,7 +1383,7 @@ export const lazyMode = (v) => {
  * page uses something this renderer does not model (runtime-server.js's `createRenderer(load, { renderer: 'string' })`
  * catches it and renders that page with happy-dom).
  */
-export async function createStringRenderer(load, { resumable = true, url = 'http://localhost/', lazyDefine, compactIds = false } = {}) {
+export async function createStringRenderer(load, { resumable = true, url = 'http://localhost/', lazyDefine, compactIds = 'lists' } = {}) {
   lazyDefine = lazyMode(lazyDefine);
   BASE_URL = url;
   globalThis.__RS_SERVER__ = true;
@@ -1404,7 +1398,7 @@ export async function createStringRenderer(load, { resumable = true, url = 'http
       pageCache.set(html, (tmpl = template(html, [])));
     }
     const st = arm();
-    const page = (RC = { hosts: [], lists: [], listen: Object.create(null), resume, cid, el: 0, root: { styles: [], done: new Set() }, late: null });
+    const page = (RC = { hosts: [], lists: [], listen: Object.create(null), resume, cid, elv: [], root: { styles: [], done: new Set() }, late: null });
     CTX = null;
     try {
       compiled(tmpl, true);
@@ -1449,7 +1443,10 @@ const positional = (state, n) => {
 };
 
 /** The numbering pass: the markers among the pieces of the markup become ids, `s-rs`, list skips and the state script. */
+/** What an elided mark writes when the list is not kept as the server left it (see `RC.elv`): a string as it is, else the comments of a start. */
+const elvText = (v) => (typeof v === 'string' ? v : v > 0 ? `<!--^${v - 1}--><!--^t${v}-->` : `<!--^t${-v}-->`);
 const number = (w, page, resume, ld, cid, nonce = '') => {
+  const bare = cid === true || cid === 'ids';
   const state = resume ? {} : null;
   const types = new Set();
   const seen = new Set(), eager = new Set();
@@ -1457,7 +1454,6 @@ const number = (w, page, resume, ld, cid, nonce = '') => {
   const startAt = [];
   const startCount = [];
   const elAt = [];
-  const elEnd = [];
   const OUT = [page.root.styles.join('')];
   let next = 0;
   let stateless = 0;
@@ -1496,7 +1492,7 @@ const number = (w, page, resume, ld, cid, nonce = '') => {
           const tag = host.constructor.__meta.tag;
           seen.add(tag);
           if (now) eager.add(tag);
-          OUT.push(` s-rs${cid ? '' : `="${id}"`}${now ? ' s-rh' : ''}`);
+          OUT.push(` s-rs${bare ? '' : `="${id}"`}${now ? ' s-rh' : ''}`);
           break;
         }
         case M_LISTSTART:
@@ -1510,16 +1506,14 @@ const number = (w, page, resume, ld, cid, nonce = '') => {
             if (list.elide) {
               const len = list.items.length;
               OUT[startAt[val]] = `~${list.last}:${list.total - 2 * (len - 1)}*${len}`;
-              for (const e of list.eids) for (let j = elAt[e]; j < elEnd[e]; j++) OUT[j] = '';
+              for (const e of list.eids) elAt[e] = -1;
             } else OUT[startAt[val]] = `~${list.last}:${list.total}`;
           }
           break;
         }
         case M_EO:
           elAt[val] = i;
-          break;
-        case M_EC:
-          elEnd[val] = i;
+          OUT.push('');
           break;
         case M_DOT:
           OUT.push(`${ids[val]}.`);
@@ -1530,13 +1524,14 @@ const number = (w, page, resume, ld, cid, nonce = '') => {
     }
   };
   walk(w);
+  // What a list that is not kept as the server left it (or not regular) writes in full; kept lists were blanked above (-1).
+  for (let e = 0; e < elAt.length; e++) if (elAt[e] >= 0) OUT[elAt[e]] = elvText(page.elv[e]);
   if (state) {
     const e = [...types].join(',');
-    const json = JSON.stringify(cid ? positional(state, next) : state);
+    const json = JSON.stringify(bare ? positional(state, next) : state);
     OUT.push(`<script type="rs/state" e="${e}"${ld ? ` ld="${ld}" lt="${[...seen].filter((t) => !eager.has(t))}"` : ''}>${json.includes('<') ? json.replace(/</g, '\\u003c') : json}</script>`);
     if (e) OUT.push(`<script${nonce}>(d=>{const q=[],t="${e}".split(","),f=e=>q.push([e,e.composedPath()]);for(const k of t)d.addEventListener(k,f,!0);d.__rsq={q,off(){for(const k of t)d.removeEventListener(k,f,!0)}};d.dispatchEvent(new Event("rsinit"))})(document)</script>`);
   }
-  if (globalThis.__DBG) console.log("pieces", OUT.length);
   const out = OUT.join('');
   return out;
 };

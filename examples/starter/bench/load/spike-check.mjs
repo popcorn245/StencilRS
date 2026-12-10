@@ -8,11 +8,12 @@ import { chromium } from 'playwright';
 
 const types = { '.html': 'text/html', '.js': 'text/javascript' };
 let bad = 0;
-for (const v of ['default', 'ids', 'lists']) {
+for (const v of ['default', 'ids', 'lists', 'listsonly']) {
   const dir = join(import.meta.dirname, `../dist-load-v-${v}`);
   const server = createServer((req, res) => {
     try {
-      res.writeHead(200, { 'content-type': types[extname(req.url === '/' ? '/index.html' : req.url)] ?? 'text/plain' }).end(readFileSync(join(dir, req.url === '/' ? 'index.html' : req.url.split('?')[0])));
+      const body = readFileSync(join(dir, req.url === '/' ? 'index.html' : req.url.split('?')[0]));
+      res.writeHead(200, { 'content-type': types[extname(req.url === '/' ? '/index.html' : req.url)] ?? 'text/plain' }).end(body);
     } catch {
       res.writeHead(404).end();
     }
