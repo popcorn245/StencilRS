@@ -1165,10 +1165,12 @@ export function stencilrs(options = {}) {
         }
         return { code: css.code, map: null };
       }
-      // The text the fold scan read a moment ago, so the file is read once, not by the scan and again by the bundler.
+      // The text the fold scan read a moment ago, so the file is read once, not by the scan and again by the bundler. Only for
+      // component files, which this plugin transforms anyway: any other script may belong to another plugin's own load hook
+      // (VitePress data loaders, for one), which answering here would bypass.
       if (foldScanner && !id.startsWith(BASE_PREFIX) && !id.startsWith('\0') && !id.includes('?') && SCRIPT_RE.test(id)) {
         const text = foldScanner.takeSource(slash(id), !this.meta?.watchMode);
-        if (text != null) return { code: text, map: null };
+        if (text != null && text.includes('@Component')) return { code: text, map: null };
       }
       if (!id.startsWith(BASE_PREFIX)) return fallbackPlugin.call('load', this, id);
       const file = id.slice(BASE_PREFIX.length);
