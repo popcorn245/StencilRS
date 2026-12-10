@@ -1,18 +1,14 @@
-node:internal/modules/run_main:111
-    triggerUncaughtException(
-    ^
 
-browserType.launch: spawn UNKNOWN
-Call log:
-[2m  - <launching> C:\Users\popco\AppData\Local\ms-playwright\chromium-1248\chrome-win64\chrome.exe --disable-field-trial-config --disable-background-networking --disable-background-timer-throttling --disable-backgrounding-occluded-windows --disable-back-forward-cache --disable-breakpad --disable-client-side-phishing-detection --disable-component-extensions-with-background-pages --disable-component-update --no-default-browser-check --disable-default-apps --disable-dev-shm-usage --disable-edgeupdater --disable-extensions --disable-features=AvoidUnnecessaryBeforeUnloadCheckSync,DestroyProfileOnBrowserClose,DialMediaRouteProvider,GlobalMediaControls,HttpsUpgrades,LensOverlay,MediaRouter,PaintHolding,ThirdPartyStoragePartitioning,BlockOriginHeaderModificationOnRedirect,AvoidCorsURLLoaderRestartOnRedirect,Translate,AutoDeElevate,OptimizationHints,NetworkTimeServiceQuerying,AimEnabled,msForceBrowserSignIn,msEdgeUpdateLaunchServicesPreferredVersion --enable-features=CDPScreenshotNewSurface --allow-pre-commit-input --disable-hang-monitor --disable-ipc-flooding-protection --disable-popup-blocking --disable-prompt-on-repost --disable-renderer-backgrounding --disable-updater-scheduler --force-color-profile=srgb --metrics-recording-only --no-first-run --password-store=basic --use-mock-keychain --no-service-autorun --export-tagged-pdf --disable-search-engine-choice-screen --unsafely-disable-devtools-self-xss-warnings --edge-skip-compat-layer-relaunch --disable-infobars --disable-search-engine-choice-screen --disable-sync --enable-unsafe-swiftshader --headless --hide-scrollbars --mute-audio --blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4 --no-sandbox --headless=new --user-data-dir=C:\Users\popco\AppData\Local\Temp\playwright_chromiumdev_profile-D3AEG0 --remote-debugging-pipe --no-startup-window[22m
-
-    at J:\apps\@popcorn245\stencilrs-bench\examples\starter\bench\signals\members.mjs:50:32
-    at async node:internal/modules/esm/loader:650:26 {
-  log: [
-    '  - <launching> C:\\Users\\popco\\AppData\\Local\\ms-playwright\\chromium-1248\\chrome-win64\\chrome.exe --disable-field-trial-config --disable-background-networking --disable-background-timer-throttling --disable-backgrounding-occluded-windows --disable-back-forward-cache --disable-breakpad --disable-client-side-phishing-detection --disable-component-extensions-with-background-pages --disable-component-update --no-default-browser-check --disable-default-apps --disable-dev-shm-usage --disable-edgeupdater --disable-extensions --disable-features=AvoidUnnecessaryBeforeUnloadCheckSync,DestroyProfileOnBrowserClose,DialMediaRouteProvider,GlobalMediaControls,HttpsUpgrades,LensOverlay,MediaRouter,PaintHolding,ThirdPartyStoragePartitioning,BlockOriginHeaderModificationOnRedirect,AvoidCorsURLLoaderRestartOnRedirect,Translate,AutoDeElevate,OptimizationHints,NetworkTimeServiceQuerying,AimEnabled,msForceBrowserSignIn,msEdgeUpdateLaunchServicesPreferredVersion --enable-features=CDPScreenshotNewSurface --allow-pre-commit-input --disable-hang-monitor --disable-ipc-flooding-protection --disable-popup-blocking --disable-prompt-on-repost --disable-renderer-backgrounding --disable-updater-scheduler --force-color-profile=srgb --metrics-recording-only --no-first-run --password-store=basic --use-mock-keychain --no-service-autorun --export-tagged-pdf --disable-search-engine-choice-screen --unsafely-disable-devtools-self-xss-warnings --edge-skip-compat-layer-relaunch --disable-infobars --disable-search-engine-choice-screen --disable-sync --enable-unsafe-swiftshader --headless --hide-scrollbars --mute-audio --blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4 --no-sandbox --headless=new --user-data-dir=C:\\Users\\popco\\AppData\\Local\\Temp\\playwright_chromiumdev_profile-D3AEG0 --remote-debugging-pipe --no-startup-window'
-  ],
-  name: 'Error',
-  code: 'UNKNOWN'
-}
-
-Node.js v26.12.1
+wrote J:\apps\@popcorn245\stencilrs-bench\site\data\benchmarks-signals-members.json
+| 1,000 cells, median of 21: work ms (shown ms) | Stencil runtime | stencilrs runtime |
+|---|---:|---:|
+| one cell changes: @Prop (set on the element) | 0.00 (10.1) | 0.10 (0.1) |
+| one cell changes: @State (set on the instance) | 0.10 (9.8) | 0.10 (0.1) |
+| one cell changes: @Signal() field (stencilrs signals) | n/a | 0.20 (0.2) |
+| one cell changes: Stencil signal in the template | 0.10 (0.1) | 0.00 (0.0) |
+| one cell changes: TC39 signal in the template | n/a | fails (page.evaluate: Error: no update ([object Object])) |
+| every cell changes: @Prop (set on the element) | 4.50 (18.0) | 2.80 (2.7) |
+| every cell changes: @State (set on the instance) | 3.80 (16.8) | 2.50 (2.5) |
+| every cell changes: @Signal() field (stencilrs signals) | n/a | 3.70 (3.7) |
+| every cell changes: Stencil signal in the template | 1.20 (1.2) | 1.50 (1.5) |
+| every cell changes: TC39 signal in the template | n/a | fails (page.evaluate: Error: no update ([object Object])) |

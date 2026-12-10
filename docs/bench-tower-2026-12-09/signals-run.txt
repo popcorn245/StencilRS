@@ -1,18 +1,23 @@
-node:internal/modules/run_main:111
-    triggerUncaughtException(
-    ^
 
-browserType.launch: spawn UNKNOWN
-Call log:
-[2m  - <launching> C:\Users\popco\AppData\Local\ms-playwright\chromium-1248\chrome-win64\chrome.exe --disable-field-trial-config --disable-background-networking --disable-background-timer-throttling --disable-backgrounding-occluded-windows --disable-back-forward-cache --disable-breakpad --disable-client-side-phishing-detection --disable-component-extensions-with-background-pages --disable-component-update --no-default-browser-check --disable-default-apps --disable-dev-shm-usage --disable-edgeupdater --disable-extensions --disable-features=AvoidUnnecessaryBeforeUnloadCheckSync,DestroyProfileOnBrowserClose,DialMediaRouteProvider,GlobalMediaControls,HttpsUpgrades,LensOverlay,MediaRouter,PaintHolding,ThirdPartyStoragePartitioning,BlockOriginHeaderModificationOnRedirect,AvoidCorsURLLoaderRestartOnRedirect,Translate,AutoDeElevate,OptimizationHints,NetworkTimeServiceQuerying,AimEnabled,msForceBrowserSignIn,msEdgeUpdateLaunchServicesPreferredVersion --enable-features=CDPScreenshotNewSurface --allow-pre-commit-input --disable-hang-monitor --disable-ipc-flooding-protection --disable-popup-blocking --disable-prompt-on-repost --disable-renderer-backgrounding --disable-updater-scheduler --force-color-profile=srgb --metrics-recording-only --no-first-run --password-store=basic --use-mock-keychain --no-service-autorun --export-tagged-pdf --disable-search-engine-choice-screen --unsafely-disable-devtools-self-xss-warnings --edge-skip-compat-layer-relaunch --disable-infobars --disable-search-engine-choice-screen --disable-sync --enable-unsafe-swiftshader --headless --hide-scrollbars --mute-audio --blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4 --no-sandbox --headless=new --user-data-dir=C:\Users\popco\AppData\Local\Temp\playwright_chromiumdev_profile-zS3rKX --remote-debugging-pipe --no-startup-window[22m
+wrote J:\apps\@popcorn245\stencilrs-bench\site\data\benchmarks-signals.json
+| Case, 1,000 cells (median of 21; ms from the write until every cell shows it, warm (first change on a fresh page)) | Stencil runtime | stencilrs runtime |
+|---|---:|---:|
+| prop on each cell (each renders) | 15.50 (first: 19.60) | 3.20 (first: 6.00) |
+| @stencil/store value read in render (each renders) | 15.30 (first: 15.40) | fails (page.evaluate: Error: no update: shows 0, want 1) |
+| Stencil signal in template, 1 write | 0.40 (first: 1.60) | 0.60 (first: 0.90) |
+| Stencil signal in template, 10 writes | 3.60 (first: 5.40) | 3.30 (first: 5.00) |
+| Stencil signal in template, 1 write, avg of 20 in a row | 0.51 (first: 1.50) | 0.33 (first: 1.00) |
+| TC39 signal in template, 1 write, avg of 20 in a row | n/a | fails (page.evaluate: Error: no update: shows [object Object], want 1) |
+| TC39 signal in template, 1 write | n/a | fails (page.evaluate: Error: no update: shows [object Object], want 1) |
+| TC39 signal in template, 10 writes | n/a | fails (page.evaluate: Error: no update: shows [object Object], want 10) |
+| TC39 store read in tracked render() (each renders) | n/a | 4.40 (first: 6.00) |
 
-    at J:\apps\@popcorn245\stencilrs-bench\examples\starter\bench\signals\run.mjs:43:32
-    at async node:internal/modules/esm/loader:650:26 {
-  log: [
-    '  - <launching> C:\\Users\\popco\\AppData\\Local\\ms-playwright\\chromium-1248\\chrome-win64\\chrome.exe --disable-field-trial-config --disable-background-networking --disable-background-timer-throttling --disable-backgrounding-occluded-windows --disable-back-forward-cache --disable-breakpad --disable-client-side-phishing-detection --disable-component-extensions-with-background-pages --disable-component-update --no-default-browser-check --disable-default-apps --disable-dev-shm-usage --disable-edgeupdater --disable-extensions --disable-features=AvoidUnnecessaryBeforeUnloadCheckSync,DestroyProfileOnBrowserClose,DialMediaRouteProvider,GlobalMediaControls,HttpsUpgrades,LensOverlay,MediaRouter,PaintHolding,ThirdPartyStoragePartitioning,BlockOriginHeaderModificationOnRedirect,AvoidCorsURLLoaderRestartOnRedirect,Translate,AutoDeElevate,OptimizationHints,NetworkTimeServiceQuerying,AimEnabled,msForceBrowserSignIn,msEdgeUpdateLaunchServicesPreferredVersion --enable-features=CDPScreenshotNewSurface --allow-pre-commit-input --disable-hang-monitor --disable-ipc-flooding-protection --disable-popup-blocking --disable-prompt-on-repost --disable-renderer-backgrounding --disable-updater-scheduler --force-color-profile=srgb --metrics-recording-only --no-first-run --password-store=basic --use-mock-keychain --no-service-autorun --export-tagged-pdf --disable-search-engine-choice-screen --unsafely-disable-devtools-self-xss-warnings --edge-skip-compat-layer-relaunch --disable-infobars --disable-search-engine-choice-screen --disable-sync --enable-unsafe-swiftshader --headless --hide-scrollbars --mute-audio --blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4 --no-sandbox --headless=new --user-data-dir=C:\\Users\\popco\\AppData\\Local\\Temp\\playwright_chromiumdev_profile-zS3rKX --remote-debugging-pipe --no-startup-window'
-  ],
-  name: 'Error',
-  code: 'UNKNOWN'
-}
+| Create 1,000 cells (median wall ms) | Stencil runtime | stencilrs runtime |
+|---|---:|---:|
+| bench-cell | 25.40 | 14.90 |
+| bench-store-cell | 21.50 | fails |
+| bench-live-cell | 23.10 | 15.40 |
+| bench-tc39-cell | n/a | fails |
+| bench-tracked-cell | n/a | 19.40 |
 
-Node.js v26.12.1
+JS (whole page): Stencil 48448 B (17271 B gzip), stencilrs 75546 B (25406 B gzip)
