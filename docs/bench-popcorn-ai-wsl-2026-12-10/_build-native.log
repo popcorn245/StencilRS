@@ -1,0 +1,183 @@
+
+> @popcorn245/stencilrs@0.0.0-development build:native
+> napi build --platform --release --package stencilrs_napi --manifest-path crates/stencilrs_napi/Cargo.toml --output-dir . --no-js --dts target/napi.d.ts
+
+warning: unused field `edition` in `workspace.package`
+ --> Cargo.toml:6:1
+  |
+6 | edition = "2024"
+  | ^^^^^^^
+  |
+  = note: `cargo::unused_workspace_package_fields` is set to `warn` by default
+help: consider removing the field `workspace.package.edition`
+warning: unused field `version` in `workspace.package`
+ --> Cargo.toml:7:1
+  |
+7 | version = "0.0.0"
+  | ^^^^^^^
+  |
+help: consider removing the field `workspace.package.version`
+warning: unused field `publish` in `workspace.package`
+ --> Cargo.toml:8:1
+  |
+8 | publish = false
+  | ^^^^^^^
+  |
+help: consider removing the field `workspace.package.publish`
+warning: unused field `license` in `workspace.package`
+ --> Cargo.toml:9:1
+  |
+9 | license = "MIT"
+  | ^^^^^^^
+  |
+help: consider removing the field `workspace.package.license`
+warning: workspace (manifest) generated 4 warnings
+   Compiling proc-macro2 v1.0.107
+   Compiling quote v1.0.47
+   Compiling unicode-ident v1.0.27
+   Compiling serde_core v1.0.229
+   Compiling serde v1.0.229
+   Compiling zmij v1.0.23
+   Compiling stable_deref_trait v1.2.1
+   Compiling allocator-api2 v0.2.21
+   Compiling siphasher v1.0.4
+   Compiling memchr v2.8.3
+   Compiling cfg-if v1.0.5
+   Compiling rustc-hash v2.1.3
+   Compiling rustversion v1.0.23
+   Compiling itoa v1.0.18
+   Compiling str_indices v0.4.4
+   Compiling writeable v0.6.4
+   Compiling icu_locale_fallback_data v2.3.0
+   Compiling litemap v0.8.3
+   Compiling static_assertions v1.1.0
+   Compiling icu_segmenter_data v2.3.0
+   Compiling oxc_estree v0.154.0
+   Compiling fastrand v2.5.0
+   Compiling utf8_iter v1.0.4
+   Compiling bitflags v2.13.2
+   Compiling cow-utils v0.1.3
+   Compiling phf_shared v0.14.0
+   Compiling dragonbox_ecma v0.1.12
+   Compiling unicode-width v0.2.2
+   Compiling nonmax v0.5.5
+   Compiling unicode-id-start v1.5.0
+   Compiling smawk v0.3.3
+   Compiling autocfg v1.5.1
+   Compiling bytecount v0.6.9
+   Compiling phf v0.14.0
+   Compiling phf_generator v0.14.0
+   Compiling hashbrown v0.17.1
+   Compiling unicode-segmentation v1.13.3
+   Compiling percent-encoding v2.3.2
+   Compiling thiserror v2.0.21
+   Compiling libc v0.2.190
+   Compiling serde_json v1.0.154
+   Compiling equivalent v1.0.3
+   Compiling foldhash v0.2.0
+   Compiling either v1.19.0
+   Compiling adler2 v2.0.1
+   Compiling self_cell v1.3.0
+   Compiling napi-build v2.6.0
+   Compiling miniz_oxide v0.9.1
+   Compiling outref v0.5.2
+   Compiling futures-sink v0.3.34
+   Compiling vsimd v0.8.0
+   Compiling oxc_sourcemap v9.0.0
+   Compiling futures-core v0.3.34
+   Compiling escape-simd v0.1.0
+   Compiling slab v0.4.12
+   Compiling itertools v0.15.0
+   Compiling hmac-sha1-compact v1.1.8
+   Compiling num-traits v0.2.19
+   Compiling pin-project-lite v0.2.17
+   Compiling json-escape-simd v3.1.2
+   Compiling futures-channel v0.3.34
+   Compiling base64 v0.23.1
+   Compiling futures-task v0.3.34
+   Compiling futures-io v0.3.34
+   Compiling seq-macro v0.3.6
+   Compiling aho-corasick v1.1.5
+   Compiling napi-sys v3.4.0
+   Compiling regex-syntax v0.8.11
+   Compiling bit-vec v0.8.0
+   Compiling base64-simd v0.8.0
+   Compiling napi v3.14.2
+   Compiling libloading v0.9.0
+   Compiling semver v1.0.28
+   Compiling indexmap v2.14.2
+   Compiling bit-set v0.8.0
+   Compiling syn v3.0.9
+   Compiling syn v2.0.119
+   Compiling convert_case v0.12.0
+   Compiling castaway v0.2.4
+   Compiling stencilrs_napi v0.1.0 (/root/stencilrs-bench/crates/stencilrs_napi)
+   Compiling ctor v1.0.13
+   Compiling nohash-hasher v0.2.0
+   Compiling compact_str v0.10.0
+   Compiling num-integer v0.1.47
+   Compiling num-bigint v0.5.1
+   Compiling regex-automata v0.4.18
+   Compiling phf_macros v0.14.0
+   Compiling synstructure v0.14.0
+   Compiling napi-derive-backend v6.1.5
+   Compiling serde_derive v1.0.229
+   Compiling zerofrom-derive v0.1.8
+   Compiling yoke-derive v0.8.4
+   Compiling zerovec-derive v0.11.6
+   Compiling displaydoc v0.2.7
+   Compiling oxc_ast_macros v0.154.0
+   Compiling thiserror-impl v2.0.21
+   Compiling futures-macro v0.3.34
+   Compiling zerotrie v0.2.5
+   Compiling futures-util v0.3.34
+   Compiling zerofrom v0.1.8
+   Compiling yoke v0.8.3
+   Compiling cobs v0.3.0
+   Compiling zerovec v0.11.8
+   Compiling napi-derive v3.6.12
+   Compiling fancy-regex v0.19.2
+   Compiling tinystr v0.8.4
+   Compiling potential_utf v0.1.6
+   Compiling icu_collections v2.3.0
+   Compiling icu_locale_core v2.3.0
+   Compiling smallvec v1.16.3
+   Compiling oxc_index v5.0.0
+   Compiling postcard v1.1.3
+   Compiling ropey v1.6.1
+   Compiling oxc-browserslist v5.0.1
+   Compiling futures-executor v0.3.34
+   Compiling icu_provider v2.3.1
+   Compiling futures v0.3.34
+   Compiling oxc_data_structures v0.154.0
+   Compiling oxc_allocator v0.154.0
+   Compiling icu_locale_fallback v2.3.0
+   Compiling icu_segmenter v2.3.0
+   Compiling oxc_str v0.154.0
+   Compiling oxc_span v0.154.0
+   Compiling textwrap v0.16.4
+   Compiling oxc_syntax v0.154.0
+   Compiling oxc_diagnostics v0.154.0
+   Compiling oxc_compat v0.154.0
+   Compiling oxc_regular_expression v0.154.0
+   Compiling oxc_ast v0.154.0
+   Compiling oxc_ecmascript v0.154.0
+   Compiling oxc_ast_visit v0.154.0
+   Compiling oxc_parser v0.154.0
+   Compiling oxc_semantic v0.154.0
+   Compiling oxc_traverse v0.154.0
+   Compiling oxc_codegen v0.154.0
+   Compiling oxc_transformer v0.154.0
+   Compiling oxc_transformer_plugins v0.154.0
+   Compiling oxc v0.154.0
+   Compiling stencilrs_transform v0.1.0 (/root/stencilrs-bench/crates/stencilrs_transform)
+warning: unused import: `std::collections::HashMap`
+  --> crates/stencilrs_transform/src/codegen.rs:22:5
+   |
+22 | use std::collections::HashMap;
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: `stencilrs_transform` (lib) generated 1 warning (run `cargo fix --lib -p stencilrs_transform` to apply 1 suggestion)
+    Finished `release` profile [optimized] target(s) in 50.96s

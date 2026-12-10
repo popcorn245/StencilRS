@@ -1,0 +1,100 @@
+render once: ionic-published
+render once: stencil5
+render once: stencilrs
+equality: stencil5 and stencilrs are byte-identical on every page and mode
+timing: ionic-published (6 combinations, 3 warm-up + 200 timed each)
+timing: stencil5 (6 combinations, 3 warm-up + 200 timed each)
+timing: stencilrs (6 combinations, 3 warm-up + 200 timed each)
+cold start: ionic-published / base (5 fresh processes)
+cold start: ionic-published / cache (5 fresh processes)
+cold start: ionic-published / warmup (5 fresh processes)
+cold start: ionic-published / cache+warmup (5 fresh processes)
+cold start: ionic-published / warmup-list3 (5 fresh processes)
+cold start: ionic-published / cache+warmup-list3 (5 fresh processes)
+cold start: stencil5 / base (5 fresh processes)
+cold start: stencil5 / cache (5 fresh processes)
+cold start: stencil5 / warmup (5 fresh processes)
+cold start: stencil5 / cache+warmup (5 fresh processes)
+cold start: stencil5 / warmup-list3 (5 fresh processes)
+cold start: stencil5 / cache+warmup-list3 (5 fresh processes)
+cold start: stencilrs / base (5 fresh processes)
+cold start: stencilrs / cache (5 fresh processes)
+cold start: stencilrs / warmup (5 fresh processes)
+cold start: stencilrs / cache+warmup (5 fresh processes)
+cold start: stencilrs / warmup-list3 (5 fresh processes)
+cold start: stencilrs / cache+warmup-list3 (5 fresh processes)
+express + autocannon: ionic-published, list-50, declarative-shadow-dom (8 connections, 5 s)
+express + autocannon: ionic-published, list-50, scoped (8 connections, 5 s)
+express + autocannon: ionic-published+workers (8), list-50, declarative-shadow-dom (8 connections, 5 s)
+express + autocannon: ionic-published+workers (8), list-50, scoped (8 connections, 5 s)
+express + autocannon: ionic-published+links, list-50, declarative-shadow-dom (8 connections, 5 s)
+express + autocannon: ionic-published+workers+links, list-50, declarative-shadow-dom (8 connections, 5 s)
+express + autocannon: stencil5, list-50, declarative-shadow-dom (8 connections, 5 s)
+express + autocannon: stencil5, list-50, scoped (8 connections, 5 s)
+express + autocannon: stencil5+workers (8), list-50, declarative-shadow-dom (8 connections, 5 s)
+express + autocannon: stencil5+workers (8), list-50, scoped (8 connections, 5 s)
+express + autocannon: stencil5+links, list-50, declarative-shadow-dom (8 connections, 5 s)
+express + autocannon: stencil5+workers+links, list-50, declarative-shadow-dom (8 connections, 5 s)
+express + autocannon: stencilrs, list-50, declarative-shadow-dom (8 connections, 5 s)
+express + autocannon: stencilrs, list-50, scoped (8 connections, 5 s)
+express + autocannon: stencilrs+workers (8), list-50, declarative-shadow-dom (8 connections, 5 s)
+express + autocannon: stencilrs+workers (8), list-50, scoped (8 connections, 5 s)
+express + autocannon: stencilrs+links, list-50, declarative-shadow-dom (8 connections, 5 s)
+express + autocannon: stencilrs+workers+links, list-50, declarative-shadow-dom (8 connections, 5 s)
+
+Module load, first render, memory (cold, fresh process per row)
+row              load ms  first render ms  RSS MB  peak RSS MB
+---------------  -------  ---------------  ------  -----------
+ionic-published     22.2             21.0   288.4        305.5
+stencil5            16.3             24.5   295.6        556.2
+stencilrs           20.3             27.1   274.0        299.7
+
+Cold start through stencilEngine (median of 5 fresh processes; ms): ready / first fragment / first list-50 / start to first response
+row / variant                         ready  fragment  list-50  first response
+------------------------------------  -----  --------  -------  --------------
+ionic-published / base                  0.4      45.6    335.3            46.0
+ionic-published / cache                 0.4      31.4    335.4            31.9
+ionic-published / warmup               46.2       4.2    294.6            50.4
+ionic-published / cache+warmup         33.4       4.6    298.2            37.9
+ionic-published / warmup-list3        891.9       4.4    256.5           896.0
+ionic-published / cache+warmup-list3  900.1       3.7    254.6           903.7
+stencil5 / base                         0.4      42.9     43.4            43.4
+stencil5 / cache                        0.5      33.3     44.4            33.7
+stencil5 / warmup                      47.3       4.4     35.5            51.8
+stencil5 / cache+warmup                34.7       4.8     35.7            39.7
+stencil5 / warmup-list3               148.0       5.1     22.1           153.2
+stencil5 / cache+warmup-list3         128.8       5.6     21.9           135.2
+stencilrs / base                        0.5      42.8     46.2            43.4
+stencilrs / cache                       0.6      35.5     42.7            36.5
+stencilrs / warmup                     47.8       4.3     35.0            52.1
+stencilrs / cache+warmup               36.3       5.0     36.8            41.3
+stencilrs / warmup-list3              149.2       3.6     23.4           152.7
+stencilrs / cache+warmup-list3        134.0       3.9     23.1           138.1
+
+Warm render, ms per render (median / p95 over 200, after 3 warm-up)
+page / mode            ionic-published     stencil5    stencilrs           HTML KB
+---------------------  ---------------  -----------  -----------  ----------------
+fragment / dsd               0.8 / 2.5    0.8 / 2.4    0.8 / 2.3      12 / 10 / 10
+list-50 / dsd            241.7 / 256.0  18.2 / 22.6  16.8 / 21.3  1133 / 991 / 991
+kitchen-sink / dsd         40.5 / 46.5  10.0 / 16.1   9.9 / 16.0   422 / 352 / 352
+fragment / scoped            1.2 / 3.6    0.6 / 1.0    0.6 / 1.1      15 / 13 / 13
+list-50 / scoped         181.2 / 191.1  26.7 / 31.2  23.4 / 28.3   149 / 141 / 141
+kitchen-sink / scoped      46.9 / 52.4  12.6 / 17.7  11.4 / 17.6   274 / 242 / 242
+
+Express + autocannon (list-50, 8 connections, 5 s): req/s, p99 ms
+mode                 ionic-published       ionic-published+workers        ionic-published+links  ionic-published+workers+links                     stencil5              stencil5+workers               stencil5+links       stencil5+workers+links                    stencilrs            stencilrs+workers              stencilrs+links      stencilrs+workers+links
+------  ----------------------------  ----------------------------  ---------------------------  -----------------------------  ---------------------------  ----------------------------  ---------------------------  ---------------------------  ---------------------------  ---------------------------  ---------------------------  ---------------------------
+dsd     4.0 req/s, p99 2055, 1133 KB  23.0 req/s, p99 453, 1133 KB  3.8 req/s, p99 4047, 128 KB    23.0 req/s, p99 448, 128 KB  52.8 req/s, p99 284, 991 KB   236.0 req/s, p99 79, 991 KB  51.8 req/s, p99 405, 108 KB  264.8 req/s, p99 82, 108 KB  54.0 req/s, p99 415, 991 KB  266.8 req/s, p99 82, 991 KB  55.4 req/s, p99 371, 108 KB  257.6 req/s, p99 98, 108 KB
+scoped   5.2 req/s, p99 4207, 144 KB   33.2 req/s, p99 357, 144 KB                            -                              -  34.6 req/s, p99 725, 141 KB  194.4 req/s, p99 106, 141 KB                            -                            -  40.4 req/s, p99 374, 141 KB  219.2 req/s, p99 95, 141 KB                            -                            -
+
+ionic-published vs stencil5 (reported, not failed)
+page / mode            published B  stencil5 B  first difference at
+---------------------  -----------  ----------  -------------------
+fragment / dsd               11843        9875                  385
+list-50 / dsd              1159827     1014929                  435
+kitchen-sink / dsd          431418      360385                  585
+fragment / scoped            15239       13501                  623
+list-50 / scoped            148429      144382                  436
+kitchen-sink / scoped       278988      247619                  585
+
+wrote /root/stencilrs-bench/docs/bench-popcorn-ai-wsl-2026-12-10/benchmarks-ionic-ssr.json

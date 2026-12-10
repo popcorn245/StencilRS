@@ -1,0 +1,594 @@
+{
+  "schema": 1,
+  "complete": true,
+  "preview": false,
+  "note": null,
+  "startedAt": "2026-12-10T03:24:35.525Z",
+  "finishedAt": "2026-12-10T03:46:19.329Z",
+  "runs": 10,
+  "steps": ["cold", "warm", "dev", "edit", "transpile"],
+  "machine": {
+    "description": "popcorn-ai WSL2 (NVIDIA N1X 20-core arm64, Ubuntu 26.04, 11 GiB WSL RAM)",
+    "cpu": "unknown",
+    "logicalCores": 20,
+    "ramGiB": 11,
+    "os": "Linux 6.18.58.1-microsoft-standard-WSL2",
+    "platform": "linux-arm64",
+    "node": "26.12.1",
+    "loadavgAtStart": [3.31, 1.92, 0.82]
+  },
+  "versions": {
+    "stencil4": "4.45.4",
+    "stencil5": "5.0.0-rc.19",
+    "typescriptInStencil4": "5.8.3 (bundled)",
+    "typescript": "6.0.3",
+    "vite": "8.4.0",
+    "sass": "1.99.0",
+    "stencilrs": {
+      "package": "0.0.0-development",
+      "git": "4b71dba536fbab556723bc253cdc0d66cf0db26c",
+      "dirty": true
+    },
+    "ionic": {
+      "tag": "v9.0.12",
+      "commit": "3b52976fd9187661b108481e87fe4c72ef9eca9b"
+    }
+  },
+  "rows": {
+    "stencil4": "Ionic stock: stencil build, Stencil 4",
+    "stencil": "StencilJS v5: stencil build",
+    "stencil-standalone": "StencilJS v5: stencil build, standalone output only",
+    "stencilrs": "stencilrs: vite build",
+    "stencilrs+check": "stencilrs: vite build + components.d.ts + tsgo type check, concurrently"
+  },
+  "metrics": {
+    "coldBuild": {
+      "title": "Cold build",
+      "unit": "ms",
+      "what": "fresh process, build caches removed first; the Stencil rows include the Sass step for css/",
+      "rows": {
+        "stencil4": {
+          "n": 10,
+          "median": 15762,
+          "min": 15353,
+          "max": 16846,
+          "samples": [16846, 16610, 15817, 15548, 15770, 15725, 15525, 15754, 16090, 15353]
+        },
+        "stencil": {
+          "n": 10,
+          "median": 16222.5,
+          "min": 15635,
+          "max": 16711,
+          "samples": [16506, 16036, 15635, 16409, 16711, 16675, 16622, 15997, 15793, 15707]
+        },
+        "stencil-standalone": {
+          "n": 10,
+          "median": 8869,
+          "min": 8546,
+          "max": 9219,
+          "samples": [9219, 8546, 8711, 8737, 9136, 8989, 8694, 8880, 9012, 8858]
+        },
+        "stencilrs": {
+          "n": 10,
+          "median": 933.5,
+          "min": 867,
+          "max": 1201,
+          "samples": [1201, 908, 913, 877, 1077, 963, 867, 954, 883, 1184]
+        },
+        "stencilrs+check": {
+          "n": 10,
+          "median": 1416.5,
+          "min": 1360,
+          "max": 1541,
+          "samples": [1446, 1541, 1372, 1360, 1418, 1501, 1413, 1436, 1389, 1415]
+        }
+      }
+    },
+    "coldBuildCssStep": {
+      "title": "Cold build: of which the separate Sass step for css/",
+      "unit": "ms",
+      "what": "stencil build leaves Ionic's global css/ to a second command; stencilrs builds it in the same run (not counted here)",
+      "rows": {
+        "stencil4": {
+          "n": 10,
+          "median": 370.5,
+          "min": 343,
+          "max": 386,
+          "samples": [386, 386, 367, 363, 374, 343, 370, 362, 371, 372]
+        },
+        "stencil": {
+          "n": 10,
+          "median": 380.5,
+          "min": 361,
+          "max": 437,
+          "samples": [393, 437, 417, 377, 369, 382, 377, 379, 389, 361]
+        },
+        "stencil-standalone": {
+          "n": 10,
+          "median": 374.5,
+          "min": 352,
+          "max": 417,
+          "samples": [372, 399, 384, 376, 363, 417, 373, 405, 365, 352]
+        }
+      }
+    },
+    "coldBuildCheckVite": {
+      "title": "stencilrs+check: of which the vite build (with components.d.ts)",
+      "unit": "ms",
+      "what": "the vite half of the run, measured while the type check ran beside its last part",
+      "rows": {
+        "stencilrs+check": {
+          "n": 10,
+          "median": 1147.5,
+          "min": 1059,
+          "max": 1196,
+          "samples": [1144, 1179, 1127, 1059, 1108, 1196, 1165, 1179, 1151, 1136]
+        }
+      }
+    },
+    "coldBuildCheckTypecheck": {
+      "title": "stencilrs+check: of which tsgo --noEmit",
+      "unit": "ms",
+      "what": "the type-check half of the run, started once components.d.ts was written and measured while the vite build finished beside it",
+      "rows": {
+        "stencilrs+check": {
+          "n": 10,
+          "median": 347.5,
+          "min": 300,
+          "max": 438,
+          "samples": [367, 438, 312, 352, 359, 382, 340, 318, 300, 343]
+        }
+      }
+    },
+    "coldBuildCheckStart": {
+      "title": "stencilrs+check: when tsgo could start",
+      "unit": "ms",
+      "what": "time from the start of the build until stencilrs' own components.d.ts is written and tsgo starts; the check cannot begin earlier because it reads that file",
+      "rows": {
+        "stencilrs+check": {
+          "n": 10,
+          "median": 1075.5,
+          "min": 1008,
+          "max": 1119,
+          "samples": [1078, 1102, 1060, 1008, 1058, 1119, 1073, 1117, 1089, 1072]
+        }
+      }
+    },
+    "typecheck": {
+      "title": "Type check alone: tsgo and tsc --noEmit of migrated/",
+      "unit": "ms",
+      "what": "each on its own, nothing else running, --skipLibCheck, as the stencilrs+check row runs it (against the components.d.ts Stencil wrote, as Ionic ships it). Rows: tsgo, tsc",
+      "rows": {
+        "tsgo": {
+          "n": 10,
+          "median": 348.5,
+          "min": 308,
+          "max": 591,
+          "samples": [447, 364, 591, 314, 357, 308, 372, 337, 331, 340]
+        },
+        "tsc": {
+          "n": 10,
+          "median": 2142.5,
+          "min": 2085,
+          "max": 2371,
+          "samples": [2371, 2143, 2139, 2211, 2085, 2141, 2125, 2265, 2142, 2256]
+        }
+      }
+    },
+    "peakRss": {
+      "title": "Peak memory, cold build",
+      "unit": "MiB",
+      "what": "sum of the RSS of the whole process tree (workers included), peak of samples every 250 ms",
+      "rows": {
+        "stencil4": {
+          "n": 10,
+          "median": 3475,
+          "min": 3160,
+          "max": 3487,
+          "samples": [3483, 3468, 3455, 3483, 3160, 3486, 3479, 3487, 3471, 3469]
+        },
+        "stencil": {
+          "n": 10,
+          "median": 4171,
+          "min": 3752,
+          "max": 4809,
+          "samples": [4423, 4103, 4142, 3828, 4200, 3752, 4638, 4049, 4809, 4668]
+        },
+        "stencil-standalone": {
+          "n": 10,
+          "median": 2982.5,
+          "min": 2918,
+          "max": 3077,
+          "samples": [3077, 2918, 2980, 2967, 2966, 3044, 2925, 2985, 2994, 3038]
+        },
+        "stencilrs": {
+          "n": 10,
+          "median": 1029,
+          "min": 991,
+          "max": 1061,
+          "samples": [1021, 998, 993, 1048, 1037, 991, 1004, 1037, 1061, 1058]
+        },
+        "stencilrs+check": {
+          "n": 10,
+          "median": 1385,
+          "min": 1307,
+          "max": 1454,
+          "samples": [1454, 1381, 1371, 1370, 1307, 1358, 1389, 1425, 1446, 1439]
+        }
+      }
+    },
+    "warmBuild": {
+      "title": "Warm rebuild",
+      "unit": "ms",
+      "what": "the same command again, caches kept; the first, discarded build primes them (Stencil's .stencil, Vite's cache)",
+      "rows": {
+        "stencil4": {
+          "n": 10,
+          "median": 14693,
+          "min": 14389,
+          "max": 15029,
+          "samples": [14665, 14859, 14721, 15029, 14389, 14443, 14545, 14606, 15016, 14755]
+        },
+        "stencil": {
+          "n": 10,
+          "median": 15648,
+          "min": 14840,
+          "max": 17379,
+          "samples": [14840, 17379, 15530, 15628, 16230, 16076, 15668, 15741, 15391, 15073]
+        },
+        "stencil-standalone": {
+          "n": 10,
+          "median": 8859.5,
+          "min": 8734,
+          "max": 9181,
+          "samples": [8734, 8819, 8936, 8848, 8832, 8893, 8928, 9181, 8863, 8856]
+        },
+        "stencilrs": {
+          "n": 10,
+          "median": 524,
+          "min": 447,
+          "max": 838,
+          "samples": [741, 565, 461, 447, 838, 483, 447, 465, 747, 613]
+        },
+        "stencilrs+check": {
+          "n": 10,
+          "median": 962.5,
+          "min": 918,
+          "max": 997,
+          "samples": [982, 918, 966, 982, 919, 988, 933, 997, 959, 946]
+        }
+      }
+    },
+    "devStart": {
+      "title": "Dev server: start to ion-button",
+      "unit": "ms",
+      "what": "fresh process, caches removed, until the compiled ion-button module answers 200",
+      "rows": {
+        "stencil4": {
+          "n": 10,
+          "median": 8663,
+          "min": 8371,
+          "max": 8902,
+          "samples": [8754, 8671, 8642, 8655, 8766, 8507, 8902, 8715, 8371, 8459]
+        },
+        "stencil": {
+          "n": 10,
+          "median": 6999.5,
+          "min": 6805,
+          "max": 7182,
+          "samples": [7063, 6805, 7061, 7182, 6873, 6995, 6898, 7000, 6999, 7150]
+        },
+        "stencilrs": {
+          "n": 10,
+          "median": 315,
+          "min": 287,
+          "max": 349,
+          "samples": [302, 326, 349, 318, 312, 340, 292, 287, 290, 322]
+        }
+      }
+    },
+    "devStartClosure": {
+      "title": "Dev server: start to everything ion-button imports",
+      "unit": "ms",
+      "what": "the same, plus every module the page would then fetch (the import closure of ion-button)",
+      "rows": {
+        "stencil4": {
+          "n": 10,
+          "median": 8675.5,
+          "min": 8382,
+          "max": 8912,
+          "samples": [8767, 8684, 8653, 8667, 8776, 8518, 8912, 8727, 8382, 8470]
+        },
+        "stencil": {
+          "n": 10,
+          "median": 7012,
+          "min": 6821,
+          "max": 7195,
+          "samples": [7079, 6821, 7072, 7195, 6882, 7009, 6912, 7015, 7008, 7160]
+        },
+        "stencilrs": {
+          "n": 10,
+          "median": 452.5,
+          "min": 413,
+          "max": 496,
+          "samples": [452, 481, 496, 475, 447, 470, 420, 413, 426, 453]
+        }
+      }
+    },
+    "devModules": {
+      "title": "Modules fetched for ion-button",
+      "unit": "count",
+      "what": "size of that closure",
+      "rows": {
+        "stencil4": {
+          "n": 10,
+          "median": 7,
+          "min": 7,
+          "max": 7,
+          "samples": [7, 7, 7, 7, 7, 7, 7, 7, 7, 7]
+        },
+        "stencil": {
+          "n": 10,
+          "median": 8,
+          "min": 8,
+          "max": 8,
+          "samples": [8, 8, 8, 8, 8, 8, 8, 8, 8, 8]
+        },
+        "stencilrs": {
+          "n": 10,
+          "median": 23,
+          "min": 23,
+          "max": 23,
+          "samples": [23, 23, 23, 23, 23, 23, 23, 23, 23, 23]
+        }
+      }
+    },
+    "devPeakRss": {
+      "title": "Peak memory, dev server",
+      "unit": "MiB",
+      "what": "from start through the edit",
+      "rows": {
+        "stencil4": {
+          "n": 10,
+          "median": 2869.5,
+          "min": 2859,
+          "max": 2883,
+          "samples": [2883, 2881, 2870, 2869, 2864, 2880, 2865, 2868, 2874, 2859]
+        },
+        "stencil": {
+          "n": 10,
+          "median": 3292,
+          "min": 3225,
+          "max": 3375,
+          "samples": [3260, 3305, 3288, 3230, 3225, 3299, 3322, 3375, 3280, 3296]
+        },
+        "stencilrs": {
+          "n": 10,
+          "median": 525.5,
+          "min": 513,
+          "max": 534,
+          "samples": [530, 525, 531, 530, 513, 519, 523, 525, 526, 534]
+        }
+      }
+    },
+    "editRebuild": {
+      "title": "Edit one component, rebuild",
+      "unit": "ms",
+      "what": "one line added to button.tsx while watching (Stencil: the dev server process; stencilrs: vite build --watch), until the rebuild has finished",
+      "rows": {
+        "stencil4": {
+          "n": 10,
+          "median": 2169.5,
+          "min": 2100,
+          "max": 2196,
+          "samples": [2196, 2190, 2109, 2168, 2130, 2100, 2171, 2145, 2178, 2179]
+        },
+        "stencil": {
+          "n": 10,
+          "median": 490,
+          "min": 457,
+          "max": 534,
+          "samples": [534, 507, 481, 499, 457, 478, 483, 487, 493, 494]
+        },
+        "stencilrs": {
+          "n": 10,
+          "median": 201,
+          "min": 184,
+          "max": 213,
+          "samples": [203, 184, 198, 193, 204, 208, 199, 203, 193, 213]
+        }
+      }
+    },
+    "editRebuildReported": {
+      "title": "Edit one component: the tool's own figure",
+      "unit": "ms",
+      "what": "the duration Stencil / Vite print for that rebuild",
+      "rows": {
+        "stencil4": {
+          "n": 10,
+          "median": 2025,
+          "min": 1970,
+          "max": 2080,
+          "samples": [2080, 2070, 1970, 2040, 1970, 1980, 2020, 2030, 2070, 2020]
+        },
+        "stencil": {
+          "n": 10,
+          "median": 455,
+          "min": 426,
+          "max": 505,
+          "samples": [505, 471, 451, 466, 426, 448, 454, 456, 452, 462]
+        },
+        "stencilrs": {
+          "n": 10,
+          "median": 194,
+          "min": 179,
+          "max": 208,
+          "samples": [198, 179, 191, 188, 197, 203, 191, 197, 187, 208]
+        }
+      }
+    },
+    "editDevTransform": {
+      "title": "Edit one component: Vite dev re-transform",
+      "unit": "ms",
+      "what": "stencilrs row only: edit, then a request for the module until it carries the edit",
+      "rows": {
+        "stencilrs": {
+          "n": 10,
+          "median": 41,
+          "min": 37,
+          "max": 46,
+          "samples": [43, 41, 40, 46, 42, 43, 41, 40, 40, 37]
+        }
+      }
+    },
+    "transpileCold": {
+      "title": "Per-file transform of all components: cold pass",
+      "unit": "ms",
+      "what": "first pass over every @Component file in a fresh process (stencilrs transpile, Stencil transpileSync), source maps on",
+      "corpus": {
+        "stencil4": { "files": 95, "kib": 1044, "compilerVersion": "4.45.4", "errorDiagnostics": 0, "outKib": 1133 },
+        "stencil": { "files": 95, "kib": 1046, "compilerVersion": "5.0.0-rc.19", "errorDiagnostics": 1, "outKib": 1120 },
+        "stencilrs": { "files": 95, "kib": 1046, "compilerVersion": "0.0.0-development", "errorDiagnostics": 7, "outKib": 825 }
+      },
+      "rows": {
+        "stencil4": {
+          "n": 10,
+          "median": 1231.5,
+          "min": 1193,
+          "max": 1333,
+          "samples": [1218, 1238, 1244, 1229, 1234, 1236, 1333, 1196, 1193, 1222]
+        },
+        "stencil": {
+          "n": 10,
+          "median": 1233,
+          "min": 1195,
+          "max": 1345,
+          "samples": [1252, 1214, 1208, 1212, 1195, 1283, 1253, 1205, 1345, 1312]
+        },
+        "stencilrs": {
+          "n": 10,
+          "median": 40,
+          "min": 37,
+          "max": 43,
+          "samples": [37, 42, 40, 40, 43, 41, 39, 37, 43, 40]
+        }
+      }
+    },
+    "transpileWarm": {
+      "title": "Per-file transform of all components: warm pass",
+      "unit": "ms",
+      "what": "median of the passes after the first (4 per process)",
+      "rows": {
+        "stencil4": {
+          "n": 10,
+          "median": 793.5,
+          "min": 783,
+          "max": 845,
+          "samples": [789, 794, 806, 786, 783, 837, 845, 793, 789, 819]
+        },
+        "stencil": {
+          "n": 10,
+          "median": 763,
+          "min": 749,
+          "max": 933,
+          "samples": [774, 765, 755, 759, 749, 933, 761, 774, 754, 808]
+        },
+        "stencilrs": {
+          "n": 10,
+          "median": 34,
+          "min": 32,
+          "max": 37,
+          "samples": [35, 36, 34, 33, 34, 37, 32, 33, 33, 34]
+        }
+      }
+    }
+  },
+  "output": {
+    "stencil4": {
+      "files": 2643,
+      "rawBytes": 14257701,
+      "gzipBytes": 3661430,
+      "js": {
+        "rawBytes": 9559566,
+        "gzipBytes": 2235091
+      },
+      "css": {
+        "rawBytes": 1542711,
+        "gzipBytes": 270240
+      },
+      "other": {
+        "rawBytes": 3155424,
+        "gzipBytes": 1156099
+      }
+    },
+    "stencil": {
+      "files": 499,
+      "rawBytes": 5510142,
+      "gzipBytes": 1209827,
+      "js": {
+        "rawBytes": 4063563,
+        "gzipBytes": 1046710
+      },
+      "css": {
+        "rawBytes": 166801,
+        "gzipBytes": 28608
+      },
+      "other": {
+        "rawBytes": 1279778,
+        "gzipBytes": 134509
+      }
+    },
+    "stencil-standalone": {
+      "files": 295,
+      "rawBytes": 1301590,
+      "gzipBytes": 354130,
+      "js": {
+        "rawBytes": 1085165,
+        "gzipBytes": 298069
+      },
+      "css": {
+        "rawBytes": 166801,
+        "gzipBytes": 28608
+      },
+      "other": {
+        "rawBytes": 49624,
+        "gzipBytes": 27453
+      }
+    },
+    "stencilrs": {
+      "files": 41,
+      "rawBytes": 1356198,
+      "gzipBytes": 269861,
+      "js": {
+        "rawBytes": 1189397,
+        "gzipBytes": 241253
+      },
+      "css": {
+        "rawBytes": 166801,
+        "gzipBytes": 28608
+      },
+      "other": {
+        "rawBytes": 0,
+        "gzipBytes": 0
+      }
+    },
+    "stencilrs+check": {
+      "files": 42,
+      "rawBytes": 2013628,
+      "gzipBytes": 365294,
+      "js": {
+        "rawBytes": 1189397,
+        "gzipBytes": 241253
+      },
+      "css": {
+        "rawBytes": 166801,
+        "gzipBytes": 28608
+      },
+      "other": {
+        "rawBytes": 657430,
+        "gzipBytes": 95433
+      }
+    }
+  },
+  "errors": []
+}
