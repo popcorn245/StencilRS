@@ -113,6 +113,35 @@ test('hybrid: window and document never exist on globalThis outside a happy-dom 
   assert.deepEqual(present(), []);
 });
 
+test('string renderer: the DOM-global traps leave globalThis as it was, however a render ends, and also trap a global the host has', async () => {
+  const proto = Object.getPrototypeOf(globalThis);
+  const own = () => Object.getOwnPropertyNames(globalThis).length;
+  const nav = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  const before = own();
+  await strRender('<x-text></x-text>');
+  await assert.rejects(strRender('<x-dom></x-dom>'), { name: 'Fallback' });
+  await assert.rejects(strRender('<x-typeof></x-typeof>'), { name: 'Fallback' });
+  assert.equal(Object.getPrototypeOf(globalThis), proto);
+  assert.equal(own(), before);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(globalThis, 'navigator'), nav);
+  assert.equal(typeof document, 'undefined');
+  // A DOM the host has defined (another renderer's, here a stub) is shadowed by the traps for the render and put back.
+  globalThis.document = { host: true };
+  globalThis.window = { host: true };
+  try {
+    await assert.rejects(strRender('<x-typeof></x-typeof>'), { name: 'Fallback' });
+    assert.deepEqual(globalThis.document, { host: true });
+    assert.deepEqual(globalThis.window, { host: true });
+    assert.equal(Object.getPrototypeOf(globalThis), proto);
+    await strRender('<x-text></x-text>');
+    assert.deepEqual(globalThis.document, { host: true });
+  } finally {
+    delete globalThis.document;
+    delete globalThis.window;
+  }
+  assert.equal(own(), before);
+});
+
 test('hybrid: renders interleaved with a slow load and fallbacks do not mix', async () => {
   let release;
   const gate = new Promise((r) => (release = r));

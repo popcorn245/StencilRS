@@ -74,7 +74,9 @@ let RENDERING = null;
 export class Base {
   constructor() {
     this.__f = 0;
-    this.__v = new Map();
+    // The values of the members, by slot (see `define`): the slots of a class come after those of the class it extends.
+    const meta = new.target.__meta;
+    this.__v = meta === undefined ? [] : new Array(meta.slots);
     this.__seq = 0; // claim counter (see claim in runtime.js)
     this.__live = 0; // parts of this component the client has to run (events, refs, objects...)
     this.__rc = 0;
@@ -83,6 +85,9 @@ export class Base {
     this.__ls = null; // listeners on this element
     this.__ctx = RC;
     this.__idx = -1;
+    this.__inner = null; // what renderComponent leaves for the host element's tag: the content, and its class list when that is all it changes
+    this.__co = null;
+    this.__sc = null;
   }
   addEventListener(type, fn) {
     ((this.__ls ||= {})[type] ||= []).push(fn);
@@ -226,6 +231,14 @@ export const define = (Cstr, meta, register = true) => {
   meta.serializers ||= {};
   meta.deserializers ||= {};
   const reflected = [];
+  // Where a member's value is kept in `__v`: its place among the members, after those of a defined class this one extends.
+  // A member the class has from the one it extends keeps that one's slot.
+  const parent = Object.getPrototypeOf(Cstr).__meta;
+  const slotOf = { __proto__: null, ...(parent === undefined ? null : parent.slotOf) };
+  let nslots = parent === undefined ? 0 : parent.slots;
+  meta.slotList = meta.names.map((name) => (slotOf[name] ??= nslots++));
+  meta.slotOf = slotOf;
+  meta.slots = nslots;
   const reflect = (el, name, value) => {
     const [flags, attr] = meta.members[name];
     const ser = meta.serializers[name];
@@ -235,28 +248,29 @@ export const define = (Cstr, meta, register = true) => {
     else el.__ops.push(['a', attr, String(value === true ? '' : typeof value === 'object' ? JSON.stringify(value) : value)]);
   };
   meta.reflectAll = (el) => {
-    for (const name of reflected) if (el.__v.get(name) != null) reflect(el, name, el.__v.get(name));
+    for (const [name, x] of reflected) if (el.__v[x] != null) reflect(el, name, el.__v[x]);
   };
   for (const [name, [flags, attr]] of Object.entries(meta.members)) {
+    const x = slotOf[name];
     if (flags & PROP && attr) meta.attrs[attr] = name;
     const reflects = !!(flags & PROP && attr && (flags & REFLECT || meta.serializers[name]));
-    if (reflects) reflected.push(name);
+    if (reflects) reflected.push([name, x]);
     Object.defineProperty(proto, name, {
       configurable: true,
       enumerable: true,
       get() {
-        return this.__v.get(name);
+        return this.__v[x];
       },
       set(value) {
         if (flags & PROP) value = parseProp(value, flags);
         // In the constructor (defaults) and before the first connect: only stored.
         if (!(this.__f & CONNECTED_ONCE)) {
-          this.__v.set(name, value);
+          this.__v[x] = value;
           return;
         }
-        const old = this.__v.get(name);
+        const old = this.__v[x];
         if (old === value || (Number.isNaN(old) && Number.isNaN(value))) return;
-        this.__v.set(name, value);
+        this.__v[x] = value;
         // A change once the component rendered renders it again (and runs its watchers): that is the DOM renderer's job.
         if (this.__f & (HAS_LOADED | RENDERED)) {
           if (RC) fallback('state or a prop changed after the first render');
@@ -267,6 +281,7 @@ export const define = (Cstr, meta, register = true) => {
       },
     });
   }
+  meta.reflected = reflected.length > 0;
   for (const [cb, own] of [['connectedCallback', '__connected'], ['disconnectedCallback', '__disconnected']]) {
     if (Object.prototype.hasOwnProperty.call(proto, cb)) {
       Object.defineProperty(proto, own, { value: proto[cb], configurable: true });
@@ -488,7 +503,7 @@ const compile = (tmpl, page) => {
           cmps.push({ tag: nd.tag, attrs: nd.attrs });
           if (nd.m !== undefined) cmpOfM[nd.m] = ci;
         }
-        prog.push({ k: OPEN, tag: nd.tag, attrs: nd.attrs, m: nd.m === undefined ? -1 : nd.m, top: ti, ci, str: `<${nd.tag}${attrStr(nd.attrs)}` });
+        prog.push({ k: OPEN, tag: nd.tag, attrs: nd.attrs, m: nd.m === undefined ? -1 : nd.m, top: ti, ci, str: `<${nd.tag}${attrStr(nd.attrs)}`, co: null, cstr: '' });
       }
       const kidsCtx = cmp && nd.kids.length > 0;
       if (kidsCtx) (flush(), prog.push({ k: CTXIN, ci: cmps.length - 1 }));
@@ -501,7 +516,28 @@ const compile = (tmpl, page) => {
   };
   for (const nd of tree) emit(nd, false);
   flush();
+  // The count of top-level nodes a build of this template has, apart from its top-level parts: with a host (`cH`), where a
+  // text is a mark and a text, or without (`c0`).
+  let cH = 0, c0 = 0;
+  const tops = []; // the top-level parts
+  for (const op of prog) {
+    if (typeof op === 'string') continue;
+    if (op.k === OPEN || op.k === MARK) {
+      if (op.top >= 0) cH++, c0++;
+    } else if (op.k === PART) {
+      if (partTop[op.i]) tops.push(op.i);
+    } else if (op.k === TEXT) {
+      cH += op.data === '' ? 1 : 2;
+      c0 += op.data === '' ? 0 : 1;
+    }
+  }
   return {
+    cH,
+    c0,
+    tops,
+    // A template with no component and no attribute part writes the same text around its values every time (see `emitSimple`).
+    simple: cmps.length === 0 && tmpl.parts.length <= 24 && tmpl.parts.every(([, type]) => type === 0 || type === 2 || type === 5),
+    fast: null,
     prog,
     T: tree.length,
     M,
@@ -532,7 +568,13 @@ const compiled = (tmpl, page) => {
 // ---------------------------------------------------------------------------------------------
 // Parts: the attribute side of a render (what the runtime's AttrPart, ClassPart, StylePart, EventPart do to an element)
 
+const eventTypes = new Map();
 const eventType = (name) => {
+  let t = eventTypes.get(name);
+  if (t === undefined) eventTypes.set(name, (t = eventTypeOf(name)));
+  return t;
+};
+const eventTypeOf = (name) => {
   const lower = name.toLowerCase();
   if (name[2] === '-') return name.slice(3);
   if (WINDOW_ON.has(lower)) return lower.slice(2);
@@ -743,7 +785,7 @@ const newInstance = (tag, attrs) => {
   return inst;
 };
 
-const opsOf = (f, m) => (f.ops[m] ||= []);
+const opsOf = (f, m) => (f.ops ||= new Array(f.s.M))[m] ||= [];
 
 // A scoped component with style modes: its templates' `sc-<tag>` (and `-s`) classes become the mode's scope, as the runtime's `rescope`.
 const TAG_RE = /<([a-zA-Z][^\s>/]*)((?:[^>"']|"[^"]*"|'[^']*')*)>/g;
@@ -753,7 +795,7 @@ const rescope = (tmpl, H) => {
   const m = H?.constructor.__meta;
   const sc = m?.scoped && H.__sc;
   if (!sc) return tmpl;
-  const old = `sc-${m.tag}`;
+  const old = (m.$old ||= `sc-${m.tag}`);
   // A template from another module than the component's carries no `sc-` class: it takes the host's scope.
   const own = (tmpl.$o ??= / class="(?:[^"]* )?sc-/.test(tmpl.html));
   if (own ? sc === old : !m.style) return tmpl;
@@ -789,7 +831,6 @@ const build = (tmpl, vals, H, offset) => {
   }
   const n = parts.length;
   if (n) {
-    f.ops = new Array(s.M);
     f.ph = new Array(n);
     f.pc = new Array(n);
   }
@@ -803,17 +844,37 @@ const build = (tmpl, vals, H, offset) => {
     const inst = m >= 0 && f.insts !== null && s.cmpOfM[m] !== undefined ? f.insts[s.cmpOfM[m]] : undefined;
     switch (type) {
       case 0:
-        f.ph[i] = buildValue(v, H);
-        f.pc[i] = CNT;
+        if (v === null || v === undefined || v === false || v === true) {
+          f.ph[i] = '';
+          f.pc[i] = 0;
+        } else if (typeof v !== 'object') {
+          // A text. With a host it takes a claim, which `pc` holds above the count (1 or 2): `claim * 4 + count`.
+          const str = typeof v === 'number' ? String(v) : escText(String(v));
+          const c = str === '' ? 1 : 2;
+          f.ph[i] = str;
+          f.pc[i] = H ? (H.__seq++ << 2) | c : c;
+        } else {
+          f.ph[i] = buildValue(v, H);
+          f.pc[i] = CNT;
+        }
         break;
       case 1:
-        if (v !== undefined) setAttr(opsOf(f, m), s.tagOfM[m], inst, s.svgOfM[m], name, v, H);
+        if (v !== undefined) {
+          // A member of a component is set through its setter, and leaves no attribute change.
+          if (inst !== undefined && name in inst.constructor.__meta.members) {
+            if (H !== null && v !== null && (typeof v === 'object' || typeof v === 'function')) H.__live++;
+            const cur = inst[name];
+            inst[name] = v === null && typeof cur === 'string' ? '' : v;
+          } else setAttr(opsOf(f, m), s.tagOfM[m], inst, s.svgOfM[m], name, v, H);
+        }
         break;
       case 2: {
         const type = eventType(name);
-        (H.__evs ||= new Set()).add(type);
-        const rse = (f.rse ||= [])[m] || (f.rse[m] = []);
-        if (!rse.includes(type)) rse.push(type);
+        const evs = (H.__evs ||= []);
+        if (!evs.includes(type)) evs.push(type);
+        const rse = (f.rse ||= [])[m];
+        if (rse === undefined) f.rse[m] = type;
+        else if (!rse.split(',').includes(type)) f.rse[m] = `${rse},${type}`;
         if (v) {
           if (inst) inst.addEventListener(type, v);
           RC.listen[type] = (RC.listen[type] | 0) + 1;
@@ -841,25 +902,11 @@ const build = (tmpl, vals, H, offset) => {
     }
   }
   // The count of top-level nodes (for list skips).
-  let cnt = 0;
-  const prog = s.prog;
-  for (let p = 0; p < prog.length; p++) {
-    const op = prog[p];
-    if (typeof op === 'string') continue;
-    switch (op.k) {
-      case OPEN:
-        if (op.top >= 0) cnt++;
-        break;
-      case PART:
-        if (s.partTop[op.i]) cnt += f.pc[op.i];
-        break;
-      case MARK:
-        if (op.top >= 0) cnt++;
-        break;
-      case TEXT:
-        cnt += H ? (op.data === '' ? 1 : 2) : op.data === '' ? 0 : 1;
-        break;
-    }
+  let cnt = H ? s.cH : s.c0;
+  const tops = s.tops;
+  for (let p = 0; p < tops.length; p++) {
+    const c = f.pc[tops[p]];
+    cnt += typeof f.ph[tops[p]] === 'string' ? c & 3 : c;
   }
   f.cnt = cnt;
   return f;
@@ -964,12 +1011,20 @@ const claims = (w, buf, H, a, b, kind) => {
   return String(b);
 };
 
+/** Writes a string piece: onto the one before it when that is a string too (the output is the same, the walk has fewer pieces). */
+const put = (w, str) => {
+  if (str === '') return;
+  const n = w.length;
+  if (n !== 0 && typeof w[n - 1] === 'string') w[n - 1] += str;
+  else w.push(str);
+};
+
 const emitValue = (p, w) => {
-  if (typeof p === 'string') w.push(p);
+  if (typeof p === 'string') put(w, p);
   else if (p === null || p === undefined) return;
   else if (p.$k === 1) emitFrame(p, w);
   else if (p.$k === 2) emitList(p, w);
-  else if (p.$k === 3) w.push(claims(w, '<!--^t', p.H, p.n, undefined, M_DOT) + `-->${p.s}`);
+  else if (p.$k === 3) put(w, claims(w, '<!--^t', p.H, p.n, undefined, M_DOT) + `-->${p.s}`);
 };
 
 /**
@@ -1031,7 +1086,8 @@ const emitList = (list, w) => {
     for (let i = 1; i < len; i++) {
       // As a number, until the pass needs the text (`elvText`): the start of the entry, negated when no marker precedes it.
       list.eids.push(RC.elv.push(i > 1 ? list.starts[i] : -list.starts[i]) - 1);
-      w.push('', mark(M_EO, RC.elv.length - 1), bodies[i]);
+      w.push('', mark(M_EO, RC.elv.length - 1));
+      for (let k = 0, b = bodies[i]; k < b.length; k++) w.push(b[k]);
     }
     list.eids.push(RC.elv.push(`<!--^${list.marks[len - 1]}-->`) - 1);
     w.push('', mark(M_EO, RC.elv.length - 1));
@@ -1050,10 +1106,125 @@ const emitList = (list, w) => {
   if (k >= 0) w.push('', mark(M_LISTEND, k));
 };
 
+/**
+ * `build` and `emitFrame` in one for a template `emitSimple` has already made the segments of, when the values are texts:
+ * the claims are in the segments, so a render only counts them, collects the texts and joins. Returns false (nothing done)
+ * when it does not apply.
+ */
+const SCRATCH = [];
+const quick = (tmpl, vals, H, offset, w) => {
+  tmpl = rescope(tmpl, H);
+  const s = tmpl.s;
+  if (s === null || !s.simple || s.fast === null || s.fb !== undefined || H !== CTX) return false;
+  const parts = tmpl.parts;
+  const n = parts.length;
+  let mask = 0;
+  for (let i = 0; i < n; i++) {
+    const v = vals[i + offset];
+    if (v === null || v === undefined || v === false || v === true) continue;
+    if (typeof v === 'object') return false;
+    if (parts[i][1] === 0) mask |= 1 << i;
+  }
+  const base = H.__seq;
+  const e = s.fast.get(base * 16777216 + mask);
+  if (e === undefined || e === false) return false;
+  H.__seq += s.T + s.M;
+  if (s.live) H.__live++;
+  for (let i = 0; i < n; i++) {
+    const part = parts[i];
+    const v = vals[i + offset];
+    switch (part[1]) {
+      case 0:
+        if ((mask >> i) & 1) {
+          SCRATCH[i] = typeof v === 'number' ? String(v) : escText(String(v));
+          H.__seq++;
+        }
+        break;
+      case 2: {
+        const type = eventType(part[2]);
+        const evs = (H.__evs ||= []);
+        if (!evs.includes(type)) evs.push(type);
+        if (v) RC.listen[type] = (RC.listen[type] | 0) + 1;
+        break;
+      }
+      default:
+        if (v) v(REF);
+    }
+  }
+  const segs = e.segs;
+  const order = e.order;
+  let str = segs[0];
+  for (let k = 0; k < order.length; k++) str = str + SCRATCH[order[k]] + segs[k + 1];
+  put(w, str);
+  return true;
+};
+
+/**
+ * A frame of a template with no component and no attribute part, whose values are all texts, written in its own component's
+ * context: the markup is the same every time but for the texts, so the text around them is made once per (claim base, which
+ * parts are texts), by running `emitFrame` with a placeholder (U+0001, which no text or template can hold) for each text.
+ * A frame is then its text and its values, in a few concatenations instead of a program. Returns false when it does not apply.
+ */
+const SENTINEL = '\u0001';
+let MAKING = false;
+const emitSimple = (f, s, w) => {
+  const ph = f.ph;
+  const n = ph === null ? 0 : ph.length;
+  let mask = 0;
+  for (let i = 0; i < n; i++) {
+    const v = ph[i];
+    if (v === undefined) continue;
+    if (typeof v !== 'string') return false;
+    if (f.pc[i] > 3) mask |= 1 << i;
+  }
+  const key = f.base * 16777216 + mask;
+  let cache = s.fast;
+  if (cache === null) cache = s.fast = new Map();
+  let e = cache.get(key);
+  if (e === undefined) {
+    if (cache.size >= 64) return false;
+    cache.set(key, (e = segmentsOf(f, s, mask)));
+  }
+  if (e === false) return false;
+  const segs = e.segs;
+  const order = e.order;
+  let str = segs[0];
+  for (let k = 0; k < order.length; k++) str = str + ph[order[k]] + segs[k + 1];
+  put(w, str);
+  return true;
+};
+const segmentsOf = (f, s, mask) => {
+  const order = [];
+  const ph = new Array(f.ph === null ? 0 : f.ph.length);
+  for (const op of s.prog) {
+    if (typeof op === 'string' || op.k !== PART) continue;
+    if ((mask >> op.i) & 1) {
+      order.push(op.i);
+      ph[op.i] = SENTINEL;
+    } else ph[op.i] = '';
+  }
+  const t = new Frame(s, f.H, f.base);
+  t.ph = ph;
+  t.pc = f.pc;
+  t.rse = f.rse;
+  t.ops = f.ops;
+  const out = [];
+  MAKING = true;
+  try {
+    emitFrame(t, out);
+  } finally {
+    MAKING = false;
+  }
+  if (out.length !== 1 || typeof out[0] !== 'string') return false;
+  const segs = out[0].split(SENTINEL);
+  return segs.length === order.length + 1 ? { segs, order } : false;
+};
+
 const emitFrame = (f, w) => {
   const s = f.s;
-  const prog = s.prog;
   const H = f.H;
+  if (s.simple && H !== null && H === CTX && f.el === null && !MAKING && emitSimple(f, s, w)) return;
+  const prog = s.prog;
   let buf = '';
   let saved = null;
   for (let p = 0; p < prog.length; p++) {
@@ -1069,14 +1240,15 @@ const emitFrame = (f, w) => {
         if (ops !== undefined && ops.length === 0) ops = undefined;
         let res = null;
         if (op.ci >= 0) {
-          res = renderComponent(f.insts[op.ci]);
+          res = f.insts[op.ci];
+          renderComponent(res);
         }
         // Two writers of `style` (the parent's part or attribute, and <Host>) merge their declarations in the DOM.
-        if (res && (ops || op.attrs.length) && res.ops.some((o) => o[0] === 'a' && o[1] === 'style') && ((ops && ops.some((o) => o[0] === 'a' && o[1] === 'style')) || op.attrs.some((a) => a[0] === 'style'))) fallback('style set by a parent and by <Host>');
+        if (res && (ops || op.attrs.length) && res.__ops.some((o) => o[0] === 'a' && o[1] === 'style') && ((ops && ops.some((o) => o[0] === 'a' && o[1] === 'style')) || op.attrs.some((a) => a[0] === 'style'))) fallback('style set by a parent and by <Host>');
         let str;
-        if (!ops && !(res && res.ops.length)) str = op.str;
-        else if (res && !ops && !op.attrs.length && res.classOnly) str = `<${op.tag} class="${res.classOnly}"`;
-        else str = `<${op.tag}${attrStr(applyOps(op.attrs, res ? (ops ? ops.concat(res.ops) : res.ops) : ops))}`;
+        if (!ops && !(res && res.__ops.length)) str = op.str;
+        else if (res && !ops && !op.attrs.length && res.__co) str = op.co === res.__co ? op.cstr : ((op.co = res.__co), (op.cstr = `<${op.tag} class="${res.__co}"`));
+        else str = `<${op.tag}${attrStr(applyOps(op.attrs, res ? (ops ? ops.concat(res.__ops) : res.__ops) : ops))}`;
         buf += str;
         if (H && f.el !== null && op.top >= 0 && H === CTX) {
           // Entry 1.. of a list that may leave its claims out (`elidable`); the numbering pass decides.
@@ -1086,29 +1258,34 @@ const emitFrame = (f, w) => {
           w.push(buf, mark(M_EO, e));
           buf = '';
         } else if (H && (op.top >= 0 || op.m >= 0)) {
-          w.push(buf);
-          buf = (op.top >= 0 ? claims(w, ' r:n="', H, f.base + op.top, op.m >= 0 ? f.base + s.T + op.m : undefined, M_DOT) : claims(w, ' r:n="', H, f.base + s.T + op.m, undefined, M_DOT)) + '"';
+          buf = (op.top >= 0 ? claims(w, buf + ' r:n="', H, f.base + op.top, op.m >= 0 ? f.base + s.T + op.m : undefined, M_DOT) : claims(w, buf + ' r:n="', H, f.base + s.T + op.m, undefined, M_DOT)) + '"';
         }
         if (res) {
-          w.push(buf, mark(M_HOST, res.idx));
+          if (buf !== '') put(w, buf);
+          w.push(mark(M_HOST, res.__idx));
           buf = '';
         }
-        if (op.m >= 0 && f.rse && f.rse[op.m]) {
-          w.push(buf);
-          buf = claims(w, ' r:e="', H, f.rse[op.m].join(','), undefined, M_COLON) + '"';
-        }
+        if (op.m >= 0 && f.rse && f.rse[op.m]) buf = claims(w, buf + ' r:e="', H, f.rse[op.m], undefined, M_COLON) + '"';
         buf += '>';
         if (res) {
-          w.push(buf, res.inner);
-          buf = '';
+          const inner = res.__inner;
+          if (typeof inner === 'string') buf += inner;
+          else {
+            put(w, buf);
+            w.push(inner);
+            buf = '';
+          }
         }
         break;
       }
       case PART: {
         const v = f.ph[op.i];
-        if (typeof v === 'string') buf += v;
-        else {
-          w.push(buf);
+        if (typeof v === 'string') {
+          // A text (see `build`: its claim is above 3 in `pc`), written after a `<!--^t<n>-->` mark.
+          const c = f.pc[op.i];
+          buf = c > 3 ? claims(w, buf + '<!--^t', H, c >> 2, undefined, M_DOT) + '-->' + v : buf + v;
+        } else {
+          put(w, buf);
           buf = '';
           emitValue(v, w);
         }
@@ -1118,14 +1295,12 @@ const emitFrame = (f, w) => {
         if (!H) {
           if (op.m < 0 && op.data !== '' && op.data !== 'rs') buf += `<!--${op.data}-->`;
         } else {
-          w.push(buf);
-          buf = (op.top >= 0 ? claims(w, '<!--^', H, f.base + op.top, op.m >= 0 ? f.base + s.T + op.m : undefined, M_DOT) : claims(w, '<!--^', H, f.base + s.T + op.m, undefined, M_DOT)) + '-->';
+          buf = (op.top >= 0 ? claims(w, buf + '<!--^', H, f.base + op.top, op.m >= 0 ? f.base + s.T + op.m : undefined, M_DOT) : claims(w, buf + '<!--^', H, f.base + s.T + op.m, undefined, M_DOT)) + '-->';
         }
         break;
       case TEXT:
         if (H) {
-          w.push(buf);
-          buf = claims(w, '<!--^t', H, f.base + op.top, undefined, M_DOT) + '-->';
+          buf = claims(w, buf + '<!--^t', H, f.base + op.top, undefined, M_DOT) + '-->';
         }
         buf += escText(op.data);
         break;
@@ -1140,20 +1315,16 @@ const emitFrame = (f, w) => {
         break;
     }
   }
-  if (buf !== '') w.push(buf);
+  put(w, buf);
 };
 
 // ---------------------------------------------------------------------------------------------
 // Components
 
-const guard = (fn, what) => {
-  try {
-    return fn();
-  } catch (e) {
-    if (e instanceof Fallback) throw e;
-    // A hook that reaches for the DOM (or fails): the DOM renderer will say what happens.
-    return fallback(`${what} threw ${e && e.constructor && e.constructor.name}: ${e && e.message}`);
-  }
+const thrown = (e, what) => {
+  if (e instanceof Fallback) throw e;
+  // A hook that reaches for the DOM (or fails): the DOM renderer will say what happens.
+  return fallback(`${what} threw ${e && e.constructor && e.constructor.name}: ${e && e.message}`);
 };
 const AsyncFunction = (async () => {}).constructor;
 /** Calls a lifecycle hook: a hook that is async, or returns a thenable, is a fallback (its continuation is part of the render). */
@@ -1161,13 +1332,26 @@ const hook = (host, name, what) => {
   const fn = host[name];
   if (typeof fn !== 'function') return;
   if (fn instanceof AsyncFunction) fallback(`async ${what}`);
-  const r = guard(() => fn.call(host), what);
+  let r;
+  try {
+    r = fn.call(host);
+  } catch (e) {
+    thrown(e, what);
+  }
   if (r && typeof r.then === 'function') fallback(`${what} returned a promise`);
 };
 
 const SIGNALS = Symbol.for('stencilrs.signals.patched');
 
-/** connectedCallback + __load + __render of runtime.js for a first server render; returns the component's content and attributes. */
+const HYDRATED = ['c', 'hydrated'];
+const ONLY_HYDRATED = [HYDRATED];
+const POOL = []; // the lists a component's content is written to, when it came out as one string
+
+/**
+ * connectedCallback + __load + __render of runtime.js for a first server render. What the host element needs from it is left
+ * on the instance: its content (`__inner`: a string, or a list of pieces), its attribute changes (`__ops`), its id (`__idx`)
+ * and its class list when that is all it changes (`__co`).
+ */
 const renderComponent = (host) => {
   const C = host.constructor;
   const meta = C.__meta;
@@ -1175,14 +1359,11 @@ const renderComponent = (host) => {
   host.__idx = RC.hosts.push(host) - 1;
   host.__ops = [];
   host.__f |= CONNECTED_ONCE;
-  meta.reflectAll(host);
-  for (const [ev] of meta.listeners) RC.listen[ev] = (RC.listen[ev] | 0) + 1;
+  if (meta.reflected) meta.reflectAll(host);
+  const listeners = meta.listeners;
+  for (let i = 0; i < listeners.length; i++) RC.listen[listeners[i][0]] = (RC.listen[listeners[i][0]] | 0) + 1;
   if (host.__connected !== undefined) hook(host, '__connected', 'connectedCallback');
   if (host.componentWillLoad !== undefined) hook(host, 'componentWillLoad', 'componentWillLoad');
-  const root = RC.root;
-  const shadow = !!meta.shadow;
-  let rc = root;
-  const styles = [];
   // `style` is one style, or `{ $, ios, md }` for a component with style modes: the host's mode picks (`$` otherwise), as the client does.
   let style = meta.style, sid = meta.tag;
   if (style && typeof style === 'object' && !Array.isArray(style)) {
@@ -1190,22 +1371,33 @@ const renderComponent = (host) => {
     if (m && style[m]) (style = style[m]), (sid += `-${m}`);
     else style = style.$;
   }
-  if (meta.scoped) host.__sc = `sc-${sid}`;
-  const styleTag = () => `<style sty-id="${sid}">${cssOf(style)}</style>`;
+  // What a scoped component's host is given (per tag and mode, shared): its scope class, and the class list it ends up with.
+  let sc = null;
+  if (meta.scoped) {
+    sc = meta.$sc;
+    if (sc === undefined || sc.sid !== sid) sc = meta.$sc = { sid, cls: `sc-${sid}`, op: ['c', `sc-${sid}-h`], pair: null, co: `sc-${sid}-h hydrated` };
+    host.__sc = sc.cls;
+  }
+  const root = RC.root;
+  const shadow = !!meta.shadow;
+  let rc = root;
+  let styles = null;
+  let scAt = -1; // where the scope class goes among the host's attribute changes: after what the hooks made, before what the render makes
   if (shadow) {
+    styles = [];
     rc = { styles, done: new Set() };
-    if (style) styles.push(styleTag());
+    if (style) styles.push(`<style sty-id="${sid}">${cssOf(style)}</style>`);
   } else {
     if (style && !root.done.has(sid)) {
       root.done.add(sid);
-      root.styles.unshift(styleTag());
+      root.styles.unshift(`<style sty-id="${sid}">${cssOf(style)}</style>`);
     }
-    if (meta.scoped) host.__ops.push(['c', `sc-${sid}-h`]);
+    if (sc !== null) scAt = host.__ops.length;
   }
   host.__f &= ~DIRTY;
   // render
   host.__rc++;
-  const content = [];
+  const content = POOL.length === 0 ? [] : POOL.pop();
   const ctx = CTX;
   RC.root = rc;
   CTX = host;
@@ -1217,7 +1409,11 @@ const renderComponent = (host) => {
       let out;
       try {
         if (host.render instanceof AsyncFunction) fallback('an async render');
-        out = guard(() => host.render(), 'render');
+        try {
+          out = host.render();
+        } catch (e) {
+          thrown(e, 'render');
+        }
       } finally {
         RENDERING = outer;
       }
@@ -1235,12 +1431,12 @@ const renderComponent = (host) => {
             if (v != null && v !== '') styleOp(host.__ops, v);
           } else fallback(`<Host> part type ${type}`);
         }
-        emitFrame(build(out.$t, out.v, host, hostParts.length), content);
-      } else {
+        if (!quick(out.$t, out.v, host, hostParts.length, content)) emitFrame(build(out.$t, out.v, host, hostParts.length), content);
+      } else if (out === null || out === undefined || typeof out !== 'object' || out.$t === undefined || !quick(out.$t, out.v, host, 0, content)) {
         // A list written straight into the (connected) host: its entries connect last to first.
         emitValue(buildValue(out, host, true), content);
       }
-      content.push('<!--^0-->');
+      put(content, '<!--^0-->');
       if (host.componentDidRender !== undefined) hook(host, 'componentDidRender', 'componentDidRender');
     }
   } finally {
@@ -1249,21 +1445,44 @@ const renderComponent = (host) => {
   }
   if (host.__f & DIRTY) fallback('state changed during the first render');
   host.__f |= RENDERED;
-  host.__ops.push(['c', 'hydrated']);
+  let ops = host.__ops;
+  let classOnly = null;
+  if (scAt === 0 && ops.length === 0) {
+    // Nothing but the scope class and `hydrated` (the usual case): one list for every instance.
+    ops = host.__ops = sc.pair ||= [sc.op, HYDRATED];
+    classOnly = sc.co;
+  } else if (scAt < 0 && ops.length === 0) {
+    ops = host.__ops = ONLY_HYDRATED;
+    classOnly = 'hydrated';
+  } else {
+    if (scAt >= 0) ops.splice(scAt, 0, sc.op);
+    ops.push(HYDRATED);
+  }
   if (host.componentDidLoad !== undefined) hook(host, 'componentDidLoad', 'componentDidLoad');
   host.__f |= HAS_LOADED;
+  // The content: a string when it is one piece (the usual case), else a list of pieces.
   let inner = content;
-  if (shadow) inner = [`<template shadowrootmode="open"${meta.delegatesFocus ? ' shadowrootdelegatesfocus' : ''}>${styles.join('')}`, content, '</template>'];
-  // Usual case (a scoped component): the host's only attribute is its class list.
-  let classOnly = null;
-  for (const op of host.__ops) {
-    if (op[0] !== 'c') {
-      classOnly = null;
-      break;
-    }
-    classOnly = classOnly === null ? op[1] : classOnly.split(' ').includes(op[1]) ? classOnly : `${classOnly} ${op[1]}`;
+  if (content.length === 1 && typeof content[0] === 'string') {
+    inner = content[0];
+    content.length = 0;
+    POOL.push(content);
   }
-  return { inner, ops: host.__ops, idx: host.__idx, classOnly };
+  if (shadow) {
+    const head = `<template shadowrootmode="open"${meta.delegatesFocus ? ' shadowrootdelegatesfocus' : ''}>${styles.join('')}`;
+    inner = typeof inner === 'string' ? `${head}${inner}</template>` : [head, inner, '</template>'];
+  }
+  // The host's only attribute may be its class list.
+  if (classOnly === null)
+    for (let i = 0; i < ops.length; i++) {
+      const op = ops[i];
+      if (op[0] !== 'c') {
+        classOnly = null;
+        break;
+      }
+      classOnly = classOnly === null ? op[1] : classOnly.split(' ').includes(op[1]) ? classOnly : `${classOnly} ${op[1]}`;
+    }
+  host.__inner = inner;
+  host.__co = classOnly;
 };
 
 // A component's state as the page should resume it: its members that differ from a fresh instance's (undefined
@@ -1284,20 +1503,21 @@ const stateEntry = (host) => {
     fresh.set(C, (def = new C()));
     void ctx;
   }
-  const s = {};
-  let any = false;
-  for (const name of C.__meta.names) {
-    const v = host.__v.get(name);
-    const d = def.__v.get(name);
+  let s = null;
+  const names = C.__meta.names;
+  const slotList = C.__meta.slotList;
+  for (let i = 0; i < names.length; i++) {
+    const name = names[i];
+    const v = host.__v[slotList[i]];
+    const d = def.__v[slotList[i]];
     if (v === d || (v === undefined && d === undefined)) continue;
     if (typeof v === 'object' && v !== null) {
       if (!plain(v)) return null;
       if (JSON.stringify(v) === JSON.stringify(d)) continue;
     } else if (!plain(v)) return null;
-    s[name] = v;
-    any = true;
+    (s ||= {})[name] = v;
   }
-  return any ? s : undefined;
+  return s === null ? undefined : s;
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -1324,33 +1544,53 @@ const TIMERS = ['setTimeout', 'setInterval', 'setImmediate', 'queueMicrotask'];
 /**
  * Installs the traps: every DOM global falls back, and so does a timer or microtask (their work would be part of
  * the render the DOM renderer waits for). Returns what to put back.
+ *
+ * The globals the host does not define are traps on an object put between `globalThis` and its prototype for the render
+ * (one `setPrototypeOf` each way instead of 499 `defineProperty` and `deleteProperty`); a global the host has defined (Node's
+ * `navigator`, or another DOM renderer's whole set) is an own property, which the chain would not shadow, so those are
+ * replaced by own traps and put back, as before. Where the prototype cannot be changed, all of them are.
  */
-let ORIG = null;
+let ORIG = null; // the descriptors of the globals the host has (`undefined` for the others), when it has no DOM
+let OWN = null; // the indices of the globals ORIG has
+let TRAPS = null; // the object with all the traps, to sit between `globalThis` and its prototype
 const arm = () => {
   const n = DOM_GLOBALS.length;
   // When another DOM renderer has installed its globals, they are shadowed for the render and put back.
   const foreign = 'document' in globalThis;
   let saved = null;
+  let proto = null;
   if (foreign) {
     saved = new Array(n);
     for (let i = 0; i < n; i++) saved[i] = Object.getOwnPropertyDescriptor(globalThis, DOM_GLOBALS[i]);
-  } else if (ORIG === null) {
-    ORIG = new Array(n);
-    for (let i = 0; i < n; i++) ORIG[i] = Object.getOwnPropertyDescriptor(globalThis, DOM_GLOBALS[i]);
+  } else {
+    if (ORIG === null) {
+      ORIG = new Array(n);
+      OWN = [];
+      for (let i = 0; i < n; i++) if ((ORIG[i] = Object.getOwnPropertyDescriptor(globalThis, DOM_GLOBALS[i])) !== undefined) OWN.push(i);
+      TRAPS = Object.create(Object.getPrototypeOf(globalThis));
+      for (let i = 0; i < n; i++) Object.defineProperty(TRAPS, DOM_GLOBALS[i], trapDescriptors[i]);
+    }
+    const p = Object.getPrototypeOf(globalThis);
+    if ((Object.getPrototypeOf(TRAPS) === p || Reflect.setPrototypeOf(TRAPS, p)) && Reflect.setPrototypeOf(globalThis, TRAPS)) proto = p;
   }
-  for (let i = 0; i < n; i++) Reflect.defineProperty(globalThis, DOM_GLOBALS[i], trapDescriptors[i]);
+  if (proto === null) for (let i = 0; i < n; i++) Reflect.defineProperty(globalThis, DOM_GLOBALS[i], trapDescriptors[i]);
+  else for (let k = 0; k < OWN.length; k++) Reflect.defineProperty(globalThis, DOM_GLOBALS[OWN[k]], trapDescriptors[OWN[k]]);
   const timers = TIMERS.map((name) => globalThis[name]);
   for (const name of TIMERS) globalThis[name] = () => fallback(`${name} in a render`);
-  return { saved, timers };
+  return { saved, timers, proto };
 };
 const disarm = (st) => {
   const n = DOM_GLOBALS.length;
   const was = st.saved || ORIG;
-  for (let i = 0; i < n; i++) {
-    const d = was[i];
-    if (d) Reflect.defineProperty(globalThis, DOM_GLOBALS[i], d);
-    else Reflect.deleteProperty(globalThis, DOM_GLOBALS[i]);
-  }
+  if (st.proto !== null) {
+    Reflect.setPrototypeOf(globalThis, st.proto);
+    for (let k = 0; k < OWN.length; k++) Reflect.defineProperty(globalThis, DOM_GLOBALS[OWN[k]], was[OWN[k]]);
+  } else
+    for (let i = 0; i < n; i++) {
+      const d = was[i];
+      if (d) Reflect.defineProperty(globalThis, DOM_GLOBALS[i], d);
+      else Reflect.deleteProperty(globalThis, DOM_GLOBALS[i]);
+    }
   for (let i = 0; i < TIMERS.length; i++) globalThis[TIMERS[i]] = st.timers[i];
 };
 
