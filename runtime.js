@@ -1850,6 +1850,11 @@ export class Base extends (F_LIGHT ? Light : HTMLElement) {
       console.error(e);
     }
   }
+  /** A render now, for a caller already on a microtask of its own (a signal watcher's flush). */
+  __rerender() {
+    if (this.__f & (QUEUED | RENDERING) || !(this.__f & HAS_LOADED) || (F_RESUME && this.__lazy)) return this.__schedule();
+    this.__render(false);
+  }
   __schedule() {
     if (F_RESUME && this.__lazy) return resumeEl.call(this);
     if (!(this.__f & HAS_LOADED)) {
