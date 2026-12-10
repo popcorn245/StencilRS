@@ -1,0 +1,4 @@
+stencilrs  first 324 ms · warm median 212 ms · 324, 217, 194, 184, 212
+stencil    first 1760 ms · warm median 1328 ms · 1760, 1378, 1328, 1232, 1308
+
+stencilrs is 6.3× faster (warm), 5.4× (first build)

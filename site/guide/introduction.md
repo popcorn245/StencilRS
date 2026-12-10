@@ -36,10 +36,10 @@ this site is itself a test of the compiler.
 | Same output as Stencil v5's per-file compiler (`transpileSync`), 222 fixtures, in each of five outputs | **222 / 222** metadata, diagnostics and code |
 | Same metadata as a full `stencil build`, 136 ui-kit components | **136 / 136** |
 | ui-kit spec suite (874 tests), Stencil v5 vs stencilrs | **874 / 874** both, no test differs |
-| Per-file compile, 228 files, source maps on | **88 ms** vs 2.1 s (23×) |
-| Production `vite build`, all ui-kit components | **0.52 s** vs 2.4 s (4.7×) |
+| Per-file compile, 228 files, source maps on | **52 ms** vs 1.06 s (20×) |
+| Production `vite build`, all ui-kit components | **0.21 s** vs 1.31 s (6.3×) |
 
-Timings above: the reference Windows machine, 2026-12-09.
+Timings above: Stencil 5.0.0-rc.21 on popcorn-ai under WSL2, 2026-12-10.
 
 ## Start here
 

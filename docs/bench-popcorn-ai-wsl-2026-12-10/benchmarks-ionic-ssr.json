@@ -1,0 +1,701 @@
+{
+  "schema": 1,
+  "preview": false,
+  "note": null,
+  "finishedAt": "2026-12-10T03:50:41.565Z",
+  "machine": {
+    "description": "popcorn-ai WSL2 (NVIDIA N1X 20-core arm64, Ubuntu 26.04, 11 GiB WSL RAM)",
+    "cpu": "unknown",
+    "logicalCores": 20,
+    "ramGiB": 11,
+    "os": "Linux 6.18.58.1-microsoft-standard-WSL2",
+    "platform": "linux-arm64",
+    "node": "26.12.1",
+    "loadavgAtStart": [
+      4.29,
+      2.45,
+      2.28
+    ]
+  },
+  "versions": {
+    "ionicCore": "9.0.12",
+    "stencil5": "5.0.0-rc.19",
+    "express": "5.3.0",
+    "autocannon": "9.0.0",
+    "git": "4b71dba536fbab556723bc253cdc0d66cf0db26c"
+  },
+  "config": {
+    "pages": [
+      "fragment",
+      "list-50",
+      "kitchen-sink"
+    ],
+    "modes": [
+      "declarative-shadow-dom",
+      "scoped"
+    ],
+    "renders": 200,
+    "warmup": 3,
+    "coldRuns": 5,
+    "renderOptions": {
+      "prettyHtml": false,
+      "serializeShadowRoot": "<mode>",
+      "buildId": "ionic-ssr-bench"
+    },
+    "express": {
+      "page": "list-50",
+      "connections": 8,
+      "durationSeconds": 5,
+      "workers": 8,
+      "links": true
+    }
+  },
+  "rows": {
+    "ionic-published": {
+      "label": "@ionic/core 9.0.12 hydrate from npm (built by Ionic with Stencil 4)",
+      "hydrateApp": "node_modules/@ionic/core/hydrate/index.mjs"
+    },
+    "stencil5": {
+      "label": "Stencil 5 hydrate app (`stencil build`, { type: 'ssr' }) of the migrated Ionic source",
+      "hydrateApp": "dist/hydrate-stencil/index.js"
+    },
+    "stencilrs": {
+      "label": "hydrate app built from stencilrs output (issue #128)",
+      "hydrateApp": "dist/hydrate-stencilrs/index.js"
+    }
+  },
+  "equality": {
+    "stencil5VsStencilrs": [
+      {
+        "page": "fragment",
+        "mode": "declarative-shadow-dom",
+        "identical": true,
+        "bytes": {
+          "stencil5": 9875,
+          "stencilrs": 9875
+        },
+        "firstDifferenceAt": null,
+        "context": null
+      },
+      {
+        "page": "list-50",
+        "mode": "declarative-shadow-dom",
+        "identical": true,
+        "bytes": {
+          "stencil5": 1014929,
+          "stencilrs": 1014929
+        },
+        "firstDifferenceAt": null,
+        "context": null
+      },
+      {
+        "page": "kitchen-sink",
+        "mode": "declarative-shadow-dom",
+        "identical": true,
+        "bytes": {
+          "stencil5": 360385,
+          "stencilrs": 360385
+        },
+        "firstDifferenceAt": null,
+        "context": null
+      },
+      {
+        "page": "fragment",
+        "mode": "scoped",
+        "identical": true,
+        "bytes": {
+          "stencil5": 13501,
+          "stencilrs": 13501
+        },
+        "firstDifferenceAt": null,
+        "context": null
+      },
+      {
+        "page": "list-50",
+        "mode": "scoped",
+        "identical": true,
+        "bytes": {
+          "stencil5": 144382,
+          "stencilrs": 144382
+        },
+        "firstDifferenceAt": null,
+        "context": null
+      },
+      {
+        "page": "kitchen-sink",
+        "mode": "scoped",
+        "identical": true,
+        "bytes": {
+          "stencil5": 247619,
+          "stencilrs": 247619
+        },
+        "firstDifferenceAt": null,
+        "context": null
+      }
+    ],
+    "publishedVsStencil5": [
+      {
+        "page": "fragment",
+        "mode": "declarative-shadow-dom",
+        "identical": false,
+        "bytes": {
+          "stencil5": 9875,
+          "ionic-published": 11843
+        },
+        "firstDifferenceAt": 385,
+        "context": {
+          "stencil5": "md button button-solid ion-activatable ion-focusable hydrate",
+          "ionic-published": "sc-ion-button-md-h md button button-solid ion-activatable io"
+        }
+      },
+      {
+        "page": "list-50",
+        "mode": "declarative-shadow-dom",
+        "identical": false,
+        "bytes": {
+          "stencil5": 1014929,
+          "ionic-published": 1159827
+        },
+        "firstDifferenceAt": 435,
+        "context": {
+          "stencil5": "color:var(--color);font-family:var(--ion-font-family, inheri",
+          "ionic-published": "display:block;color:var(--color);font-family:var(--ion-font-"
+        }
+      },
+      {
+        "page": "kitchen-sink",
+        "mode": "declarative-shadow-dom",
+        "identical": false,
+        "bytes": {
+          "stencil5": 360385,
+          "ionic-published": 431418
+        },
+        "firstDifferenceAt": 585,
+        "context": {
+          "stencil5": ".6);--padding-top:0;--padding-end:0;--padding-bottom:8px;--p",
+          "ionic-published": "0.6);--padding-top:0;--padding-end:0;--padding-bottom:8px;--"
+        }
+      },
+      {
+        "page": "fragment",
+        "mode": "scoped",
+        "identical": false,
+        "bytes": {
+          "stencil5": 13501,
+          "ionic-published": 15239
+        },
+        "firstDifferenceAt": 623,
+        "context": {
+          "stencil5": "width:auto;color:var(--color);font-family:var(--ion-font-fam",
+          "ionic-published": "display:inline-block;width:auto;color:var(--color);font-fami"
+        }
+      },
+      {
+        "page": "list-50",
+        "mode": "scoped",
+        "identical": false,
+        "bytes": {
+          "stencil5": 144382,
+          "ionic-published": 148429
+        },
+        "firstDifferenceAt": 436,
+        "context": {
+          "stencil5": "color:var(--color);font-family:var(--ion-font-family, inheri",
+          "ionic-published": "display:block;color:var(--color);font-family:var(--ion-font-"
+        }
+      },
+      {
+        "page": "kitchen-sink",
+        "mode": "scoped",
+        "identical": false,
+        "bytes": {
+          "stencil5": 247619,
+          "ionic-published": 278988
+        },
+        "firstDifferenceAt": 585,
+        "context": {
+          "stencil5": ".6);--padding-top:0;--padding-end:0;--padding-bottom:8px;--p",
+          "ionic-published": "0.6);--padding-top:0;--padding-end:0;--padding-bottom:8px;--"
+        }
+      }
+    ]
+  },
+  "diagnostics": {},
+  "timing": {
+    "ionic-published": {
+      "loadMs": 22.160899,
+      "firstRenderMs": 20.999699,
+      "rssMb": 288.4,
+      "peakRssMb": 305.5,
+      "results": {
+        "fragment.declarative-shadow-dom": {
+          "firstMs": 20.999699,
+          "medianMs": 0.7621000000000038,
+          "p95Ms": 2.5057000000000045,
+          "minMs": 0.5124999999999886,
+          "htmlBytes": 11843
+        },
+        "list-50.declarative-shadow-dom": {
+          "firstMs": 338.528487,
+          "medianMs": 241.73719600000004,
+          "p95Ms": 255.97769700000026,
+          "minMs": 224.35879800000112,
+          "htmlBytes": 1160434
+        },
+        "kitchen-sink.declarative-shadow-dom": {
+          "firstMs": 79.83720000000176,
+          "medianMs": 40.53009900000325,
+          "p95Ms": 46.45339999999851,
+          "minMs": 36.89279899999383,
+          "htmlBytes": 432518
+        },
+        "fragment.scoped": {
+          "firstMs": 4.5931000000055064,
+          "medianMs": 1.2029999999940628,
+          "p95Ms": 3.5722999999998137,
+          "minMs": 1.0593000000008033,
+          "htmlBytes": 15267
+        },
+        "list-50.scoped": {
+          "firstMs": 191.3299960000004,
+          "medianMs": 181.15800500000478,
+          "p95Ms": 191.07989699999598,
+          "minMs": 172.4039860000048,
+          "htmlBytes": 152079
+        },
+        "kitchen-sink.scoped": {
+          "firstMs": 54.83888999999908,
+          "medianMs": 46.9007910000073,
+          "p95Ms": 52.39698999999382,
+          "minMs": 42.56749200000195,
+          "htmlBytes": 280977
+        }
+      }
+    },
+    "stencil5": {
+      "loadMs": 16.310797,
+      "firstRenderMs": 24.528095,
+      "rssMb": 295.6,
+      "peakRssMb": 556.2,
+      "results": {
+        "fragment.declarative-shadow-dom": {
+          "firstMs": 24.528095,
+          "medianMs": 0.801099999999991,
+          "p95Ms": 2.3684999999999974,
+          "minMs": 0.5257000000000005,
+          "htmlBytes": 9875
+        },
+        "list-50.declarative-shadow-dom": {
+          "firstMs": 36.152693,
+          "medianMs": 18.1658010000001,
+          "p95Ms": 22.644800000000032,
+          "minMs": 13.794599999999718,
+          "htmlBytes": 1014929
+        },
+        "kitchen-sink.declarative-shadow-dom": {
+          "firstMs": 19.58330100000012,
+          "medianMs": 10.025800000000345,
+          "p95Ms": 16.126600000000053,
+          "minMs": 8.076900000000023,
+          "htmlBytes": 360385
+        },
+        "fragment.scoped": {
+          "firstMs": 4.592400999999882,
+          "medianMs": 0.5669000000007145,
+          "p95Ms": 1.0213999999996304,
+          "minMs": 0.4819000000006781,
+          "htmlBytes": 13501
+        },
+        "list-50.scoped": {
+          "firstMs": 38.801401000000624,
+          "medianMs": 26.699800000000323,
+          "p95Ms": 31.206301000000167,
+          "minMs": 22.60820000000058,
+          "htmlBytes": 144382
+        },
+        "kitchen-sink.scoped": {
+          "firstMs": 30.14769999999953,
+          "medianMs": 12.59020000000055,
+          "p95Ms": 17.72320000000036,
+          "minMs": 10.430699999998978,
+          "htmlBytes": 247619
+        }
+      }
+    },
+    "stencilrs": {
+      "loadMs": 20.2721,
+      "firstRenderMs": 27.1036,
+      "rssMb": 274,
+      "peakRssMb": 299.7,
+      "results": {
+        "fragment.declarative-shadow-dom": {
+          "firstMs": 27.1036,
+          "medianMs": 0.8491999999999962,
+          "p95Ms": 2.3078000000000003,
+          "minMs": 0.5310000000000059,
+          "htmlBytes": 9875
+        },
+        "list-50.declarative-shadow-dom": {
+          "firstMs": 34.07549999999998,
+          "medianMs": 16.80589999999995,
+          "p95Ms": 21.31409799999983,
+          "minMs": 12.048999999999978,
+          "htmlBytes": 1014929
+        },
+        "kitchen-sink.declarative-shadow-dom": {
+          "firstMs": 20.813798000000133,
+          "medianMs": 9.91019899999992,
+          "p95Ms": 15.953397999999652,
+          "minMs": 7.681899000000158,
+          "htmlBytes": 360385
+        },
+        "fragment.scoped": {
+          "firstMs": 4.454698999999891,
+          "medianMs": 0.5955999999996493,
+          "p95Ms": 1.1439000000000306,
+          "minMs": 0.472700000000259,
+          "htmlBytes": 13501
+        },
+        "list-50.scoped": {
+          "firstMs": 38.93369700000039,
+          "medianMs": 23.3542980000002,
+          "p95Ms": 28.301797999999508,
+          "minMs": 17.75489899999957,
+          "htmlBytes": 144382
+        },
+        "kitchen-sink.scoped": {
+          "firstMs": 29.96019999999953,
+          "medianMs": 11.408300000000963,
+          "p95Ms": 17.58089999999902,
+          "minMs": 9.364199999999983,
+          "htmlBytes": 247619
+        }
+      }
+    }
+  },
+  "cold": {
+    "runs": 5,
+    "variants": {
+      "ionic-published": {
+        "base": {
+          "readyMs": 0.4328000000000003,
+          "fragmentMs": 45.61340100000001,
+          "list50Ms": 335.29680299999995,
+          "firstResponseMs": 46.029601000000014
+        },
+        "cache": {
+          "readyMs": 0.4332000000000029,
+          "fragmentMs": 31.421201,
+          "list50Ms": 335.413303,
+          "firstResponseMs": 31.852000999999998
+        },
+        "warmup": {
+          "readyMs": 46.247102000000005,
+          "fragmentMs": 4.207499999999996,
+          "list50Ms": 294.634511,
+          "firstResponseMs": 50.41370200000001
+        },
+        "cache+warmup": {
+          "readyMs": 33.355902,
+          "fragmentMs": 4.582100000000004,
+          "list50Ms": 298.21631099999996,
+          "firstResponseMs": 37.938002000000004
+        },
+        "warmup-list3": {
+          "readyMs": 891.870536,
+          "fragmentMs": 4.44399999999996,
+          "list50Ms": 256.5287119999999,
+          "firstResponseMs": 895.990936
+        },
+        "cache+warmup-list3": {
+          "readyMs": 900.0777410000001,
+          "fragmentMs": 3.666300000000092,
+          "list50Ms": 254.59021200000007,
+          "firstResponseMs": 903.682141
+        }
+      },
+      "stencil5": {
+        "base": {
+          "readyMs": 0.43100000000000094,
+          "fragmentMs": 42.9388,
+          "list50Ms": 43.352101000000005,
+          "firstResponseMs": 43.3698
+        },
+        "cache": {
+          "readyMs": 0.4834999999999994,
+          "fragmentMs": 33.251001,
+          "list50Ms": 44.397101000000006,
+          "firstResponseMs": 33.69420100000001
+        },
+        "warmup": {
+          "readyMs": 47.3263,
+          "fragmentMs": 4.445599999999999,
+          "list50Ms": 35.492599999999996,
+          "firstResponseMs": 51.7719
+        },
+        "cache+warmup": {
+          "readyMs": 34.652,
+          "fragmentMs": 4.827799999999996,
+          "list50Ms": 35.660000000000004,
+          "firstResponseMs": 39.6954
+        },
+        "warmup-list3": {
+          "readyMs": 147.9576,
+          "fragmentMs": 5.063000000000017,
+          "list50Ms": 22.121201000000013,
+          "firstResponseMs": 153.20310100000003
+        },
+        "cache+warmup-list3": {
+          "readyMs": 128.835801,
+          "fragmentMs": 5.563500000000005,
+          "list50Ms": 21.86020000000002,
+          "firstResponseMs": 135.153701
+        }
+      },
+      "stencilrs": {
+        "base": {
+          "readyMs": 0.486699999999999,
+          "fragmentMs": 42.827,
+          "list50Ms": 46.216899999999995,
+          "firstResponseMs": 43.3935
+        },
+        "cache": {
+          "readyMs": 0.632200000000001,
+          "fragmentMs": 35.548199999999994,
+          "list50Ms": 42.695100000000004,
+          "firstResponseMs": 36.46789999999999
+        },
+        "warmup": {
+          "readyMs": 47.781200999999996,
+          "fragmentMs": 4.3437999999999874,
+          "list50Ms": 35.023300000000006,
+          "firstResponseMs": 52.12500099999998
+        },
+        "cache+warmup": {
+          "readyMs": 36.341999,
+          "fragmentMs": 4.976599999999998,
+          "list50Ms": 36.81349899999999,
+          "firstResponseMs": 41.288999
+        },
+        "warmup-list3": {
+          "readyMs": 149.157198,
+          "fragmentMs": 3.577500000000015,
+          "list50Ms": 23.397399999999976,
+          "firstResponseMs": 152.734698
+        },
+        "cache+warmup-list3": {
+          "readyMs": 133.999799,
+          "fragmentMs": 3.8759000000000015,
+          "list50Ms": 23.133599000000004,
+          "firstResponseMs": 138.05129899999997
+        }
+      }
+    }
+  },
+  "throughput": {
+    "ionic-published": {
+      "declarative-shadow-dom": {
+        "reqPerSec": 4,
+        "p99Ms": 2055,
+        "p50Ms": 1721,
+        "requests": 20,
+        "errors": 0,
+        "non2xx": 0,
+        "timeouts": 0,
+        "htmlChars": 1159803
+      },
+      "scoped": {
+        "reqPerSec": 5.2,
+        "p99Ms": 4207,
+        "p50Ms": 929,
+        "requests": 26,
+        "errors": 0,
+        "non2xx": 0,
+        "timeouts": 0,
+        "htmlChars": 147700
+      }
+    },
+    "ionic-published+workers": {
+      "declarative-shadow-dom": {
+        "reqPerSec": 23,
+        "p99Ms": 453,
+        "p50Ms": 333,
+        "requests": 115,
+        "errors": 0,
+        "non2xx": 0,
+        "timeouts": 0,
+        "htmlChars": 1159803
+      },
+      "scoped": {
+        "reqPerSec": 33.21,
+        "p99Ms": 357,
+        "p50Ms": 224,
+        "requests": 166,
+        "errors": 0,
+        "non2xx": 0,
+        "timeouts": 0,
+        "htmlChars": 147700
+      }
+    },
+    "ionic-published+links": {
+      "declarative-shadow-dom": {
+        "reqPerSec": 3.8,
+        "p99Ms": 4047,
+        "p50Ms": 1024,
+        "requests": 19,
+        "errors": 0,
+        "non2xx": 0,
+        "timeouts": 0,
+        "htmlChars": 131553
+      }
+    },
+    "ionic-published+workers+links": {
+      "declarative-shadow-dom": {
+        "reqPerSec": 23,
+        "p99Ms": 448,
+        "p50Ms": 332,
+        "requests": 115,
+        "errors": 0,
+        "non2xx": 0,
+        "timeouts": 0,
+        "htmlChars": 131553
+      }
+    },
+    "stencil5": {
+      "declarative-shadow-dom": {
+        "reqPerSec": 52.8,
+        "p99Ms": 284,
+        "p50Ms": 135,
+        "requests": 264,
+        "errors": 0,
+        "non2xx": 0,
+        "timeouts": 0,
+        "htmlChars": 1014929
+      },
+      "scoped": {
+        "reqPerSec": 34.6,
+        "p99Ms": 725,
+        "p50Ms": 196,
+        "requests": 173,
+        "errors": 0,
+        "non2xx": 0,
+        "timeouts": 0,
+        "htmlChars": 144382
+      }
+    },
+    "stencil5+workers": {
+      "declarative-shadow-dom": {
+        "reqPerSec": 236,
+        "p99Ms": 79,
+        "p50Ms": 31,
+        "requests": 1180,
+        "errors": 0,
+        "non2xx": 0,
+        "timeouts": 0,
+        "htmlChars": 1014929
+      },
+      "scoped": {
+        "reqPerSec": 194.4,
+        "p99Ms": 106,
+        "p50Ms": 36,
+        "requests": 972,
+        "errors": 0,
+        "non2xx": 0,
+        "timeouts": 0,
+        "htmlChars": 144382
+      }
+    },
+    "stencil5+links": {
+      "declarative-shadow-dom": {
+        "reqPerSec": 51.8,
+        "p99Ms": 405,
+        "p50Ms": 132,
+        "requests": 259,
+        "errors": 0,
+        "non2xx": 0,
+        "timeouts": 0,
+        "htmlChars": 110679
+      }
+    },
+    "stencil5+workers+links": {
+      "declarative-shadow-dom": {
+        "reqPerSec": 264.8,
+        "p99Ms": 82,
+        "p50Ms": 27,
+        "requests": 1324,
+        "errors": 0,
+        "non2xx": 0,
+        "timeouts": 0,
+        "htmlChars": 110679
+      }
+    },
+    "stencilrs": {
+      "declarative-shadow-dom": {
+        "reqPerSec": 54,
+        "p99Ms": 415,
+        "p50Ms": 127,
+        "requests": 270,
+        "errors": 0,
+        "non2xx": 0,
+        "timeouts": 0,
+        "htmlChars": 1014929
+      },
+      "scoped": {
+        "reqPerSec": 40.4,
+        "p99Ms": 374,
+        "p50Ms": 183,
+        "requests": 202,
+        "errors": 0,
+        "non2xx": 0,
+        "timeouts": 0,
+        "htmlChars": 144382
+      }
+    },
+    "stencilrs+workers": {
+      "declarative-shadow-dom": {
+        "reqPerSec": 266.8,
+        "p99Ms": 82,
+        "p50Ms": 27,
+        "requests": 1334,
+        "errors": 0,
+        "non2xx": 0,
+        "timeouts": 0,
+        "htmlChars": 1014929
+      },
+      "scoped": {
+        "reqPerSec": 219.2,
+        "p99Ms": 95,
+        "p50Ms": 32,
+        "requests": 1096,
+        "errors": 0,
+        "non2xx": 0,
+        "timeouts": 0,
+        "htmlChars": 144382
+      }
+    },
+    "stencilrs+links": {
+      "declarative-shadow-dom": {
+        "reqPerSec": 55.4,
+        "p99Ms": 371,
+        "p50Ms": 123,
+        "requests": 277,
+        "errors": 0,
+        "non2xx": 0,
+        "timeouts": 0,
+        "htmlChars": 110679
+      }
+    },
+    "stencilrs+workers+links": {
+      "declarative-shadow-dom": {
+        "reqPerSec": 257.61,
+        "p99Ms": 98,
+        "p50Ms": 28,
+        "requests": 1288,
+        "errors": 0,
+        "non2xx": 0,
+        "timeouts": 0,
+        "htmlChars": 110679
+      }
+    }
+  }
+}

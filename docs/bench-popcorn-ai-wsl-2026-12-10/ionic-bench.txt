@@ -1,0 +1,341 @@
+[03:24:35] ionic bench: 10 runs, rows stencil4, stencil, stencil-standalone, stencilrs, stencilrs+check, steps cold, warm, dev, edit, transpile
+
+added 2 packages in 972ms
+[03:24:36] preparing the Stencil 4 reference (stencil4/stock, its toolchain): npm run build:stencil4 once
+installing the Stencil 4 toolchain (stencil4/)...
+
+added 34 packages in 3s
+copied 804 entries from upstream/core into stencil4/stock/
+[24:39.5]  @stencil/core
+[24:39.7]  v4.45.4 🏃
+[24:39.8]  cache optimizations disabled
+[24:40.6]  build, ionic, prod mode, started ...
+[24:40.6]  transpile started ...
+[24:43.3]  transpile finished in 2.70 s
+[24:43.9]  build, ionic, prod mode, started ...
+[24:43.9]  transpile started ...
+[24:46.5]  transpile finished in 2.62 s
+[24:47.2]  generate custom elements started ...
+[24:47.2]  generate lazy started ...
+[24:56.6]  generate custom elements finished in 9.41 s
+[24:57.1]  generate lazy finished in 9.86 s
+[24:57.1]  copy started ...
+[24:57.3]  copy finished (1358 files) in 148 ms
+[24:57.4]  build finished in 13.49 s
+
+stencil4: stencil build exited 0 in 18.2s (full log: logs/stencil4.log)
+stencil4: 94 components in docs.json -> /root/stencilrs-bench/examples/ionic/dist-stencil4
+[03:24:58] cold build, run 1/10
+[03:25:15]   stencil4  16.8 s, 3483 MiB
+[03:25:32]   stencil   16.5 s, 4423 MiB
+[03:25:41]   stencil-standalone 9.2 s, 3077 MiB
+[03:25:42]   stencilrs 1.2 s, 1021 MiB
+[03:25:44]   stencilrs+check 1.4 s, 1454 MiB
+[03:25:44]   tsgo      --noEmit 0.45 s
+[03:25:47]   tsc       --noEmit 2.37 s
+[03:25:47] cold build, run 2/10
+[03:26:03]   stencil4  16.6 s, 3468 MiB
+[03:26:19]   stencil   16.0 s, 4103 MiB
+[03:26:28]   stencil-standalone 8.5 s, 2918 MiB
+[03:26:29]   stencilrs 0.9 s, 998 MiB
+[03:26:30]   stencilrs+check 1.5 s, 1381 MiB
+[03:26:31]   tsgo      --noEmit 0.36 s
+[03:26:33]   tsc       --noEmit 2.14 s
+[03:26:33] cold build, run 3/10
+[03:26:49]   stencil4  15.8 s, 3455 MiB
+[03:27:04]   stencil   15.6 s, 4142 MiB
+[03:27:13]   stencil-standalone 8.7 s, 2980 MiB
+[03:27:14]   stencilrs 0.9 s, 993 MiB
+[03:27:15]   stencilrs+check 1.4 s, 1371 MiB
+[03:27:16]   tsgo      --noEmit 0.59 s
+[03:27:18]   tsc       --noEmit 2.14 s
+[03:27:18] cold build, run 4/10
+[03:27:34]   stencil4  15.5 s, 3483 MiB
+[03:27:50]   stencil   16.4 s, 3828 MiB
+[03:27:59]   stencil-standalone 8.7 s, 2967 MiB
+[03:28:00]   stencilrs 0.9 s, 1048 MiB
+[03:28:01]   stencilrs+check 1.4 s, 1370 MiB
+[03:28:01]   tsgo      --noEmit 0.31 s
+[03:28:04]   tsc       --noEmit 2.21 s
+[03:28:04] cold build, run 5/10
+[03:28:19]   stencil4  15.8 s, 3160 MiB
+[03:28:36]   stencil   16.7 s, 4200 MiB
+[03:28:45]   stencil-standalone 9.1 s, 2966 MiB
+[03:28:46]   stencilrs 1.1 s, 1037 MiB
+[03:28:48]   stencilrs+check 1.4 s, 1307 MiB
+[03:28:48]   tsgo      --noEmit 0.36 s
+[03:28:50]   tsc       --noEmit 2.08 s
+[03:28:50] cold build, run 6/10
+[03:29:06]   stencil4  15.7 s, 3486 MiB
+[03:29:23]   stencil   16.7 s, 3752 MiB
+[03:29:32]   stencil-standalone 9.0 s, 3044 MiB
+[03:29:33]   stencilrs 1.0 s, 991 MiB
+[03:29:34]   stencilrs+check 1.5 s, 1358 MiB
+[03:29:34]   tsgo      --noEmit 0.31 s
+[03:29:37]   tsc       --noEmit 2.14 s
+[03:29:37] cold build, run 7/10
+[03:29:52]   stencil4  15.5 s, 3479 MiB
+[03:30:09]   stencil   16.6 s, 4638 MiB
+[03:30:17]   stencil-standalone 8.7 s, 2925 MiB
+[03:30:18]   stencilrs 0.9 s, 1004 MiB
+[03:30:20]   stencilrs+check 1.4 s, 1389 MiB
+[03:30:20]   tsgo      --noEmit 0.37 s
+[03:30:22]   tsc       --noEmit 2.12 s
+[03:30:22] cold build, run 8/10
+[03:30:38]   stencil4  15.8 s, 3487 MiB
+[03:30:54]   stencil   16.0 s, 4049 MiB
+[03:31:03]   stencil-standalone 8.9 s, 2985 MiB
+[03:31:04]   stencilrs 1.0 s, 1037 MiB
+[03:31:05]   stencilrs+check 1.4 s, 1425 MiB
+[03:31:06]   tsgo      --noEmit 0.34 s
+[03:31:08]   tsc       --noEmit 2.27 s
+[03:31:08] cold build, run 9/10
+[03:31:24]   stencil4  16.1 s, 3471 MiB
+[03:31:40]   stencil   15.8 s, 4809 MiB
+[03:31:49]   stencil-standalone 9.0 s, 2994 MiB
+[03:31:50]   stencilrs 0.9 s, 1061 MiB
+[03:31:51]   stencilrs+check 1.4 s, 1446 MiB
+[03:31:52]   tsgo      --noEmit 0.33 s
+[03:31:54]   tsc       --noEmit 2.14 s
+[03:31:54] cold build, run 10/10
+[03:32:09]   stencil4  15.4 s, 3469 MiB
+[03:32:25]   stencil   15.7 s, 4668 MiB
+[03:32:34]   stencil-standalone 8.9 s, 3038 MiB
+[03:32:35]   stencilrs 1.2 s, 1058 MiB
+[03:32:36]   stencilrs+check 1.4 s, 1439 MiB
+[03:32:37]   tsgo      --noEmit 0.34 s
+[03:32:39]   tsc       --noEmit 2.26 s
+[03:32:39] warm build: priming (discarded)
+[03:33:20] warm build, run 1/10
+[03:33:35]   stencil4  14.7 s
+[03:33:49]   stencil   14.8 s
+[03:33:58]   stencil-standalone 8.7 s
+[03:33:59]   stencilrs 0.7 s
+[03:34:00]   stencilrs+check 1.0 s
+[03:34:00] warm build, run 2/10
+[03:34:15]   stencil4  14.9 s
+[03:34:32]   stencil   17.4 s
+[03:34:41]   stencil-standalone 8.8 s
+[03:34:42]   stencilrs 0.6 s
+[03:34:42]   stencilrs+check 0.9 s
+[03:34:42] warm build, run 3/10
+[03:34:57]   stencil4  14.7 s
+[03:35:13]   stencil   15.5 s
+[03:35:22]   stencil-standalone 8.9 s
+[03:35:22]   stencilrs 0.5 s
+[03:35:23]   stencilrs+check 1.0 s
+[03:35:23] warm build, run 4/10
+[03:35:38]   stencil4  15.0 s
+[03:35:54]   stencil   15.6 s
+[03:36:03]   stencil-standalone 8.8 s
+[03:36:03]   stencilrs 0.4 s
+[03:36:04]   stencilrs+check 1.0 s
+[03:36:04] warm build, run 5/10
+[03:36:18]   stencil4  14.4 s
+[03:36:35]   stencil   16.2 s
+[03:36:43]   stencil-standalone 8.8 s
+[03:36:44]   stencilrs 0.8 s
+[03:36:45]   stencilrs+check 0.9 s
+[03:36:45] warm build, run 6/10
+[03:37:00]   stencil4  14.4 s
+[03:37:16]   stencil   16.1 s
+[03:37:25]   stencil-standalone 8.9 s
+[03:37:25]   stencilrs 0.5 s
+[03:37:26]   stencilrs+check 1.0 s
+[03:37:26] warm build, run 7/10
+[03:37:41]   stencil4  14.5 s
+[03:37:56]   stencil   15.7 s
+[03:38:05]   stencil-standalone 8.9 s
+[03:38:06]   stencilrs 0.4 s
+[03:38:07]   stencilrs+check 0.9 s
+[03:38:07] warm build, run 8/10
+[03:38:21]   stencil4  14.6 s
+[03:38:37]   stencil   15.7 s
+[03:38:46]   stencil-standalone 9.2 s
+[03:38:47]   stencilrs 0.5 s
+[03:38:48]   stencilrs+check 1.0 s
+[03:38:48] warm build, run 9/10
+[03:39:03]   stencil4  15.0 s
+[03:39:18]   stencil   15.4 s
+[03:39:27]   stencil-standalone 8.9 s
+[03:39:28]   stencilrs 0.7 s
+[03:39:29]   stencilrs+check 1.0 s
+[03:39:29] warm build, run 10/10
+[03:39:43]   stencil4  14.8 s
+[03:39:58]   stencil   15.1 s
+[03:40:07]   stencil-standalone 8.9 s
+[03:40:08]   stencilrs 0.6 s
+[03:40:09]   stencilrs+check 0.9 s
+[03:40:09] dev server + edit, run 1/10
+[03:40:21]   stencil4  ion-button after 8.75 s (7 modules by 8.77 s), edit rebuild 2.20 s
+[03:40:31]   stencil   ion-button after 7.06 s (8 modules by 7.08 s), edit rebuild 0.53 s
+[03:40:33]   stencilrs ion-button after 0.30 s (23 modules by 0.45 s), dev re-transform 43 ms
+[03:40:36]   stencilrs watch rebuild 0.20 s
+[03:40:36] dev server + edit, run 2/10
+[03:40:49]   stencil4  ion-button after 8.67 s (7 modules by 8.68 s), edit rebuild 2.19 s
+[03:40:58]   stencil   ion-button after 6.80 s (8 modules by 6.82 s), edit rebuild 0.51 s
+[03:41:00]   stencilrs ion-button after 0.33 s (23 modules by 0.48 s), dev re-transform 41 ms
+[03:41:03]   stencilrs watch rebuild 0.18 s
+[03:41:04] dev server + edit, run 3/10
+[03:41:16]   stencil4  ion-button after 8.64 s (7 modules by 8.65 s), edit rebuild 2.11 s
+[03:41:25]   stencil   ion-button after 7.06 s (8 modules by 7.07 s), edit rebuild 0.48 s
+[03:41:28]   stencilrs ion-button after 0.35 s (23 modules by 0.50 s), dev re-transform 40 ms
+[03:41:30]   stencilrs watch rebuild 0.20 s
+[03:41:31] dev server + edit, run 4/10
+[03:41:43]   stencil4  ion-button after 8.65 s (7 modules by 8.67 s), edit rebuild 2.17 s
+[03:41:53]   stencil   ion-button after 7.18 s (8 modules by 7.20 s), edit rebuild 0.50 s
+[03:41:55]   stencilrs ion-button after 0.32 s (23 modules by 0.48 s), dev re-transform 46 ms
+[03:41:58]   stencilrs watch rebuild 0.19 s
+[03:41:58] dev server + edit, run 5/10
+[03:42:11]   stencil4  ion-button after 8.77 s (7 modules by 8.78 s), edit rebuild 2.13 s
+[03:42:20]   stencil   ion-button after 6.87 s (8 modules by 6.88 s), edit rebuild 0.46 s
+[03:42:22]   stencilrs ion-button after 0.31 s (23 modules by 0.45 s), dev re-transform 42 ms
+[03:42:25]   stencilrs watch rebuild 0.20 s
+[03:42:25] dev server + edit, run 6/10
+[03:42:38]   stencil4  ion-button after 8.51 s (7 modules by 8.52 s), edit rebuild 2.10 s
+[03:42:47]   stencil   ion-button after 7.00 s (8 modules by 7.01 s), edit rebuild 0.48 s
+[03:42:49]   stencilrs ion-button after 0.34 s (23 modules by 0.47 s), dev re-transform 43 ms
+[03:42:52]   stencilrs watch rebuild 0.21 s
+[03:42:52] dev server + edit, run 7/10
+[03:43:05]   stencil4  ion-button after 8.90 s (7 modules by 8.91 s), edit rebuild 2.17 s
+[03:43:14]   stencil   ion-button after 6.90 s (8 modules by 6.91 s), edit rebuild 0.48 s
+[03:43:17]   stencilrs ion-button after 0.29 s (23 modules by 0.42 s), dev re-transform 41 ms
+[03:43:20]   stencilrs watch rebuild 0.20 s
+[03:43:20] dev server + edit, run 8/10
+[03:43:32]   stencil4  ion-button after 8.72 s (7 modules by 8.73 s), edit rebuild 2.15 s
+[03:43:42]   stencil   ion-button after 7.00 s (8 modules by 7.01 s), edit rebuild 0.49 s
+[03:43:44]   stencilrs ion-button after 0.29 s (23 modules by 0.41 s), dev re-transform 40 ms
+[03:43:47]   stencilrs watch rebuild 0.20 s
+[03:43:47] dev server + edit, run 9/10
+[03:43:59]   stencil4  ion-button after 8.37 s (7 modules by 8.38 s), edit rebuild 2.18 s
+[03:44:08]   stencil   ion-button after 7.00 s (8 modules by 7.01 s), edit rebuild 0.49 s
+[03:44:11]   stencilrs ion-button after 0.29 s (23 modules by 0.43 s), dev re-transform 40 ms
+[03:44:14]   stencilrs watch rebuild 0.19 s
+[03:44:14] dev server + edit, run 10/10
+[03:44:26]   stencil4  ion-button after 8.46 s (7 modules by 8.47 s), edit rebuild 2.18 s
+[03:44:36]   stencil   ion-button after 7.15 s (8 modules by 7.16 s), edit rebuild 0.49 s
+[03:44:38]   stencilrs ion-button after 0.32 s (23 modules by 0.45 s), dev re-transform 37 ms
+[03:44:41]   stencilrs watch rebuild 0.21 s
+[03:44:41] transpile, run 1/10
+[03:44:46]   stencil4  cold 1218 ms, warm 789 ms
+[03:44:51]   stencil   cold 1252 ms, warm 774 ms
+[03:44:51]   stencilrs cold 37 ms, warm 35 ms
+[03:44:51] transpile, run 2/10
+[03:44:56]   stencil4  cold 1238 ms, warm 794 ms
+[03:45:00]   stencil   cold 1214 ms, warm 765 ms
+[03:45:00]   stencilrs cold 42 ms, warm 36 ms
+[03:45:00] transpile, run 3/10
+[03:45:05]   stencil4  cold 1244 ms, warm 806 ms
+[03:45:10]   stencil   cold 1208 ms, warm 755 ms
+[03:45:10]   stencilrs cold 40 ms, warm 34 ms
+[03:45:10] transpile, run 4/10
+[03:45:15]   stencil4  cold 1229 ms, warm 786 ms
+[03:45:19]   stencil   cold 1212 ms, warm 759 ms
+[03:45:20]   stencilrs cold 40 ms, warm 33 ms
+[03:45:20] transpile, run 5/10
+[03:45:24]   stencil4  cold 1234 ms, warm 783 ms
+[03:45:29]   stencil   cold 1195 ms, warm 749 ms
+[03:45:29]   stencilrs cold 43 ms, warm 34 ms
+[03:45:29] transpile, run 6/10
+[03:45:34]   stencil4  cold 1236 ms, warm 837 ms
+[03:45:39]   stencil   cold 1283 ms, warm 933 ms
+[03:45:40]   stencilrs cold 41 ms, warm 37 ms
+[03:45:40] transpile, run 7/10
+[03:45:45]   stencil4  cold 1333 ms, warm 845 ms
+[03:45:49]   stencil   cold 1253 ms, warm 761 ms
+[03:45:50]   stencilrs cold 39 ms, warm 32 ms
+[03:45:50] transpile, run 8/10
+[03:45:54]   stencil4  cold 1196 ms, warm 793 ms
+[03:45:59]   stencil   cold 1205 ms, warm 774 ms
+[03:45:59]   stencilrs cold 37 ms, warm 33 ms
+[03:45:59] transpile, run 9/10
+[03:46:04]   stencil4  cold 1193 ms, warm 789 ms
+[03:46:09]   stencil   cold 1345 ms, warm 754 ms
+[03:46:09]   stencilrs cold 43 ms, warm 33 ms
+[03:46:09] transpile, run 10/10
+[03:46:14]   stencil4  cold 1222 ms, warm 819 ms
+[03:46:19]   stencil   cold 1312 ms, warm 808 ms
+[03:46:19]   stencilrs cold 40 ms, warm 34 ms
+[03:46:19] wrote /root/stencilrs-bench/docs/bench-popcorn-ai-wsl-2026-12-10/benchmarks-ionic.json
+
+Cold build (ms)
+  stencil4   median 15762  min 15353  max 16846  n=10
+  stencil    median 16222.5  min 15635  max 16711  n=10
+  stencil-standalone median 8869  min 8546  max 9219  n=10
+  stencilrs  median 933.5  min 867  max 1201  n=10
+  stencilrs+check median 1416.5  min 1360  max 1541  n=10
+
+Cold build: of which the separate Sass step for css/ (ms)
+  stencil4   median 370.5  min 343  max 386  n=10
+  stencil    median 380.5  min 361  max 437  n=10
+  stencil-standalone median 374.5  min 352  max 417  n=10
+
+stencilrs+check: of which the vite build (with components.d.ts) (ms)
+  stencilrs+check median 1147.5  min 1059  max 1196  n=10
+
+stencilrs+check: of which tsgo --noEmit (ms)
+  stencilrs+check median 347.5  min 300  max 438  n=10
+
+stencilrs+check: when tsgo could start (ms)
+  stencilrs+check median 1075.5  min 1008  max 1119  n=10
+
+Type check alone: tsgo and tsc --noEmit of migrated/ (ms)
+  tsgo       median 348.5  min 308  max 591  n=10
+  tsc        median 2142.5  min 2085  max 2371  n=10
+
+Peak memory, cold build (MiB)
+  stencil4   median 3475  min 3160  max 3487  n=10
+  stencil    median 4171  min 3752  max 4809  n=10
+  stencil-standalone median 2982.5  min 2918  max 3077  n=10
+  stencilrs  median 1029  min 991  max 1061  n=10
+  stencilrs+check median 1385  min 1307  max 1454  n=10
+
+Warm rebuild (ms)
+  stencil4   median 14693  min 14389  max 15029  n=10
+  stencil    median 15648  min 14840  max 17379  n=10
+  stencil-standalone median 8859.5  min 8734  max 9181  n=10
+  stencilrs  median 524  min 447  max 838  n=10
+  stencilrs+check median 962.5  min 918  max 997  n=10
+
+Dev server: start to ion-button (ms)
+  stencil4   median 8663  min 8371  max 8902  n=10
+  stencil    median 6999.5  min 6805  max 7182  n=10
+  stencilrs  median 315  min 287  max 349  n=10
+
+Dev server: start to everything ion-button imports (ms)
+  stencil4   median 8675.5  min 8382  max 8912  n=10
+  stencil    median 7012  min 6821  max 7195  n=10
+  stencilrs  median 452.5  min 413  max 496  n=10
+
+Modules fetched for ion-button (count)
+  stencil4   median 7  min 7  max 7  n=10
+  stencil    median 8  min 8  max 8  n=10
+  stencilrs  median 23  min 23  max 23  n=10
+
+Peak memory, dev server (MiB)
+  stencil4   median 2869.5  min 2859  max 2883  n=10
+  stencil    median 3292  min 3225  max 3375  n=10
+  stencilrs  median 525.5  min 513  max 534  n=10
+
+Edit one component, rebuild (ms)
+  stencil4   median 2169.5  min 2100  max 2196  n=10
+  stencil    median 490  min 457  max 534  n=10
+  stencilrs  median 201  min 184  max 213  n=10
+
+Edit one component: the tool's own figure (ms)
+  stencil4   median 2025  min 1970  max 2080  n=10
+  stencil    median 455  min 426  max 505  n=10
+  stencilrs  median 194  min 179  max 208  n=10
+
+Edit one component: Vite dev re-transform (ms)
+  stencilrs  median 41  min 37  max 46  n=10
+
+Per-file transform of all components: cold pass (ms)
+  stencil4   median 1231.5  min 1193  max 1333  n=10
+  stencil    median 1233  min 1195  max 1345  n=10
+  stencilrs  median 40  min 37  max 43  n=10
+
+Per-file transform of all components: warm pass (ms)
+  stencil4   median 793.5  min 783  max 845  n=10
+  stencil    median 763  min 749  max 933  n=10
+  stencilrs  median 34  min 32  max 37  n=10

@@ -1,0 +1,48 @@
+build run 1/10 stencilrs build end 524 ms · wall 540 ms
+build run 1/10 stencil   build end 2232 ms · wall 2254 ms
+build run 2/10 stencil   build end 2289 ms · wall 2313 ms
+build run 2/10 stencilrs build end 486 ms · wall 717 ms
+build run 3/10 stencilrs build end 461 ms · wall 983 ms
+build run 3/10 stencil   build end 2069 ms · wall 2704 ms
+build run 4/10 stencil   build end 2024 ms · wall 2215 ms
+build run 4/10 stencilrs build end 483 ms · wall 1163 ms
+build run 5/10 stencilrs build end 483 ms · wall 496 ms
+build run 5/10 stencil   build end 2038 ms · wall 2485 ms
+build run 6/10 stencil   build end 2079 ms · wall 2270 ms
+build run 6/10 stencilrs build end 448 ms · wall 1306 ms
+build run 7/10 stencilrs build end 473 ms · wall 761 ms
+build run 7/10 stencil   build end 2050 ms · wall 2643 ms
+build run 8/10 stencil   build end 2135 ms · wall 2585 ms
+build run 8/10 stencilrs build end 459 ms · wall 474 ms
+build run 9/10 stencilrs build end 475 ms · wall 490 ms
+build run 9/10 stencil   build end 2036 ms · wall 2424 ms
+build run 10/10 stencil   build end 2051 ms · wall 2071 ms
+build run 10/10 stencilrs build end 489 ms · wall 828 ms
+dev run 1/10 stencilrs first response 218 ms
+dev run 1/10 stencil   first response 498 ms
+dev run 2/10 stencil   first response 470 ms
+dev run 2/10 stencilrs first response 218 ms
+dev run 3/10 stencilrs first response 217 ms
+dev run 3/10 stencil   first response 493 ms
+dev run 4/10 stencil   first response 503 ms
+dev run 4/10 stencilrs first response 216 ms
+dev run 5/10 stencilrs first response 224 ms
+dev run 5/10 stencil   first response 482 ms
+dev run 6/10 stencil   first response 482 ms
+dev run 6/10 stencilrs first response 233 ms
+dev run 7/10 stencilrs first response 228 ms
+dev run 7/10 stencil   first response 475 ms
+dev run 8/10 stencil   first response 492 ms
+dev run 8/10 stencilrs first response 238 ms
+dev run 9/10 stencilrs first response 249 ms
+dev run 9/10 stencil   first response 505 ms
+dev run 10/10 stencil   first response 509 ms
+dev run 10/10 stencilrs first response 233 ms
+
+medians of 10 cold runs (min-max)
+coldBuild  stencilrs (@popcorn245/stencilrs/vite)     wall 761 ms (474-1306) · build end 483 ms
+coldBuild  Stencil v5 (@stencil/unplugin)             wall 2424 ms (2071-2704) · build end 2069 ms
+coldBuild  stencilrs faster by 3.2× wall, 4.3× to build end
+coldDev    stencilrs (@popcorn245/stencilrs/vite)     first response 228 ms (216-249)
+coldDev    Stencil v5 (@stencil/unplugin)             first response 493 ms (470-509)
+coldDev    stencilrs faster by 2.2×

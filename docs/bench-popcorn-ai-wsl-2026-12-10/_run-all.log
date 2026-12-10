@@ -1,0 +1,18 @@
+CHROME=/root/.cache/ms-playwright/chromium-1248/chrome-linux-arm64/chrome
+21:23:19 START uikit-cold (load 1.02 0.82 0.36)
+21:24:02 END uikit-cold exit 0
+21:24:02 START uikit-build (load 6.03 1.98 0.76)
+21:24:10 END uikit-build exit 0
+21:24:10 START parity-bench (load 5.34 1.96 0.77)
+21:24:35 END parity-bench exit 0
+21:24:35 START ionic-bench (load 3.92 1.90 0.78)
+21:46:19 END ionic-bench exit 0
+21:46:19 START ionic-bench-ssr (load 1.39 1.84 2.19)
+21:50:41 END ionic-bench-ssr exit 0
+21:50:41 START signals-build (load 4.29 2.45 2.28)
+21:50:42 END signals-build exit 0
+21:50:42 START signals-run (load 4.29 2.45 2.28)
+21:51:16 END signals-run exit 0
+21:51:16 START signals-members (load 3.11 2.36 2.26)
+21:52:21 END signals-members exit 0
+ALL DONE
