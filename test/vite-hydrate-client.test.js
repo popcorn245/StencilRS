@@ -204,3 +204,87 @@ test('Chromium: without hydrateClient the same modules render again next to the 
   assert.equal(r.renders, 2, 'with hydration compiled out the client renders a second tree beside the server\'s declarative shadow root');
   assert.equal(r.after, 'count: 2', 'it still works, it just rendered again');
 });
+
+// --- s-end (stenciljs/core#7097, @stencil/core 5.0.0-rc.21) ----------------------------------------------------------
+// The client runtime of `hydrateClient` is Stencil's own, so the parse gate is Stencil's too (stencilrs' resumable runtime has no gate: it
+// takes its state from `s-rs` and a state script, not from end markers). A streamed host is held until its `<!--e.N-->` end comment is
+// parsed, or the document has loaded; client code that knows the host is complete can set `s-end` instead, and hydration removes it.
+
+/** Streams `head` (the page up to a host that is still open), holds the response open for `holdMs`, then ends it with `tail`. */
+const streamIn = async ({ head, tail, files, holdMs }) => {
+  const http = await import('node:http');
+  const server = http.createServer((req, res) => {
+    const path = new URL(req.url, 'http://x').pathname;
+    if (path !== '/') {
+      const body = files.get(path.slice(1));
+      res.writeHead(body === undefined ? 404 : 200, { 'content-type': path.endsWith('.json') ? 'application/json' : 'text/javascript' });
+      return res.end(body ?? '');
+    }
+    res.writeHead(200, { 'content-type': 'text/html' });
+    res.write(head);
+    setTimeout(() => res.end(tail), holdMs);
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const { chromium } = createRequire(import.meta.url)('playwright');
+  const browser = await chromium.launch({ executablePath, args: ['--no-sandbox'] });
+  try {
+    const page = await browser.newPage();
+    const errors = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    // Each module is loaded, then every tag defined at once (BOOT's order), as soon as the document has the first chunk.
+    await page.goto(`http://127.0.0.1:${server.address().port}/`, { waitUntil: 'commit' });
+    await page.waitForFunction(() => document.querySelector('x-counter'));
+    await page.addScriptTag({ type: 'module', content: BOOT });
+    await page.waitForFunction(() => window.__booted);
+    // The response is still open: the document is loading.
+    const state = await page.evaluate(() => document.readyState);
+    // The server's html already says `class="hydrated"`: the client has hydrated a host once it has taken off the host's `s-id`.
+    const hydratedWhileLoading = await page
+      .waitForFunction(() => !document.querySelector('x-counter').hasAttribute('s-id'), null, { timeout: 2000 })
+      .then(() => true, () => false);
+    const whileLoading = await page.evaluate(() => ({ readyState: document.readyState, sEnd: document.querySelector('x-counter').hasAttribute('s-end'), hydrated: document.querySelector('x-counter').classList.contains('hydrated') }));
+    return { state, hydratedWhileLoading, whileLoading, errors, page, browser, server };
+  } catch (e) {
+    await browser.close();
+    server.close();
+    throw e;
+  }
+};
+
+test('Chromium: a host with s-end and no end comment hydrates before DOMContentLoaded, and hydration removes s-end', { ...chromiumOnly, timeout: 120000 }, async () => {
+  const html = await renderPage();
+  const files = await bundle({ hydrateClient: true });
+  const open = html.indexOf('</x-counter>');
+  assert.ok(open > 0 && /<!--e\.\d+-->/.test(html), 'the server wrote an end comment');
+  const id = /<x-counter[^>]*\bs-id="(\d+)"/.exec(html)[1];
+  const withoutEnd = html.replace(`<!--e.${id}-->`, '');
+  assert.ok(!withoutEnd.includes(`<!--e.${id}-->`));
+  const cut = withoutEnd.indexOf('</x-counter>');
+  const run = async (head) => {
+    const r = await streamIn({ head: head.slice(0, cut), tail: withoutEnd.slice(cut), files, holdMs: 4000 });
+    const done = await r.page.evaluate(() => new Promise((res) => (document.readyState === 'loading' ? document.addEventListener('DOMContentLoaded', () => res(true)) : res(true))));
+    const final = await r.page.evaluate(() => ({ hydrated: !document.querySelector('x-counter').hasAttribute('s-id'), sEnd: document.querySelector('x-counter').hasAttribute('s-end') }));
+    await r.browser.close();
+    r.server.close();
+    return { ...r, done, final };
+  };
+  // Without s-end the gate holds the host while the document loads: it cannot know the parser is done with it.
+  const held = await run(withoutEnd);
+  assert.equal(held.state, 'loading');
+  assert.equal(held.hydratedWhileLoading, false, 'no end comment and no s-end: held until the document has loaded');
+  assert.equal(held.final.hydrated, true, 'released once the document has loaded');
+  // With s-end on the host (client code, or a wrapper that lost the end comment) it hydrates while the response is still streaming.
+  const marked = withoutEnd.replace(/<x-counter(?=[\s>])/, '<x-counter s-end=""');
+  const markedCut = marked.indexOf('</x-counter>');
+  const r = await streamIn({ head: marked.slice(0, markedCut), tail: marked.slice(markedCut), files, holdMs: 4000 });
+  try {
+    assert.equal(r.state, 'loading', 'the document is still loading');
+    assert.equal(r.hydratedWhileLoading, true, 'hydrated before DOMContentLoaded');
+    assert.equal(r.whileLoading.readyState, 'loading');
+    assert.equal(r.whileLoading.sEnd, false, 'hydration removed s-end');
+    assert.deepEqual(r.errors.filter((e) => !UPSTREAM.test(e)), []);
+  } finally {
+    await r.browser.close();
+    r.server.close();
+  }
+});
