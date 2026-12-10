@@ -20,6 +20,7 @@ import { pathToFileURL } from 'node:url';
 import { resolve } from 'node:path';
 
 import { nonceAttr } from './nonce.js';
+import { resolveCompactIds } from './compact-ids.js';
 
 // The DOM events a resumable page delegates: a component listening to any other hydrates on load.
 const DELEGATED = new Set(['click', 'dblclick', 'auxclick', 'contextmenu', 'input', 'change', 'beforeinput', 'submit', 'reset', 'keydown', 'keyup', 'keypress', 'pointerdown', 'pointerup', 'pointerover', 'pointerenter', 'pointerleave', 'pointerout', 'mousedown', 'mouseup', 'mouseover', 'mouseenter', 'mouseleave', 'mouseout', 'touchstart', 'touchend', 'focus', 'blur', 'focusin', 'focusout', 'paste', 'copy', 'cut', 'dragstart', 'drop']);
@@ -109,7 +110,7 @@ const warnDefined = (html) => {
   }
 };
 
-async function createDomRenderer(load, { url = 'http://localhost/', settleRounds = 20, resumable = true, lazyDefine, compactIds = 'lists' } = {}, isolate) {
+async function createDomRenderer(load, { url = 'http://localhost/', settleRounds = 20, resumable = true, lazyDefine, compactIds = 'auto' } = {}, isolate) {
   lazyDefine = lazyMode(lazyDefine);
   const { Window } = await import('happy-dom');
   // Script evaluation stays explicitly off (happy-dom's default today; pinned so a default change cannot enable it).
@@ -126,6 +127,7 @@ async function createDomRenderer(load, { url = 'http://localhost/', settleRounds
   let queue = Promise.resolve();
   const renderPage = async (html, { resumable: resume = resumable, lazyDefine: ld = lazyDefine, compactIds: cid = compactIds, nonce } = {}) => {
     ld = lazyMode(ld);
+    cid = resolveCompactIds(cid, html);
     const nonceText = nonceAttr(nonce);
     // Fresh state per request: no styles or components left from the last one.
     document.body.replaceChildren();
@@ -208,7 +210,7 @@ async function createDomRenderer(load, { url = 'http://localhost/', settleRounds
  * render of the default renderer does.
  */
 async function createHybrid(load, options) {
-  const { url, resumable = true, lazyDefine, compactIds = 'lists', onFallback = null } = options;
+  const { url, resumable = true, lazyDefine, compactIds = 'auto', onFallback = null } = options;
   const { createStringRenderer } = await import('./runtime-string.js');
   let strRender;
   try {

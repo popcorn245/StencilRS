@@ -1647,7 +1647,10 @@ export class Base extends (F_LIGHT ? Light : HTMLElement) {
       const id = F_HYDRATE && !SERVER ? sidOf(this) : null;
       // A build without hydration (`runtimeFeatures`) on a page the server rendered would render everything again beside the server's nodes: say so, once.
       if (!F_HYDRATE && !SERVER && !noHydrate && this.hasAttribute('s-rs')) console.error('stencilrs: server-rendered page, build without hydration (runtimeFeatures)'), (noHydrate = 1);
-      const resumed = F_RESUME && id !== null && hasState();
+      // A page's ids are all bare (its state is an array) or all written out (an object). A host of the other kind (a fragment
+      // rendered on its own and stitched in) would read another host's state by its number, so it takes none: it hydrates over its
+      // markup and renders again if that does not match.
+      const resumed = F_RESUME && id !== null && hasState() && (this.__sid !== undefined) === (stateEl.textContent.charCodeAt(0) === 91);
       const wait = resumed && !this.hasAttribute('s-rh') && classCanWait(this.constructor);
       if (resumed) {
         this.__ps = id;
