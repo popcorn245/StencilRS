@@ -47,20 +47,26 @@ export function runtimeFeatureDefines(features) {
 }
 
 const FEAT_RE = /__RS_FEAT_([A-Z]+)__/g;
+/** `lazyHydration` (Vite plugin option) as the runtime's constant: not a feature (nothing is left out), a choice of how the hydration code is loaded. Off unless set. */
+const LAZY_HYDRATION_RE = /__RS_LAZY_HYDRATION__/g;
+const HYDRATE_IMPORT_RE = /^import \* as H from '\.\/runtime-hydrate\.js';[^\n]*/m;
 
 /**
  * The runtime's `__RS_FEAT_<NAME>__` constants in `code` written as `true` / `false`, each padded with spaces to the length of the name, so
  * that no position moves (the chunk's source map stays valid). The bundler's minifier then folds the `typeof` checks around them.
- * Returns the code unchanged (the same string) when it has none.
+ * `lazyHydration` does the same to `__RS_LAZY_HYDRATION__` (`false` when not given). Returns the code unchanged (the same string) when it has none.
  */
-export function applyRuntimeFeatures(code, features) {
+export function applyRuntimeFeatures(code, features, { lazyHydration = false } = {}) {
   if (!code.includes('__RS_FEAT_')) return code;
-  return code.replace(FEAT_RE, (whole, name) => {
-    const key = name.toLowerCase();
-    if (!RUNTIME_FEATURES.includes(key)) return whole;
-    const lit = String(features[key] ?? true);
-    return lit + ' '.repeat(whole.length - lit.length);
-  });
+  const padded = (whole, lit) => lit + ' '.repeat(Math.max(0, whole.length - lit.length));
+  return code
+    .replace(FEAT_RE, (whole, name) => {
+      const key = name.toLowerCase();
+      return RUNTIME_FEATURES.includes(key) ? padded(whole, String(features[key] ?? true)) : whole;
+    })
+    .replace(LAZY_HYDRATION_RE, (whole) => padded(whole, String(!!lazyHydration)))
+    // A static import would keep the module in this chunk, so a build with `lazyHydration` takes it out (the runtime then loads it with `import()`).
+    .replace(HYDRATE_IMPORT_RE, (whole) => (lazyHydration ? padded(whole, 'let H = null; const hydrateLoaded = (m) => (H = m);') : whole));
 }
 
 /** The text of a call's argument list, from the `(` after `at`: up to its matching `)` (strings are not told apart: a stray `)` in one only makes the text shorter). */

@@ -42,7 +42,7 @@ export interface StringRenderOptions {
    */
   compactIds?: boolean | 'ids' | 'lists' | 'auto';
   /**
-   * The URL of the client build's hydration chunk (`hydrateChunkHref`): a page with server-rendered components starts with
+   * The URL of the client build's hydration chunk (`hydrateChunkHref`; only a build with the Vite plugin's `lazyHydration: true` has one): a page with server-rendered components starts with
    * `<link rel="modulepreload" href="...">` for it, so the browser fetches it with the runtime instead of after it. Without it the
    * chunk still loads, one round trip later. A fragment with no components writes no link. Also a per-render option. See docs/runtime.md, "Hydration chunk".
    */

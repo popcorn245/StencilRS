@@ -8,7 +8,6 @@ import { test } from 'node:test';
 
 import { transpile } from '../index.js';
 import { chromium, skipReason } from './browser-engine.mjs';
-import { settle } from './settle.mjs';
 
 const compile = (src, file) => {
   const { code, diagnostics } = transpile(src, { file, componentExport: 'stencilrs' });
@@ -78,7 +77,6 @@ test('client: members are properties, "false" is true, slotless children stay, s
     });
     await page.goto('http://rs.test/');
     await page.evaluate(() => import('/a.js'));
-    await settle(page);
     const r = await page.evaluate(async () => {
       await Promise.all([...document.querySelectorAll('host-el,bare-el,bar-el,item-el')].map((e) => e.componentOnReady()));
       const kid = document.querySelector('host-el').shadowRoot.querySelector('kid-el');

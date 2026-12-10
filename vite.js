@@ -164,8 +164,14 @@ export function watchIgnoreMatcher(root, folders) {
   };
 }
 
-/** The file of the bundle's hydration chunk (runtime-hydrate.js, docs/runtime.md), relative to the output directory; null when the build has none. */
-export const hydrateChunkOf = (bundle) => Object.values(bundle).find((c) => c.type === 'chunk' && c.moduleIds?.some((id) => slash(id.split('?')[0]) === RUNTIME_HYDRATE_FILE))?.fileName ?? null;
+/**
+ * The file of the bundle's hydration chunk (runtime-hydrate.js, `lazyHydration`, docs/runtime.md), relative to the output directory; null when the build has none: it
+ * does not split it off (the default: it is part of the chunk that has runtime.js), or leaves hydration out.
+ */
+export const hydrateChunkOf = (bundle) => {
+  const has = (c, file) => c.moduleIds?.some((id) => slash(id.split('?')[0]) === file);
+  return Object.values(bundle).find((c) => c.type === 'chunk' && has(c, RUNTIME_HYDRATE_FILE) && !has(c, slash(RUNTIME_FILE)))?.fileName ?? null;
+};
 
 /**
  * The manifest of a `hydrateClient` build: `tags` maps each tag to the module that defines it, `imports` lists the chunks each of those
@@ -300,7 +306,7 @@ const SPEC_PAGE_OPTIONS = {
 };
 
 /**
- * @param {import('@stencil/unplugin').StencilPluginOptions & { signals?: boolean, buildFlags?: Record<string, boolean>, fallback?: boolean, watchIgnore?: false | string[], deferWatch?: boolean | { idle?: number, cap?: number }, verbose?: boolean, css?: { targets?: string | string[] | Record<string, number> | false, minify?: boolean | 'whitespace' | 'stencil', transform?: (css: string, file: string) => string | undefined | Promise<string | undefined>, sass?: Record<string, unknown>, cache?: boolean | 'memory' }, dts?: boolean | { fileName?: string, standalone?: boolean }, typecheck?: boolean | { tsconfig?: string, bin?: 'tsgo' | 'tsc' | 'tsrs' | 'tsc-rs' }, resolveImports?: boolean, componentExport?: 'customelement' | 'ssr', hydrateClient?: boolean | { split?: boolean, manifest?: string | false, dir?: string, islands?: boolean }, foldRuntimeFlags?: boolean | { dirs?: string[] }, runtime?: 'stencil' | 'stencilrs', runtimeFeatures?: false | 'all' | 'auto' | 'client' | { server?: boolean, hydrate?: boolean, resume?: boolean, light?: boolean, signals?: boolean, vnode?: boolean, hot?: boolean }, stringRenderer?: boolean, intlCache?: boolean }} [options]
+ * @param {import('@stencil/unplugin').StencilPluginOptions & { signals?: boolean, buildFlags?: Record<string, boolean>, fallback?: boolean, watchIgnore?: false | string[], deferWatch?: boolean | { idle?: number, cap?: number }, verbose?: boolean, css?: { targets?: string | string[] | Record<string, number> | false, minify?: boolean | 'whitespace' | 'stencil', transform?: (css: string, file: string) => string | undefined | Promise<string | undefined>, sass?: Record<string, unknown>, cache?: boolean | 'memory' }, dts?: boolean | { fileName?: string, standalone?: boolean }, typecheck?: boolean | { tsconfig?: string, bin?: 'tsgo' | 'tsc' | 'tsrs' | 'tsc-rs' }, resolveImports?: boolean, componentExport?: 'customelement' | 'ssr', hydrateClient?: boolean | { split?: boolean, manifest?: string | false, dir?: string, islands?: boolean }, foldRuntimeFlags?: boolean | { dirs?: string[] }, runtime?: 'stencil' | 'stencilrs', runtimeFeatures?: false | 'all' | 'auto' | 'client' | { server?: boolean, hydrate?: boolean, resume?: boolean, light?: boolean, signals?: boolean, vnode?: boolean, hot?: boolean }, stringRenderer?: boolean, intlCache?: boolean, lazyHydration?: boolean }} [options]
  *   dts (default false): emit `components.d.ts` with the build output. `true`, or `{ fileName }`,
  *   a path inside the output directory (default `components.d.ts`). `standalone: true` writes declarations that need nothing
  *   from `@stencil/core` (for a consumer that is not a Stencil app): elements extend `HTMLElement`, no `declare module "@stencil/core"`.
@@ -323,6 +329,9 @@ const SPEC_PAGE_OPTIONS = {
  *   `sass`: options for Sass' `compileString` (`silenceDeprecations`, `loadPaths`, `quietDeps`, ...).
  *   `cache` (default true): a stylesheet's result is reused while it and every file Sass loaded for it are unchanged (content hashes),
  *   so a watch rebuild recompiles only what an edit touched; the Sass step is also kept in node_modules/.cache/stencilrs. 'memory': no disk; false: none.
+ *   lazyHydration (default false; `runtime: 'stencilrs'`, production browser builds): hydration and resuming become a chunk of their own (runtime-hydrate.js),
+ *   loaded only by a page that has server-rendered hosts, so a client-only page loads about 22% less. Off: they are part of the runtime and the output is as it was
+ *   without the option. Tags of a server-rendered page are then defined when the chunk has loaded. Writes `stencilrs-hydrate.json` (docs/runtime.md, "Hydration chunk").
  *   signals (default false): TC39 signals (`@popcorn245/stencilrs/signals`; docs/signals.md). `signal-polyfill` ships with stencilrs (the project's own
  *   copy is used if it has one), and `signals.js` is added to every component module, so a signal passed to a template is bound on the
  *   stencilrs runtime. Without it, importing `@popcorn245/stencilrs/signals` fails the build.
@@ -342,7 +351,7 @@ const SPEC_PAGE_OPTIONS = {
  *   single-file transpileSync (and so @stencil/unplugin) produces.
  */
 export function stencilrs(options = {}) {
-  const { signals = false, fallback = true, watchIgnore = DEFAULT_WATCH_IGNORE, deferWatch = true, verbose = false, dts = false, resolveImports = true, componentExport = 'customelement', buildFlags = {}, foldRuntimeFlags: foldOption, hydrateClient: hydrateClientOption = false, lazy: lazyOption = false, css: cssOptions = {}, styleModes: styleModesOption, typecheck = false, runtime = 'stencil', runtimeFeatures: runtimeFeaturesOption, stringRenderer = false, intlCache: intlCacheOpt, ...stencilOptions } = options;
+  const { signals = false, fallback = true, watchIgnore = DEFAULT_WATCH_IGNORE, deferWatch = true, verbose = false, dts = false, resolveImports = true, componentExport = 'customelement', buildFlags = {}, foldRuntimeFlags: foldOption, hydrateClient: hydrateClientOption = false, lazy: lazyOption = false, css: cssOptions = {}, styleModes: styleModesOption, typecheck = false, runtime = 'stencil', runtimeFeatures: runtimeFeaturesOption, stringRenderer = false, intlCache: intlCacheOpt, lazyHydration = false, ...stencilOptions } = options;
   const intlCache = intlCacheOption(intlCacheOpt);
   if (componentExport !== 'customelement' && componentExport !== 'ssr') {
     throw new Error(`[stencilrs] componentExport must be 'customelement' or 'ssr', got ${JSON.stringify(componentExport)}`);
@@ -910,7 +919,7 @@ export function stencilrs(options = {}) {
       if (featuresOn && !transformOpts?.ssr && !id.startsWith(BASE_PREFIX) && !OWN_RUNTIME_FILES.has(file) && /\.[cm]?[jt]sx?$/.test(file)) featureScan.other(file, code);
       // `runtimeFeatures`: the runtime's own module gets its `__RS_FEAT_*__` constants as literals, before the bundler tree-shakes it.
       if (featuresOn && !transformOpts?.ssr && code.includes('__RS_FEAT_') && /\.[cm]?js$/.test(file)) {
-        return { code: applyRuntimeFeatures(code, await chooseFeatures(this)), map: null };
+        return { code: applyRuntimeFeatures(code, await chooseFeatures(this), { lazyHydration }), map: null };
       }
       // `foldRuntimeFlags`: the runtime's reads of `BUILD.x` become the literals, which the bundler cannot do through the object itself.
       if (foldPending && !(ssr || transformOpts?.ssr) && STENCIL_DIST_RE.test(file) && code.includes(APP_DATA_ID)) await foldPending;

@@ -217,8 +217,27 @@ test('a build without hydration on a server-rendered page says so (never a silen
 
 const HYDRATE_CHUNK = /^\/runtime-hydrate-.*\.js$/;
 
-test('a client-only page (no server-rendered host) never fetches the hydration chunk', chromiumOnly, async () => {
+const LAZY = { lazyHydration: true };
+
+test('by default there is no hydration chunk: one script, the tags defined at once, hydration in place', chromiumOnly, async () => {
   const js = await client('shadow.ts');
+  assert.equal(client.manifest, undefined, 'no stencilrs-hydrate.json');
+  assert.deepEqual([...chunks.keys()].filter((k) => HYDRATE_CHUNK.test(`/${k}`)), [], 'no chunk of its own');
+  assert.equal(js.includes('stencilrs: hydration chunk'), false, 'the code that loads one is not in the build');
+  assert.equal((await render(SHADOW_PAGE, { hydrateChunk: '/runtime-hydrate-x.js' })).includes('modulepreload'), true, 'the renderer writes the link it is told to (the app decides)');
+  await withPage(await render(SHADOW_PAGE), js, async ({ page, requests, state, before, errors }) => {
+    assert.deepEqual(requests.filter((r) => HYDRATE_CHUNK.test(r.path)), []);
+    assert.equal(state.kept, before, 'hydrated over the server\'s nodes');
+    assert.equal(await page.evaluate(() => !!customElements.get('rf-counter')), true);
+    await page.click('body > rf-counter button');
+    await page.evaluate(() => new Promise((r) => setTimeout(r, 30)));
+    assert.equal((await solo(page)).text, 'solo: 1');
+    assert.deepEqual(errors, []);
+  });
+});
+
+test('lazyHydration: a client-only page (no server-rendered host) never fetches the hydration chunk', chromiumOnly, async () => {
+  const js = await client('shadow.ts', LAZY);
   assert.ok([...chunks.keys()].some((k) => HYDRATE_CHUNK.test(`/${k}`)), 'sanity: the default build has the chunk');
   await withPage('<rf-counter label="solo"></rf-counter>', js, async ({ page, requests, errors }) => {
     // The component rendered on the client, and nothing asked for the chunk.
@@ -231,8 +250,8 @@ test('a client-only page (no server-rendered host) never fetches the hydration c
   });
 });
 
-test('a server-rendered page preloads the hydration chunk with the runtime (modulepreload), and hydrates when it is there', chromiumOnly, async () => {
-  const js = await client('shadow.ts');
+test('lazyHydration: a server-rendered page preloads the hydration chunk with the runtime (modulepreload), and hydrates when it is there', chromiumOnly, async () => {
+  const js = await client('shadow.ts', LAZY);
   const file = JSON.parse(client.manifest).file;
   assert.match(`/${file}`, HYDRATE_CHUNK);
   assert.equal(hydrateChunkHref(JSON.parse(client.manifest)), `/${file}`);
@@ -254,8 +273,8 @@ test('a server-rendered page preloads the hydration chunk with the runtime (modu
   });
 });
 
-test('a server-rendered page without the preload still hydrates (the chunk is fetched when the runtime finds the hosts)', chromiumOnly, async () => {
-  const js = await client('shadow.ts');
+test('lazyHydration: a server-rendered page without the preload still hydrates (the chunk is fetched when the runtime finds the hosts)', chromiumOnly, async () => {
+  const js = await client('shadow.ts', LAZY);
   await withPage(await render(SHADOW_PAGE), js, async ({ requests, state, before, errors }) => {
     const asked = requests.filter((r) => HYDRATE_CHUNK.test(r.path));
     assert.equal(asked.length, 1);

@@ -13,6 +13,10 @@
 // load order, modes/Env, HMR, and hydration of server markup (runtime-server.js). Not covered: the
 // lazy loader (Vite splits code).
 
+// Hydration and resuming (runtime-hydrate.js; `H.<name>` below). `lazyHydration` (a Vite plugin option) is the one that changes this line: the plugin replaces it with
+// `let H = null; const hydrateLoaded = (m) => (H = m);` (see `applyRuntimeFeatures`), and `whenHydrate` fills it in once the module has loaded.
+import * as H from './runtime-hydrate.js'; // (a line of its own: the replacement is longer, which moves nothing after it)
+
 // ---------------------------------------------------------------------------------------------
 // Templates
 
@@ -37,12 +41,14 @@ const F_VNODE = typeof __RS_FEAT_VNODE__ === 'undefined' || !!__RS_FEAT_VNODE__;
 // The hot-reload hooks (runtime-hot.js), dev only.
 const F_HOT = typeof __RS_FEAT_HOT__ === 'undefined' || !!__RS_FEAT_HOT__;
 /* eslint-enable no-undef */
+// `lazyHydration` (Vite plugin option, off by default): hydration and resuming (runtime-hydrate.js) are a chunk of their own, loaded only when the page
+// was rendered by a server. Off, they are part of this module, as they were before the split: the bundler follows the static import below, and the
+// code that loads the chunk is dropped.
+const F_LAZYH = F_HYDRATE && typeof __RS_LAZY_HYDRATION__ !== 'undefined' && !!__RS_LAZY_HYDRATION__;
 // Set by `@popcorn245/stencilrs/runtime/server` before this module loads.
 const SERVER = F_SERVER && !!globalThis.__RS_SERVER__;
 let noHydrate = false;
-// Hydration and resuming (runtime-hydrate.js) are a chunk of their own, loaded only when the page was rendered by a server: `H` is
-// its exports once it is here, `held` what waits for it (tags to register, hosts to connect).
-let H = null;
+// `lazyHydration`: `held` is what waits for the chunk (tags to register, hosts to connect), `loading` the chunk's load.
 let held = [];
 let loading;
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -60,7 +66,7 @@ export const t = (tmpl, v, k) => ({ $t: tmpl, v, k });
 
 const prepare = (tmpl) => {
   globalThis.$rsLazy?.(tmpl.html); // a `lazy` build (lazy-client.js): loads the tags this template writes that are not there yet
-  if (F_RESUME && H) H.prepare(tmpl.html);
+  if (F_RESUME && (!F_LAZYH || H)) H.prepare(tmpl.html);
   const te = document.createElement('template');
   te.innerHTML = tmpl.svg ? `<svg>${tmpl.html}</svg>` : tmpl.html;
   let content = te.content;
@@ -610,7 +616,7 @@ function setH(v) {
     const parent = this.m.parentNode;
     const svg = v.tag === 'svg' || (!!parent && parent.namespaceURI === SVG_NS && parent.localName !== 'foreignObject');
     const adopt = adopting(this.host);
-    if (F_RESUME && H) H.ensure(v.tag);
+    if (F_RESUME && (!F_LAZYH || H)) H.ensure(v.tag);
     globalThis.$rsLazy?.(v.tag);
     const el = claim(this.host, v.tag, () => (svg ? document.createElementNS(SVG_NS, v.tag) : document.createElement(v.tag)));
     const marker = claim(this.host, 8, () => el.appendChild(document.createComment('')));
@@ -1045,12 +1051,12 @@ const injectStyle = (root, Cstr, [style, id]) => {
   into.prepend(el);
 };
 
-/** Runs `fn` once the hydration chunk is loaded (and starts loading it). */
+/** `lazyHydration`: runs `fn` once the hydration chunk is loaded (and starts loading it). */
 const whenHydrate = (fn) => {
   held.push(fn);
   loading ||= import('./runtime-hydrate.js').then(
     (m) => {
-      H = m;
+      hydrateLoaded(m);
       for (const f of held.splice(0)) f();
     },
     (e) => console.error('stencilrs: hydration chunk', e),
@@ -1058,20 +1064,20 @@ const whenHydrate = (fn) => {
 };
 let rendered = false;
 /**
- * Whether the page has server-rendered hosts (or the state script): decided when a tag is defined, which a module script does after the document is parsed.
+ * `lazyHydration`: whether the page has server-rendered hosts (or the state script): decided when a tag is defined, which a module script does after the document is parsed.
  * A page without them is a client-only page and never loads the hydration chunk.
  */
 const serverPage = () => rendered ||= !!document.querySelector('[s-rs],script[type="rs/state"]');
 /**
- * `customElements.define`, once the hydration chunk is here when the page was server-rendered: the chunk decides which tags to hold back (lazy define),
- * and a host must not upgrade, and so not render, before hydration can adopt the server's nodes in it.
+ * `lazyHydration`: whether the tag is registered here (true), or the caller defines it (false). On a page the server rendered, once the hydration chunk is
+ * here: the chunk decides which tags lazy define holds back, and a host must not upgrade, and so not render, before hydration can adopt the server's nodes in it.
  */
 const registerTag = (Cstr, tag, meta) => {
-  if (F_HYDRATE && !SERVER && (H || loading || serverPage())) {
-    const reg = () => F_RESUME && H.defer(Cstr, tag, meta) || customElements.define(tag, Cstr);
-    if (H) reg();
-    else whenHydrate(reg);
-  } else customElements.define(tag, Cstr);
+  if (SERVER || !(H || loading || serverPage())) return false;
+  const reg = () => F_RESUME && H.defer(Cstr, tag, meta) || customElements.define(tag, Cstr);
+  if (H) reg();
+  else whenHydrate(reg);
+  return true;
 };
 
 const HAS_LOADED = 1, QUEUED = 2, RENDERING = 4, CONNECTED_ONCE = 8, REFLECTING = 16, DIRTY = 32, READY = 64;
@@ -1199,9 +1205,9 @@ export class Base extends (F_LIGHT ? Light : HTMLElement) {
     const meta = this.constructor.__meta;
     if (!(this.__f & CONNECTED_ONCE)) {
       const server = F_HYDRATE && !SERVER && this.hasAttribute('s-rs');
-      // A host the server rendered connects once the hydration chunk is here (nothing renders over the server's nodes before it adopts them).
+      // `lazyHydration`: a host the server rendered connects once the hydration chunk is here (nothing renders over the server's nodes before it adopts them).
       // It is usually here already (`registerTag` held the tags back); this is a page that was not seen as server-rendered when its tags were defined.
-      if (server && !H) return whenHydrate(() => this.isConnected && this.connectedCallback());
+      if (F_LAZYH && server && !H) return whenHydrate(() => this.isConnected && this.connectedCallback());
       this.__f |= CONNECTED_ONCE;
       // Server-rendered on a resumable page: the component takes its state from the page, which
       // it does whether or not it waits (a parent that waits won't pass it its props).
@@ -1285,11 +1291,13 @@ export class Base extends (F_LIGHT ? Light : HTMLElement) {
       console.error(e);
     }
     const meta = this.constructor.__meta;
-    const ssr = F_HYDRATE && H ? H.sid(this) : null;
+    const ssr = F_HYDRATE && !SERVER && (!F_LAZYH || H) ? H.sid(this) : null;
     if (ssr !== null) {
       this.removeAttribute('s-rs');
-      // On a mismatch it has rendered again from scratch (the host's server nodes are dropped).
-      if (!H.hydrate(this, ssr, meta) && F_HOT && hot) console.warn(`stencilrs: <${meta.tag}> rendered differently on the client than on the server, so it rendered again from scratch.`, this);
+      if (!H.hydrateEl(this, ssr, meta)) {
+        if (F_HOT && hot) console.warn(`stencilrs: <${meta.tag}> rendered differently on the client than on the server, so it rendered again from scratch.`, this);
+        H.rehydrate(this, !!meta.shadow, ssr);
+      }
     }
     if (this.__f & HAS_LOADED) {
       // hydrated in place
@@ -1494,7 +1502,7 @@ export const getAssetPath = (path) => new URL(path, assetPath ? new URL(assetPat
 
 /** Re-render a component (Stencil's `forceUpdate`). */
 export const forceUpdate = (el) => {
-  if (F_RESUME && H) H.ensure(el.localName); // a held-back tag: define it, which upgrades the element
+  if (F_RESUME && (!F_LAZYH || H)) H.ensure(el.localName); // a held-back tag: define it, which upgrades the element
   el.__schedule?.();
 };
 
@@ -1582,7 +1590,8 @@ export const define = (Cstr, meta, register = true) => {
   if (F_LIGHT && f & 8) Object.defineProperty(Cstr, '__slot', { value: false });
   Object.defineProperty(Cstr, '__meta', { value: meta });
   Object.defineProperty(Cstr, 'observedAttributes', { value: Object.keys(meta.attrs) });
-  if (register && !existing) registerTag(Cstr, meta.tag, meta);
+  // A tag lazy define holds back is defined later (runtime-hydrate.js).
+  if (register && !existing && !(F_LAZYH ? registerTag(Cstr, meta.tag, meta) : F_RESUME && !SERVER && H.defer(Cstr, meta.tag, meta))) customElements.define(meta.tag, Cstr);
 };
 
 // Hot reload lives in runtime-hot.js, which the Vite plugin imports in dev only.
@@ -1596,7 +1605,7 @@ export const __hot = (h) => {
 /** Stencil's `createEvent`: `this.changed.emit(detail)`. */
 export const createEvent = (el, name, flags) => ({
   emit: (detail) => {
-    if (F_RESUME && H) H.wake(el, name);
+    if (F_RESUME && !SERVER && (!F_LAZYH || H)) H.wake(el, name);
     const ev = new CustomEvent(name, { bubbles: !!(flags & 4), composed: !!(flags & 2), cancelable: !!(flags & 1), detail });
     if (el.__eq && el.__eq.hold !== false) el.__eq.push(ev);
     else el.dispatchEvent(ev);

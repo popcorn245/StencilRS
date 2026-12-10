@@ -126,7 +126,7 @@ test('client: one sheet per component and mode, the element\'s mode picks, each 
     const out = await page.evaluate(async () => {
       const { setMode } = await import('/runtime.js');
       setMode((el) => el.getAttribute('mode') || 'md');
-      await Promise.all(['mode-sh', 'mode-sc', 'mode-sl'].map((t) => import(`/${t}.js`).then(() => customElements.whenDefined(t))));
+      await Promise.all([import('/mode-sh.js'), import('/mode-sc.js'), import('/mode-sl.js')]);
       await Promise.all([...document.querySelectorAll('mode-sh, mode-sc, mode-sl')].map((e) => e.componentOnReady()));
       const sheets = [...document.querySelectorAll('mode-sh')].map((e) => e.shadowRoot.adoptedStyleSheets.map((s) => s.cssRules[0].cssText));
       return {
@@ -182,7 +182,7 @@ test('hydration: server-rendered mode styles are adopted per mode and the server
       const { setMode } = await import('/runtime.js');
       setMode(() => 'ios');
       const p = document.querySelector('mode-sc p');
-      await Promise.all(['mode-sh', 'mode-sc', 'mode-sl'].map((t) => import(`/${t}.js`).then(() => customElements.whenDefined(t))));
+      await Promise.all([import('/mode-sh.js'), import('/mode-sc.js'), import('/mode-sl.js')]);
       await Promise.all([...document.querySelectorAll('mode-sh, mode-sc, mode-sl')].map((e) => e.componentOnReady()));
       const sh = document.querySelector('mode-sh').shadowRoot;
       return {

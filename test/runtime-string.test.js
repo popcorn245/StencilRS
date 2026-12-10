@@ -15,7 +15,6 @@ import { createRenderer } from '../runtime-server.js';
 import { createStringRenderer } from '../runtime-string.js';
 import stencilrs from '../vite.js';
 import { PAGES, RUNTIME_URL, STRING_URL, sources, writeBundle } from './string-fixtures.mjs';
-import { settle } from './settle.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const domBundle = writeBundle(RUNTIME_URL);
@@ -298,7 +297,6 @@ test('client: the string output hydrates keeping every server node, resumes, and
       window.before = [document.querySelector('x-click .c'), document.querySelector('x-click button'), document.querySelector('x-click .n')];
     });
     await page.evaluate(() => import('/x-click.js'));
-    await settle(page);
     await page.evaluate(() => document.querySelector('x-click').componentOnReady?.());
     const kept = await page.evaluate(() => [document.querySelector('x-click .c'), document.querySelector('x-click button'), document.querySelector('x-click .n')].map((n, i) => n === window.before[i]));
     assert.deepEqual(kept, [true, true, true], `resumable ${resumable}`);

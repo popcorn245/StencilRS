@@ -11,18 +11,16 @@ const F_LIGHT = typeof __RS_FEAT_LIGHT__ === 'undefined' || !!__RS_FEAT_LIGHT__;
 const F_SIGNALS = typeof __RS_FEAT_SIGNALS__ === 'undefined' || !!__RS_FEAT_SIGNALS__;
 /* eslint-enable no-undef */
 
-/** What adopting checks server nodes against (the shape of each marked node and of the top level) and which marks sit at the top level, from the template's content. */
-const shapes = (tmpl) => {
-  const shape = (n) => (n.nodeType === 1 ? n.localName : n.nodeType);
-  const marked = pick(tmpl.el, tmpl.order);
-  tmpl.markShape = marked.map(shape);
-  tmpl.topMark = marked.map((n) => n.parentNode === tmpl.el);
-  tmpl.topShape = Array.from(tmpl.el.childNodes, shape);
-};
-
 /** The instance of a template over the server's nodes (the claimed ones), in place of a clone of it. */
 export const adopt = (tmpl, host) => {
-  if (!tmpl.markShape) shapes(tmpl);
+  if (!tmpl.markShape) {
+    // What adopting checks server nodes against (the shape of each marked node and of the top level), and which marks sit at the top level, from the template's content.
+    const shape = (n) => (n.nodeType === 1 ? n.localName : n.nodeType);
+    const marked = pick(tmpl.el, tmpl.order);
+    tmpl.markShape = marked.map(shape);
+    tmpl.topMark = marked.map((n) => n.parentNode === tmpl.el);
+    tmpl.topShape = Array.from(tmpl.el.childNodes, shape);
+  }
   const top = tmpl.topShape.map((shape) => claim(host, shape, null));
   // The range's empty first node is not worth a mark: a new one goes where it was.
   const start = document.createTextNode('');
@@ -239,7 +237,7 @@ const unmark = (map, logical) => {
  * scratch. A shadow host empties its declarative shadow root; a light-DOM host takes back its
  * logical children and drops the rest.
  */
-const rehydrate = (host, shadow, id) => {
+export const rehydrate = (host, shadow, id) => {
   if (shadow) {
     host.shadowRoot?.replaceChildren();
     return;
@@ -534,15 +532,8 @@ const prepareHtml = (html) => {
   if (pending.size) for (const tag of pending.keys()) if (html.includes(`<${tag}`)) ensureDefined(tag);
 };
 
-/** First render of a host over the server's nodes, keeping them. When they are not what the client renders, they go and it renders from scratch: false. */
-export const hydrate = (el, id, meta) => {
-  if (hydrateEl(el, id, meta)) return true;
-  rehydrate(el, !!meta.shadow, id);
-  return false;
-};
-
 /** First render over server markup, keeping its nodes. False (and nothing kept) on a mismatch. */
-function hydrateEl(el, id, meta) {
+export function hydrateEl(el, id, meta) {
   const shadow = !!meta.shadow;
   const root = shadow ? el.shadowRoot : el;
   if (!root || typeof el.render !== 'function') return false;
@@ -592,5 +583,13 @@ function hydrateEl(el, id, meta) {
   return true;
 }
 
-// Resuming's half of what runtime.js calls (nothing when the build leaves it out).
-export const { resumable, park, loadState, resume, prepare, ensure, defer, wake } = F_RESUME ? { resumable: canResume, park: parkEl, loadState: loadStateOf, resume: resumeEl, prepare: prepareHtml, ensure: ensureDefined, defer: deferDefine, wake: wakeAncestors } : {};
+// Resuming's half of what runtime.js calls (nothing when the build leaves it out). Each export is its own constant, so that a build that bundles this module
+// into runtime.js folds each to the function it names, and one that loads it as a chunk keeps none of resuming when `resume` is off.
+export const resumable = F_RESUME ? canResume : undefined;
+export const park = F_RESUME ? parkEl : undefined;
+export const loadState = F_RESUME ? loadStateOf : undefined;
+export const resume = F_RESUME ? resumeEl : undefined;
+export const prepare = F_RESUME ? prepareHtml : undefined;
+export const ensure = F_RESUME ? ensureDefined : undefined;
+export const defer = F_RESUME ? deferDefine : undefined;
+export const wake = F_RESUME ? wakeAncestors : undefined;

@@ -59,8 +59,7 @@ async function open(html, fn) {
     await browser.close();
   }
 }
-// On a server-rendered page the tags are registered once the hydration chunk is here (docs/runtime.md).
-const defineAll = (page) => page.evaluate(() => Promise.all(['ssr-badge', 'ssr-card', 'ssr-plain', 'ssr-bare'].map((t) => import(`/${t}.js`).then(() => customElements.whenDefined(t)))));
+const defineAll = (page) => page.evaluate(() => Promise.all(['ssr-badge', 'ssr-card', 'ssr-plain', 'ssr-bare'].map((t) => import(`/${t}.js`))));
 
 test('client: slotless children (text and elements) stay, render follows them', chromiumOnly, async () => {
   await open('', async (page) => {

@@ -113,6 +113,17 @@ test('defines: every feature is written, on unless turned off', () => {
   assert.throws(() => runtimeFeatureDefines({ slots: false }), /unknown feature "slots"/);
 });
 
+test('applyRuntimeFeatures: lazyHydration is off unless asked for, and takes the static import of the hydration module out', () => {
+  const code = "import * as H from './runtime-hydrate.js'; // note\nconst F = typeof __RS_LAZY_HYDRATION__ !== 'undefined' && !!__RS_LAZY_HYDRATION__; const S = !!__RS_FEAT_SERVER__;\n";
+  const off = applyRuntimeFeatures(code, {});
+  assert.equal(off.includes('import * as H from'), true);
+  assert.match(off, /typeof false +!== 'undefined' && !!false +;/);
+  const on = applyRuntimeFeatures(code, {}, { lazyHydration: true });
+  assert.match(on, /^let H = null; const hydrateLoaded = \(m\) => \(H = m\);\n/);
+  assert.match(on, /typeof true +!== 'undefined' && !!true +;/);
+  assert.equal(applyRuntimeFeatures('no markers', {}, { lazyHydration: true }), 'no markers');
+});
+
 test('applyRuntimeFeatures: literals in place of the constants, no position moves', () => {
   const code = `const F_LIGHT = typeof __RS_FEAT_LIGHT__ === 'undefined' || !!__RS_FEAT_LIGHT__;\nconst F_HOT = typeof __RS_FEAT_HOT__ === 'undefined' || !!__RS_FEAT_HOT__;\nconst __RS_FEAT_X__ = 1;`;
   const out = applyRuntimeFeatures(code, { light: false, hot: true });

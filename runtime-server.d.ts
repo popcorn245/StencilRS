@@ -52,7 +52,7 @@ export declare function createRenderer(
      */
     compactIds?: boolean | 'ids' | 'lists' | 'auto';
     /**
-     * The URL of the client build's hydration chunk (`hydrateChunkHref`): a page with server-rendered components starts with
+     * The URL of the client build's hydration chunk (`hydrateChunkHref`; only a build with the Vite plugin's `lazyHydration: true` has one): a page with server-rendered components starts with
      * `<link rel="modulepreload" href="...">` for it, so the browser fetches it with the runtime instead of after it. Without it the
      * chunk still loads, one round trip later. A fragment with no components writes no link. Also a per-render option. See docs/runtime.md, "Hydration chunk".
      */
@@ -69,8 +69,8 @@ export declare function createRenderer(
 >;
 
 /**
- * The URL of the hydration chunk of a production browser build (`runtime: 'stencilrs'`), for the `hydrateChunk` option: from the
+ * The URL of the hydration chunk of a production browser build (`runtime: 'stencilrs'`, `lazyHydration: true`), for the `hydrateChunk` option: from the
  * `stencilrs-hydrate.json` the build writes next to its output, or the `components.json` of a `hydrateClient` build (a path or the parsed
- * object), under `base` (where the output directory is served; default `/`). `null` for a build without the chunk (`runtimeFeatures: 'client'`).
+ * object), under `base` (where the output directory is served; default `/`). `null` for a build without the chunk (one made without `lazyHydration: true`, or with `runtimeFeatures: 'client'`).
  */
 export declare function hydrateChunkHref(manifest: string | { file?: string; hydrate?: string }, base?: string): string | null;
