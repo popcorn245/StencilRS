@@ -177,7 +177,13 @@ test('string renderer: compactIds is byte-identical to happy-dom, and only chang
     const ids = await strRender(html, { ...opts, compactIds: 'ids' });
     const wantIds = oracle[2 * PAGES.length + i];
     if (ids !== wantIds) assert.equal(ids.replace(/\d+/g, '#'), wantIds.replace(/\d+/g, '#'), `${name} (ids)`);
-    const plain = await strRender(html, opts);
+    // `false` is every mark (the format before lists became the default); `'lists'` is the default, spelled out.
+    const plain = await strRender(html, { ...opts, compactIds: false });
+    const wantPlain = oracle[3 * PAGES.length + i];
+    if (plain !== wantPlain) assert.equal(plain.replace(/\d+/g, '#'), wantPlain.replace(/\d+/g, '#'), `${name} (false)`);
+    const lists = await strRender(html, { ...opts, compactIds: 'lists' });
+    const wantLists = oracle[4 * PAGES.length + i];
+    if (lists !== wantLists) assert.equal(lists.replace(/\d+/g, '#'), wantLists.replace(/\d+/g, '#'), `${name} (lists)`);
     out = ids;
     const norm = (h) => h.replace(/ s-rs(="\d+")?/g, ' s-rs').replace(/<script type="rs\/state"([^>]*)>.*?<\/script>/, '<script type="rs/state"$1></script>');
     if (norm(out) !== norm(plain)) assert.equal(norm(out).replace(/\d+/g, '#'), norm(plain).replace(/\d+/g, '#'), name);
