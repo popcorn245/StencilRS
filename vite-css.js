@@ -458,15 +458,17 @@ export function createCssPipeline(options = {}) {
         // `::slotted(*) h1` (a scoped component's own way of styling slotted content's descendants) is
         // not valid CSS: lightningcss refuses it, while `stencil build` rewrites the selector (scopeCss)
         // before it optimizes. Do the same for the stylesheets lightningcss rejects.
+        // lightningcss's message has neither file nor position: `file:line:col: message`, as @stencil/unplugin (rc.20+) names it
+        const at = () => `${file}${err.loc ? `:${err.loc.line}:${err.loc.column}` : ''}: ${err.message}`;
         if (!scoped) {
-          err.message = `${file}: ${err.message}`; // lightningcss's message has no file name
+          err.message = at();
           throw err;
         }
         scopedFirst = true;
         try {
           css = lower(scope(css));
         } catch {
-          err.message = `${file}: ${err.message}`;
+          err.message = at(); // the first error: its position is in the stylesheet as written
           throw err;
         }
       }
