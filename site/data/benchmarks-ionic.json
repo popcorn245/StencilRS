@@ -3,8 +3,8 @@
   "complete": true,
   "preview": false,
   "note": null,
-  "startedAt": "2026-11-21T10:51:38.824Z",
-  "finishedAt": "2026-11-21T11:19:22.680Z",
+  "startedAt": "2026-12-09T22:16:19.756Z",
+  "finishedAt": "2026-12-09T22:58:49.639Z",
   "runs": 10,
   "steps": ["cold", "warm", "dev", "edit", "transpile"],
   "machine": {
@@ -19,14 +19,14 @@
   },
   "versions": {
     "stencil4": "4.45.4",
-    "stencil5": "5.0.0-beta.25",
+    "stencil5": "5.0.0-rc.19",
     "typescriptInStencil4": "5.8.3 (bundled)",
     "typescript": "6.0.3",
-    "vite": "8.3.4",
+    "vite": "8.4.0",
     "sass": "1.99.0",
     "stencilrs": {
       "package": "0.0.0-development",
-      "git": "7d5a9fae8f431c3854e7c239fe616bff0da593b0",
+      "git": "e5dfd7729c821fb414958baf71770dd0adca51ab",
       "dirty": true
     },
     "ionic": {
@@ -37,7 +37,9 @@
   "rows": {
     "stencil4": "Ionic stock: stencil build, Stencil 4",
     "stencil": "StencilJS v5: stencil build",
-    "stencilrs": "stencilrs: vite build"
+    "stencil-standalone": "StencilJS v5: stencil build, standalone output only",
+    "stencilrs": "stencilrs: vite build",
+    "stencilrs+check": "stencilrs: vite build + components.d.ts + tsgo type check, concurrently"
   },
   "metrics": {
     "coldBuild": {
@@ -47,24 +49,38 @@
       "rows": {
         "stencil4": {
           "n": 10,
-          "median": 24598,
-          "min": 22901,
-          "max": 30409,
-          "samples": [30409, 29453, 27680, 24367, 22901, 24817, 24652, 24544, 23357, 24051]
+          "median": 30979.5,
+          "min": 29827,
+          "max": 32114,
+          "samples": [31171, 30957, 31045, 32114, 31002, 30292, 29931, 29937, 29827, 31715]
         },
         "stencil": {
           "n": 10,
-          "median": 21256.5,
-          "min": 20020,
-          "max": 26700,
-          "samples": [26700, 24363, 24368, 20020, 20222, 20482, 21629, 20884, 20667, 22077]
+          "median": 24312,
+          "min": 22612,
+          "max": 27663,
+          "samples": [27663, 24606, 25279, 24427, 24197, 23256, 22612, 22756, 22613, 25277]
+        },
+        "stencil-standalone": {
+          "n": 10,
+          "median": 16304,
+          "min": 14455,
+          "max": 17848,
+          "samples": [17848, 16293, 16426, 16555, 16471, 14975, 14538, 14455, 14788, 16315]
         },
         "stencilrs": {
           "n": 10,
-          "median": 2407,
-          "min": 2335,
-          "max": 3725,
-          "samples": [3725, 2748, 2740, 2397, 2335, 2388, 2379, 2364, 2417, 2765]
+          "median": 2832.5,
+          "min": 2492,
+          "max": 3287,
+          "samples": [3287, 2830, 2861, 2799, 2892, 2605, 2492, 2536, 2840, 2835]
+        },
+        "stencilrs+check": {
+          "n": 10,
+          "median": 5273,
+          "min": 4691,
+          "max": 7218,
+          "samples": [7218, 5208, 5271, 5244, 5283, 5275, 4700, 4691, 5328, 5292]
         }
       }
     },
@@ -75,17 +91,87 @@
       "rows": {
         "stencil4": {
           "n": 10,
-          "median": 688,
-          "min": 658,
-          "max": 870,
-          "samples": [870, 796, 777, 669, 661, 687, 723, 689, 658, 676]
+          "median": 841,
+          "min": 701,
+          "max": 877,
+          "samples": [750, 862, 849, 877, 835, 701, 748, 849, 725, 847]
         },
         "stencil": {
           "n": 10,
-          "median": 639.5,
-          "min": 627,
-          "max": 882,
-          "samples": [882, 735, 771, 630, 639, 631, 634, 640, 627, 686]
+          "median": 793,
+          "min": 659,
+          "max": 1053,
+          "samples": [1053, 819, 802, 804, 805, 718, 659, 682, 661, 784]
+        },
+        "stencil-standalone": {
+          "n": 10,
+          "median": 812,
+          "min": 677,
+          "max": 866,
+          "samples": [866, 855, 808, 829, 827, 677, 699, 687, 816, 788]
+        }
+      }
+    },
+    "coldBuildCheckVite": {
+      "title": "stencilrs+check: of which the vite build (with components.d.ts)",
+      "unit": "ms",
+      "what": "the vite half of the run, measured while the type check ran beside its last part",
+      "rows": {
+        "stencilrs+check": {
+          "n": 10,
+          "median": 4571.5,
+          "min": 4102,
+          "max": 5999,
+          "samples": [5999, 4485, 4572, 4545, 4579, 4572, 4103, 4102, 4616, 4571]
+        }
+      }
+    },
+    "coldBuildCheckTypecheck": {
+      "title": "stencilrs+check: of which tsgo --noEmit",
+      "unit": "ms",
+      "what": "the type-check half of the run, started once components.d.ts was written and measured while the vite build finished beside it",
+      "rows": {
+        "stencilrs+check": {
+          "n": 10,
+          "median": 588,
+          "min": 495,
+          "max": 1083,
+          "samples": [1083, 597, 587, 579, 582, 593, 502, 495, 589, 611]
+        }
+      }
+    },
+    "coldBuildCheckStart": {
+      "title": "stencilrs+check: when tsgo could start",
+      "unit": "ms",
+      "what": "time from the start of the build until stencilrs' own components.d.ts is written and tsgo starts; the check cannot begin earlier because it reads that file",
+      "rows": {
+        "stencilrs+check": {
+          "n": 10,
+          "median": 4484.5,
+          "min": 4020,
+          "max": 5914,
+          "samples": [5914, 4395, 4490, 4462, 4491, 4486, 4028, 4020, 4534, 4483]
+        }
+      }
+    },
+    "typecheck": {
+      "title": "Type check alone: tsgo and tsc --noEmit of migrated/",
+      "unit": "ms",
+      "what": "each on its own, nothing else running, --skipLibCheck, as the stencilrs+check row runs it (against the components.d.ts Stencil wrote, as Ionic ships it). Rows: tsgo, tsc",
+      "rows": {
+        "tsgo": {
+          "n": 10,
+          "median": 560.5,
+          "min": 486,
+          "max": 607,
+          "samples": [607, 578, 569, 562, 559, 534, 486, 499, 565, 552]
+        },
+        "tsc": {
+          "n": 10,
+          "median": 3950,
+          "min": 3290,
+          "max": 4165,
+          "samples": [4165, 3980, 3949, 3934, 3951, 3290, 3335, 3319, 3984, 4050]
         }
       }
     },
@@ -96,24 +182,38 @@
       "rows": {
         "stencil4": {
           "n": 10,
-          "median": 2994,
-          "min": 2792,
-          "max": 8346,
-          "samples": [3162, 3018, 2792, 3128, 2997, 8346, 2991, 2877, 2863, 2880]
+          "median": 3048.5,
+          "min": 2941,
+          "max": 3376,
+          "samples": [2941, 3081, 3311, 3158, 3376, 2983, 3294, 2952, 2950, 3016]
         },
         "stencil": {
           "n": 10,
-          "median": 2655,
-          "min": 2404,
-          "max": 8061,
-          "samples": [2727, 2664, 2653, 2654, 2638, 2404, 8061, 2753, 2631, 2656]
+          "median": 2661,
+          "min": 2614,
+          "max": 2719,
+          "samples": [2676, 2660, 2668, 2649, 2719, 2692, 2614, 2662, 2660, 2656]
+        },
+        "stencil-standalone": {
+          "n": 10,
+          "median": 2193.5,
+          "min": 2155,
+          "max": 2236,
+          "samples": [2236, 2189, 2198, 2155, 2220, 2188, 2222, 2187, 2172, 2201]
         },
         "stencilrs": {
           "n": 10,
-          "median": 510.5,
-          "min": 416,
-          "max": 543,
-          "samples": [519, 505, 495, 542, 430, 516, 460, 416, 535, 543]
+          "median": 530,
+          "min": 481,
+          "max": 613,
+          "samples": [535, 554, 499, 568, 525, 613, 544, 523, 508, 481]
+        },
+        "stencilrs+check": {
+          "n": 10,
+          "median": 845.5,
+          "min": 514,
+          "max": 898,
+          "samples": [810, 847, 848, 862, 898, 514, 515, 578, 844, 865]
         }
       }
     },
@@ -124,24 +224,38 @@
       "rows": {
         "stencil4": {
           "n": 10,
-          "median": 22912,
-          "min": 21773,
-          "max": 24040,
-          "samples": [21790, 23446, 22601, 21773, 21797, 23613, 23011, 24040, 23261, 22813]
+          "median": 29176.5,
+          "min": 27353,
+          "max": 35960,
+          "samples": [29376, 29133, 29220, 27353, 27606, 27536, 29078, 29223, 30528, 35960]
         },
         "stencil": {
           "n": 10,
-          "median": 21030.5,
-          "min": 20551,
-          "max": 21787,
-          "samples": [21574, 21521, 20767, 20551, 20983, 21011, 21674, 21787, 20879, 21050]
+          "median": 24359,
+          "min": 22361,
+          "max": 30493,
+          "samples": [24333, 24537, 22524, 22527, 22430, 22361, 24999, 24385, 27277, 30493]
+        },
+        "stencil-standalone": {
+          "n": 10,
+          "median": 16159,
+          "min": 14433,
+          "max": 19128,
+          "samples": [16795, 16143, 14571, 14433, 15071, 14799, 16190, 16175, 18186, 19128]
         },
         "stencilrs": {
           "n": 10,
-          "median": 1699.5,
-          "min": 1639,
-          "max": 1868,
-          "samples": [1732, 1685, 1699, 1687, 1857, 1639, 1739, 1868, 1698, 1700]
+          "median": 1577.5,
+          "min": 1343,
+          "max": 1770,
+          "samples": [1574, 1581, 1375, 1343, 1380, 1584, 1567, 1593, 1734, 1770]
+        },
+        "stencilrs+check": {
+          "n": 10,
+          "median": 3918,
+          "min": 3514,
+          "max": 4756,
+          "samples": [3941, 3936, 3596, 3522, 3514, 3929, 3880, 3907, 4210, 4756]
         }
       }
     },
@@ -152,24 +266,24 @@
       "rows": {
         "stencil4": {
           "n": 10,
-          "median": 13011,
-          "min": 12379,
-          "max": 14128,
-          "samples": [13296, 14128, 13145, 12915, 13107, 12763, 12764, 12379, 12703, 13388]
+          "median": 21686,
+          "min": 18852,
+          "max": 22666,
+          "samples": [22666, 22486, 18852, 20143, 20047, 20749, 22168, 22229, 22205, 21204]
         },
         "stencil": {
           "n": 10,
-          "median": 10259.5,
-          "min": 9855,
-          "max": 10715,
-          "samples": [9855, 10595, 10715, 10454, 10042, 10040, 10624, 10065, 9953, 10601]
+          "median": 15822,
+          "min": 14029,
+          "max": 18428,
+          "samples": [18428, 16212, 15903, 16610, 14029, 14240, 15883, 15761, 15691, 15136]
         },
         "stencilrs": {
           "n": 10,
-          "median": 1498,
-          "min": 1159,
-          "max": 1802,
-          "samples": [1745, 1159, 1284, 1168, 1712, 1722, 1267, 1208, 1802, 1793]
+          "median": 1438,
+          "min": 1329,
+          "max": 1647,
+          "samples": [1496, 1496, 1435, 1647, 1431, 1358, 1329, 1548, 1441, 1393]
         }
       }
     },
@@ -180,24 +294,24 @@
       "rows": {
         "stencil4": {
           "n": 10,
-          "median": 13052,
-          "min": 12421,
-          "max": 14173,
-          "samples": [13335, 14173, 13189, 12956, 13148, 12797, 12803, 12421, 12737, 13414]
+          "median": 21714.5,
+          "min": 18878,
+          "max": 22691,
+          "samples": [22691, 22531, 18878, 20173, 20077, 20779, 22193, 22259, 22244, 21236]
         },
         "stencil": {
           "n": 10,
-          "median": 10268.5,
-          "min": 9876,
-          "max": 10718,
-          "samples": [9876, 10609, 10718, 10458, 10063, 10062, 10628, 10079, 9965, 10614]
+          "median": 15835,
+          "min": 14059,
+          "max": 18457,
+          "samples": [18457, 16237, 15931, 16629, 14059, 14244, 15889, 15781, 15697, 15154]
         },
         "stencilrs": {
           "n": 10,
-          "median": 1962.5,
-          "min": 1898,
-          "max": 2187,
-          "samples": [1898, 1929, 2187, 1968, 1910, 1919, 2030, 1991, 1960, 1965]
+          "median": 1697.5,
+          "min": 1547,
+          "max": 1929,
+          "samples": [1745, 1749, 1657, 1929, 1663, 1575, 1547, 1785, 1732, 1618]
         }
       }
     },
@@ -215,10 +329,10 @@
         },
         "stencil": {
           "n": 10,
-          "median": 9,
+          "median": 7,
           "min": 1,
-          "max": 9,
-          "samples": [9, 9, 1, 1, 9, 9, 1, 9, 9, 9]
+          "max": 8,
+          "samples": [7, 7, 7, 7, 7, 1, 1, 8, 1, 7]
         },
         "stencilrs": {
           "n": 10,
@@ -236,24 +350,24 @@
       "rows": {
         "stencil4": {
           "n": 10,
-          "median": 2545.5,
-          "min": 2430,
-          "max": 7965,
-          "samples": [2450, 2534, 2775, 7965, 2430, 2550, 2437, 2553, 2574, 2541]
+          "median": 2601.5,
+          "min": 2558,
+          "max": 2711,
+          "samples": [2711, 2584, 2578, 2682, 2559, 2558, 2584, 2657, 2644, 2619]
         },
         "stencil": {
           "n": 10,
-          "median": 2331,
-          "min": 2283,
-          "max": 2519,
-          "samples": [2323, 2519, 2306, 2378, 2311, 2374, 2283, 2327, 2335, 2396]
+          "median": 2345,
+          "min": 2335,
+          "max": 2379,
+          "samples": [2340, 2365, 2379, 2340, 2335, 2359, 2344, 2339, 2346, 2360]
         },
         "stencilrs": {
           "n": 10,
-          "median": 276,
-          "min": 263,
-          "max": 290,
-          "samples": [270, 287, 290, 289, 273, 263, 279, 289, 270, 269]
+          "median": 260.5,
+          "min": 254,
+          "max": 268,
+          "samples": [265, 268, 265, 265, 265, 256, 256, 256, 254, 256]
         }
       }
     },
@@ -264,24 +378,24 @@
       "rows": {
         "stencil4": {
           "n": 10,
-          "median": 2813.5,
-          "min": 2651,
-          "max": 3010,
-          "samples": [2797, 2857, 3010, 2709, 2830, 2651, 2909, 2752, 2914, 2789]
+          "median": 4897,
+          "min": 4174,
+          "max": 5153,
+          "samples": [5153, 5067, 4709, 5093, 4174, 4987, 4973, 4821, 4587, 4773]
         },
         "stencil": {
           "n": 10,
-          "median": 519,
-          "min": 492,
-          "max": 675,
-          "samples": [492, 528, 509, 537, 501, 494, 675, 566, 517, 521]
+          "median": 877.5,
+          "min": 825,
+          "max": 927,
+          "samples": [927, 884, 877, 896, 867, 854, 843, 916, 878, 825]
         },
         "stencilrs": {
           "n": 10,
-          "median": 255,
-          "min": 247,
-          "max": 264,
-          "samples": [257, 248, 255, 263, 258, 247, 250, 252, 264, 255]
+          "median": 412,
+          "min": 371,
+          "max": 459,
+          "samples": [430, 372, 399, 421, 371, 408, 416, 459, 420, 402]
         }
       }
     },
@@ -292,24 +406,24 @@
       "rows": {
         "stencil4": {
           "n": 10,
-          "median": 2670,
-          "min": 2520,
-          "max": 2780,
-          "samples": [2670, 2720, 2700, 2570, 2700, 2520, 2780, 2610, 2570, 2670]
+          "median": 4690,
+          "min": 3850,
+          "max": 4910,
+          "samples": [4910, 4830, 4390, 4820, 3850, 4760, 4750, 4630, 4350, 4500]
         },
         "stencil": {
           "n": 10,
-          "median": 490.5,
-          "min": 464,
-          "max": 645,
-          "samples": [464, 500, 479, 509, 473, 466, 645, 528, 488, 493]
+          "median": 818.5,
+          "min": 770,
+          "max": 865,
+          "samples": [865, 819, 818, 839, 807, 794, 782, 862, 820, 770]
         },
         "stencilrs": {
           "n": 10,
-          "median": 250.5,
-          "min": 244,
-          "max": 260,
-          "samples": [252, 245, 251, 259, 252, 244, 246, 247, 260, 250]
+          "median": 407.5,
+          "min": 367,
+          "max": 453,
+          "samples": [424, 368, 394, 415, 367, 403, 412, 453, 415, 396]
         }
       }
     },
@@ -320,10 +434,10 @@
       "rows": {
         "stencilrs": {
           "n": 10,
-          "median": 65,
-          "min": 62,
-          "max": 70,
-          "samples": [65, 67, 65, 65, 63, 65, 70, 68, 62, 64]
+          "median": 52,
+          "min": 49,
+          "max": 56,
+          "samples": [51, 53, 50, 56, 51, 52, 52, 49, 52, 52]
         }
       }
     },
@@ -333,30 +447,30 @@
       "what": "first pass over every @Component file in a fresh process (stencilrs transpile, Stencil transpileSync), source maps on",
       "corpus": {
         "stencil4": { "files": 95, "kib": 1044, "compilerVersion": "4.45.4", "errorDiagnostics": 0, "outKib": 1133 },
-        "stencil": { "files": 95, "kib": 1046, "compilerVersion": "5.0.0-beta.25", "errorDiagnostics": 34, "outKib": 1120 },
-        "stencilrs": { "files": 95, "kib": 1046, "compilerVersion": "0.0.0-development", "errorDiagnostics": 40, "outKib": 825 }
+        "stencil": { "files": 95, "kib": 1046, "compilerVersion": "5.0.0-rc.19", "errorDiagnostics": 1, "outKib": 1120 },
+        "stencilrs": { "files": 95, "kib": 1046, "compilerVersion": "0.0.0-development", "errorDiagnostics": 7, "outKib": 825 }
       },
       "rows": {
         "stencil4": {
           "n": 10,
-          "median": 2078,
-          "min": 1998,
-          "max": 2465,
-          "samples": [2016, 2215, 2465, 2085, 2405, 1998, 2039, 2071, 2011, 2402]
+          "median": 2975.5,
+          "min": 2648,
+          "max": 3137,
+          "samples": [2981, 2970, 3060, 2963, 3010, 3062, 3137, 2859, 2737, 2648]
         },
         "stencil": {
           "n": 10,
-          "median": 2375,
-          "min": 2288,
-          "max": 3147,
-          "samples": [2288, 3147, 2419, 2343, 2346, 2315, 2447, 2425, 2338, 2404]
+          "median": 3149,
+          "min": 2684,
+          "max": 3490,
+          "samples": [3156, 3240, 3142, 3194, 3202, 3490, 3011, 2684, 2869, 2810]
         },
         "stencilrs": {
           "n": 10,
-          "median": 53,
-          "min": 52,
-          "max": 70,
-          "samples": [53, 61, 53, 56, 53, 53, 52, 53, 53, 70]
+          "median": 67,
+          "min": 55,
+          "max": 84,
+          "samples": [64, 67, 84, 70, 68, 74, 67, 56, 58, 55]
         }
       }
     },
@@ -367,24 +481,24 @@
       "rows": {
         "stencil4": {
           "n": 10,
-          "median": 1446.5,
-          "min": 1405,
-          "max": 2085,
-          "samples": [1465, 2085, 1405, 1459, 1433, 1424, 1504, 1434, 1407, 1535]
+          "median": 2100.5,
+          "min": 1786,
+          "max": 2410,
+          "samples": [2091, 2284, 2079, 2177, 2110, 2361, 2410, 1842, 1837, 1786]
         },
         "stencil": {
           "n": 10,
-          "median": 1786,
-          "min": 1687,
-          "max": 2296,
-          "samples": [1708, 2296, 1791, 1884, 1687, 1704, 1819, 1781, 1703, 1874]
+          "median": 2262,
+          "min": 1873,
+          "max": 2389,
+          "samples": [2341, 2389, 2269, 2255, 2292, 2367, 2043, 1891, 1927, 1873]
         },
         "stencilrs": {
           "n": 10,
-          "median": 50.5,
-          "min": 49,
-          "max": 59,
-          "samples": [49, 59, 51, 53, 49, 49, 49, 51, 50, 58]
+          "median": 63.5,
+          "min": 51,
+          "max": 74,
+          "samples": [65, 66, 69, 64, 61, 74, 63, 52, 51, 51]
         }
       }
     }
@@ -393,7 +507,7 @@
     "stencil4": {
       "files": 2691,
       "rawBytes": 14439017,
-      "gzipBytes": 3717456,
+      "gzipBytes": 3717457,
       "js": {
         "rawBytes": 9740882,
         "gzipBytes": 2291117
@@ -404,33 +518,50 @@
       },
       "other": {
         "rawBytes": 3155424,
-        "gzipBytes": 1156099
+        "gzipBytes": 1156100
       }
     },
     "stencil": {
-      "files": 508,
-      "rawBytes": 5605370,
-      "gzipBytes": 1239347,
+      "files": 519,
+      "rawBytes": 5584391,
+      "gzipBytes": 1236420,
       "js": {
-        "rawBytes": 4164947,
-        "gzipBytes": 1077495
+        "rawBytes": 4137812,
+        "gzipBytes": 1073302
       },
       "css": {
         "rawBytes": 166801,
         "gzipBytes": 28608
       },
       "other": {
-        "rawBytes": 1273622,
-        "gzipBytes": 133244
+        "rawBytes": 1279778,
+        "gzipBytes": 134510
+      }
+    },
+    "stencil-standalone": {
+      "files": 301,
+      "rawBytes": 1315268,
+      "gzipBytes": 360538,
+      "js": {
+        "rawBytes": 1098843,
+        "gzipBytes": 304477
+      },
+      "css": {
+        "rawBytes": 166801,
+        "gzipBytes": 28608
+      },
+      "other": {
+        "rawBytes": 49624,
+        "gzipBytes": 27453
       }
     },
     "stencilrs": {
-      "files": 42,
-      "rawBytes": 1408723,
-      "gzipBytes": 284490,
+      "files": 41,
+      "rawBytes": 1357178,
+      "gzipBytes": 270103,
       "js": {
-        "rawBytes": 1241922,
-        "gzipBytes": 255882
+        "rawBytes": 1190377,
+        "gzipBytes": 241495
       },
       "css": {
         "rawBytes": 166801,
@@ -439,6 +570,23 @@
       "other": {
         "rawBytes": 0,
         "gzipBytes": 0
+      }
+    },
+    "stencilrs+check": {
+      "files": 42,
+      "rawBytes": 2014608,
+      "gzipBytes": 365536,
+      "js": {
+        "rawBytes": 1190377,
+        "gzipBytes": 241495
+      },
+      "css": {
+        "rawBytes": 166801,
+        "gzipBytes": 28608
+      },
+      "other": {
+        "rawBytes": 657430,
+        "gzipBytes": 95433
       }
     }
   },

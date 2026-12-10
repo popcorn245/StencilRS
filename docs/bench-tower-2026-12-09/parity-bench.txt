@@ -1,0 +1,9 @@
+228 files, 1140 KiB · stencil 5.0.0-rc.19 (typescript 6.0.3) · 10 rounds
+
+compiler                      cold    median      best    per file
+stencil (source maps)    2702.1 ms 2058.9 ms 1935.3 ms     9030 µs
+stencil (no maps)        1879.0 ms 1798.2 ms 1746.2 ms     7887 µs
+stencilrs (source maps)    96.4 ms   88.4 ms   86.6 ms      388 µs
+stencilrs (no maps)        72.8 ms   78.6 ms   73.3 ms      345 µs
+
+stencilrs is 23.3× faster than stencil with source maps, 22.9× without (median, warm).

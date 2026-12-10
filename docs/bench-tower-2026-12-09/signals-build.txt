@@ -1,0 +1,1 @@
+[33mFound the module "J:/apps/@popcorn245/stencilrs-bench/runtime.js" cycle loading at @popcorn245/stencilrs plugin, it maybe blocking fetching modules.[39m
