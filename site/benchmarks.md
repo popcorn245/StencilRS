@@ -197,7 +197,7 @@ rows above compare it with Stencil):
   ui-kit's Vitest suite, Stencil's compiler took over 10 s to compile all 136 components for a single
   spec file's first test; stencilrs does it in a fraction of a second.
 - **Production builds** spend time on more than compiling (bundling, CSS, minifying), so the speedup
-  is smaller: ~3× through Vite. Inside a full `stencil build` it is ~1.1×, because Stencil's
+  is smaller: ~6× through Vite. Inside a full `stencil build` it is ~1.1×, because Stencil's
   type-checked TypeScript pass, CSS and bundling remain Stencil's.
 - stencilrs is single-threaded here; Vite calls it per file, so it parallelises with Vite's own work.
 
@@ -358,7 +358,7 @@ The compiler is rarely the long pole; what is left is file system work and bundl
   relinking and writing the bundle. Minifying it costs about 10 ms. The Vite dev server only transforms the module that was requested,
   in about {{ format('ms', ionic.metrics.editDevTransform.rows.stencilrs.median) }}.
 - **A cold build is mostly Sass.** `sass` is JavaScript and single-threaded here, and a cold build compiles every stylesheet, so the
-  compile of 95 files (about 53 ms, see the per-file table) and the bundling are the smaller part. This is why the whole build is about 8x faster than
+  compile of 95 files (about 34 ms, see the per-file table) and the bundling are the smaller part. This is why the whole build is about 17x faster than
   `stencil build`, not as many times faster as the compile step alone.
 - **Warm builds do not help any row.** Stencil v5's `.stencil` cache saves nothing measurable on a rebuild in a fresh process
   (its warm median is not below the cold one), and Vite keeps nothing between processes. Only watch mode and the dev server are incremental.

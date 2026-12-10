@@ -1,12 +1,12 @@
 {
-  "date": "2026-12-09",
-  "machine": "Intel Core i9-10850K (10 cores / 20 threads), 64 GB, Windows 11 Pro, Node 26.12.1",
+  "date": "2026-12-10",
+  "machine": "popcorn-ai WSL2: NVIDIA RTX Spark N1X (20 cores, arm64), 11 GiB given to WSL2, Ubuntu 26.04.1 on WSL2 (kernel 6.18.58.1), Node 26.12.1",
   "versions": {
-    "stencil": "5.0.0-rc.19",
+    "stencil": "5.0.0-rc.21",
     "typescript": "6.0.3",
     "vite": "8.4.0",
     "oxc": "0.154",
-    "rust": "1.99"
+    "rust": "1.100"
   },
   "transpile": {
     "what": "Compile each file to its customelement module, one process, single-threaded (parity/bench.mjs, 10 rounds; one run)",
@@ -15,30 +15,30 @@
     "rows": [
       {
         "compiler": "Stencil v5 transpileSync (source maps, as @stencil/unplugin runs it)",
-        "coldMs": 2702,
-        "medianMs": 2059,
-        "perFileUs": 9030
+        "coldMs": 1791,
+        "medianMs": 1056,
+        "perFileUs": 4630
       },
       {
         "compiler": "Stencil v5 transpileSync (no source maps)",
-        "coldMs": 1879,
-        "medianMs": 1798,
-        "perFileUs": 7887
+        "coldMs": 964,
+        "medianMs": 953,
+        "perFileUs": 4181
       },
       {
         "compiler": "stencilrs transpile (source maps, the default)",
-        "coldMs": 96,
-        "medianMs": 88,
-        "perFileUs": 388
+        "coldMs": 54,
+        "medianMs": 52,
+        "perFileUs": 228
       },
       {
         "compiler": "stencilrs transpile (no source maps)",
-        "coldMs": 73,
-        "medianMs": 79,
-        "perFileUs": 345
+        "coldMs": 40,
+        "medianMs": 39,
+        "perFileUs": 172
       }
     ],
-    "speedup": "23× with source maps, 23× without"
+    "speedup": "20× with source maps, 24× without"
   },
   "viteBuild": {
     "what": "Production vite build of all 137 ui-kit components as one library (examples/ui-kit/bench-build.mjs, 5 rounds; one run)",
@@ -46,19 +46,19 @@
     "rows": [
       {
         "compiler": "Stencil v5 (@stencil/unplugin)",
-        "firstMs": 2701,
-        "warmMedianMs": 2425
+        "firstMs": 1678,
+        "warmMedianMs": 1311
       },
       {
         "compiler": "stencilrs (@popcorn245/stencilrs/vite)",
-        "firstMs": 745,
-        "warmMedianMs": 517
+        "firstMs": 318,
+        "warmMedianMs": 208
       }
     ],
-    "speedup": "4.7× warm, 3.6× first build"
+    "speedup": "6.3× warm, 5.3× first build"
   },
   "stencilBuild": {
-    "what": "Full `stencil build` of the ui-kit (type-check, loader-bundle, standalone, www, docs-json), 5 runs, medians",
+    "what": "Full `stencil build` of the ui-kit (type-check, loader-bundle, standalone, www, docs-json), 5 runs, medians (from the earlier Windows reference run with Stencil v5 rc.19; not rerun on this machine)",
     "ms": 12810,
     "rows": [
       {
@@ -85,115 +85,117 @@
     }
   },
   "coldBuild": {
-    "date": "2026-12-09",
+    "date": "2026-12-10",
     "preview": false,
-    "machine": "Intel Core i9-10850K CPU @ 3.60GHz, 20 logical cores, 64 GB, Windows_NT 10.0.26120 (win32-x64), Node 26.12.1",
+    "machine": "popcorn-ai WSL2: NVIDIA RTX Spark N1X (20 cores, arm64), 11 GiB given to WSL2, Ubuntu 26.04.1 on WSL2 (kernel 6.18.58.1), Node 26.12.1",
     "loadavgAtStart": [
-      0,
-      0,
-      0
+      1.33,
+      0.51,
+      0.19
     ],
     "what": "Fresh-process production vite build of all 137 ui-kit components as one library, including loading Vite and the compiler (examples/ui-kit/bench-cold.mjs, 10 runs, alternating, Vite cache and stencilrs Sass disk cache cleared each run; median, min-max)",
     "runs": 10,
     "rows": [
       {
         "compiler": "stencilrs (@popcorn245/stencilrs/vite)",
-        "wallMedianMs": 1096,
-        "buildEndMedianMs": 1063,
+        "wallMedianMs": 761,
+        "buildEndMedianMs": 483,
         "wallSpreadMs": [
-          1076,
-          1126
+          474,
+          1306
         ],
         "wallRunsMs": [
-          1126,
-          1090,
-          1099,
-          1093,
-          1092,
-          1076,
-          1098,
-          1097,
-          1080,
-          1096
+          540,
+          717,
+          983,
+          1163,
+          496,
+          1306,
+          761,
+          474,
+          490,
+          828
         ]
       },
       {
         "compiler": "Stencil v5 (@stencil/unplugin)",
-        "wallMedianMs": 3510,
-        "buildEndMedianMs": 3470,
+        "wallMedianMs": 2424,
+        "buildEndMedianMs": 2069,
         "wallSpreadMs": [
-          3446,
-          3670
+          2071,
+          2704
         ],
         "wallRunsMs": [
-          3621,
-          3446,
-          3546,
-          3455,
-          3481,
-          3457,
-          3510,
-          3478,
-          3542,
-          3670
+          2254,
+          2313,
+          2704,
+          2215,
+          2485,
+          2270,
+          2643,
+          2585,
+          2424,
+          2071
         ]
       }
     ],
-    "speedup": "3.2× wall, 3.3× to build end"
+    "speedup": "3.2× wall, 4.3× to build end",
+    "note": "WSL2 process exit adds 15–800 ms to stencilrs wall times here, so build end is the steadier number"
   },
   "coldDev": {
-    "date": "2026-12-09",
+    "date": "2026-12-10",
     "preview": false,
-    "machine": "Intel Core i9-10850K CPU @ 3.60GHz, 20 logical cores, 64 GB, Windows_NT 10.0.26120 (win32-x64), Node 26.12.1",
+    "machine": "popcorn-ai WSL2: NVIDIA RTX Spark N1X (20 cores, arm64), 11 GiB given to WSL2, Ubuntu 26.04.1 on WSL2 (kernel 6.18.58.1), Node 26.12.1",
     "loadavgAtStart": [
-      0,
-      0,
-      0
+      1.33,
+      0.51,
+      0.19
     ],
     "what": "Fresh-process Vite dev server on the ui-kit: time from spawning node to the first 200 for a component module, including loading Vite and the compiler (examples/ui-kit/bench-cold.mjs, 10 runs, alternating, Vite cache and stencilrs Sass disk cache cleared each run; median, min-max)",
     "runs": 10,
     "rows": [
       {
         "compiler": "stencilrs (@popcorn245/stencilrs/vite)",
-        "firstResponseMedianMs": 438,
+        "firstResponseMedianMs": 228,
         "firstResponseSpreadMs": [
-          424,
-          472
+          216,
+          249
         ],
         "firstResponseRunsMs": [
-          424,
-          444,
-          472,
-          439,
-          438,
-          441,
-          425,
-          427,
-          435,
-          430
+          218,
+          218,
+          217,
+          216,
+          224,
+          233,
+          228,
+          238,
+          249,
+          233
         ]
       },
       {
         "compiler": "Stencil v5 (@stencil/unplugin)",
-        "firstResponseMedianMs": 1223,
+        "firstResponseMedianMs": 493,
         "firstResponseSpreadMs": [
-          1120,
-          1301
+          470,
+          509
         ],
         "firstResponseRunsMs": [
-          1213,
-          1215,
-          1292,
-          1301,
-          1287,
-          1253,
-          1220,
-          1120,
-          1223,
-          1198
+          498,
+          470,
+          493,
+          503,
+          482,
+          482,
+          475,
+          492,
+          505,
+          509
         ]
       }
     ],
-    "speedup": "2.8×"
+    "speedup": "2.2×",
+    "note": "WSL2 process exit adds 15–800 ms to stencilrs wall times here, so build end is the steadier number"
   }
 }
