@@ -193,6 +193,47 @@ test('string renderer: compactIds is byte-identical to happy-dom, and only chang
   assert.ok(n > 10, `only ${n} pages rendered`);
 });
 
+test("compactIds 'auto' (the default): a fragment is 'lists'; a complete document is bare ids through the hybrid renderer (happy-dom renders it; runtime-ssr.test.js covers that renderer alone)", async () => {
+  const doc = (body) => `<!doctype html><html><head></head><body>${body}</body></html>`;
+  const norm = (h) => h.replace(/\d+/g, '#');
+  const seen = [];
+  // Its own copy of the happy-dom bundle: a bundle's components are defined in the window of the first renderer that loads it.
+  const fresh = writeBundle(RUNTIME_URL);
+  const hy = await createRenderer(({ renderer }) => (renderer === 'string' ? strBundle : fresh).load(), { renderer: 'string', lazyDefine: null, onFallback: (reason) => seen.push(reason) });
+  let n = 0;
+  for (const [i, [, html, opts, reason]] of PAGES.entries()) {
+    if (reason || opts?.resumable === false) continue;
+    // A fragment: the same as 'lists' (and as the explicit 'auto'), in the string renderer and through the hybrid one.
+    const lists = await strRender(html, { ...opts, compactIds: 'lists' });
+    assert.equal(norm(await strRender(html, opts)), norm(lists));
+    assert.equal(norm(await strRender(html, { ...opts, compactIds: 'auto' })), norm(lists));
+    assert.equal(norm(strRender.sync(html, opts)), norm(lists));
+    assert.equal(norm(await hy(html, opts)), norm(lists));
+    // A complete document: the same as `true` for the markup inside it (the string renderer hands a document to happy-dom).
+    const bare = oracle[PAGES.length + i]; // happy-dom with compactIds: true
+    await assert.rejects(strRender(doc(html), opts), { name: 'Fallback' });
+    assert.equal(norm(await hy(doc(html), opts)), norm(bare), html.slice(0, 80) + JSON.stringify(opts));
+    // Explicit values win over the document.
+    assert.equal(norm(await hy(doc(html), { ...opts, compactIds: 'lists' })), norm(lists));
+    assert.equal(norm(await hy(doc(html), { ...opts, compactIds: false })), norm(await strRender(html, { ...opts, compactIds: false })));
+    assert.equal(norm(await hy(doc(html), { ...opts, compactIds: 'auto' })), norm(bare));
+    n++;
+    if (n === 12) break;
+  }
+  assert.equal(n, 12);
+  assert.equal(seen.length, 4 * n, 'each document fell back to happy-dom');
+  // A renderer-wide setting is the default for a render; the string renderer with 'lists' or false keeps it for any markup.
+  const sLists = await createStringRenderer(strBundle.load, { lazyDefine: null, compactIds: 'lists' });
+  assert.equal(await sLists('<x-click></x-click>'), await strRender('<x-click></x-click>', { compactIds: 'lists' }));
+  assert.equal(await sLists('<x-click></x-click>', { compactIds: true }), await strRender('<x-click></x-click>', { compactIds: true }));
+  // A document is bare ids with its state as an array; its fragment is not.
+  const page = '<x-click></x-click><x-click></x-click>';
+  assert.match(await hy(doc(page)), /<x-click[^>]* s-rs[ >]/);
+  assert.match(await hy(doc(page)), /<script type="rs\/state"[^>]*>\[0,/);
+  assert.match(await hy(page), /<x-click[^>]* s-rs="1"/);
+  assert.match(await hy(page), /<script type="rs\/state"[^>]*>\{/);
+});
+
 test('string renderer: lazyDefine writes ld/lt (byte-identical to happy-dom: see the fixture pages), null leaves the eager output alone, and warns once about :defined', async () => {
   const page = '<style>x-click:not(:defined){visibility:hidden}</style><x-click></x-click>';
   const plain = await strRender(page);

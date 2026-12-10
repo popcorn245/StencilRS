@@ -76,6 +76,7 @@
     "islands-manifest.js",
     "express-stream.js",
     "nonce.js",
+    "compact-ids.js",
     "express-worker.js",
     "vite.js",
     "vite-css.js",
