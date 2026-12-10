@@ -222,3 +222,17 @@ export class CmpA {
   assert.match(members, /"other": \[\d+, "x-y"\]/);
   assert.match(members, /"Upper": \[\d+, "upper"\]/);
 });
+
+test('a prop whose attribute SSR writes is an error in the ssr output only (validateSsrReservedAttributes)', () => {
+  const reserved = `import { Component, Prop, h } from '@stencil/core';
+@Component({ tag: 'cmp-r' })
+export class CmpR { @Prop() sEnd?: boolean; @Prop({ attribute: 'x' }) sId?: string; @Prop({ attribute: 'c-id' }) other?: string; render() { return <div />; } }`;
+  const o = { file: 'cmp-r.tsx', jsx: 'classic' };
+  const errors = (r) => r.diagnostics.filter((d) => d.level === 'error').map((d) => d.message);
+  assert.deepEqual(errors(transpile(reserved, o)), []);
+  assert.deepEqual(errors(transpile(reserved, { ...o, componentExport: 'lazy' })), []);
+  assert.deepEqual(errors(transpile(reserved, { ...o, componentExport: 'ssr' })), [
+    `The "sEnd" prop of <cmp-r> uses the attribute "s-end", which Stencil writes when it renders on the server. Rename the prop, or give it another attribute name: @Prop({ attribute: '...' }).`,
+    `The "other" prop of <cmp-r> uses the attribute "c-id", which Stencil writes when it renders on the server. Rename the prop, or give it another attribute name: @Prop({ attribute: '...' }).`,
+  ]);
+});

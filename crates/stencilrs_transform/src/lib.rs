@@ -126,6 +126,37 @@ pub fn analyze_with(
     }
 }
 
+/// Attributes server rendering writes on component hosts and the nodes they render
+/// (`SSR_ATTRIBUTES` in Stencil's `validate-reserved-attributes.ts`).
+const SSR_ATTRIBUTES: [&str; 5] = ["s-id", "c-id", "s-end", "s-sn", "s-mode"];
+
+/// Port of Stencil's `validateSsrReservedAttributes`: an error for each prop whose attribute (or,
+/// for a prop without one, its dash-cased name) is one server rendering writes.
+fn ssr_reserved_attributes(components: &[ComponentMeta]) -> Vec<Diagnostic> {
+    let mut out = Vec::new();
+    for cmp in components {
+        for prop in &cmp.properties {
+            let attribute = prop
+                .attribute
+                .clone()
+                .unwrap_or_else(|| analyze::to_dash_case(&prop.name));
+            if !SSR_ATTRIBUTES.contains(&attribute.as_str()) {
+                continue;
+            }
+            out.push(Diagnostic {
+                level: Level::Error,
+                message: format!(
+                    "The \"{}\" prop of <{}> uses the attribute \"{}\", which Stencil writes when it renders on the server. Rename the prop, or give it another attribute name: @Prop({{ attribute: '...' }}).",
+                    prop.name, cmp.tag_name, attribute
+                ),
+                start: 0,
+                end: 0,
+            });
+        }
+    }
+    out
+}
+
 /// Analyse one component module and generate its code: `customelement` by default.
 pub fn transpile(source: &str, opts: &TranspileOptions) -> TranspileResult {
     let allocator = Allocator::default();
@@ -141,6 +172,11 @@ pub fn transpile(source: &str, opts: &TranspileOptions) -> TranspileResult {
         opts.complex_types,
     );
     diagnostics.extend(analysis.diagnostics);
+    // Stencil reports this from its `ssr` output target (`validateSsrReservedAttributes`); the
+    // `ssr` shape is the one stencilrs generates for a project that server-renders.
+    if opts.component_export == ComponentExport::Ssr && !analysis.failed {
+        diagnostics.extend(ssr_reserved_attributes(&analysis.components));
+    }
     // When Stencil throws, `transpileSync` returns the source as it came in.
     let generated = if analysis.failed {
         Ok(codegen::Generated {
