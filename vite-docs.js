@@ -11,6 +11,9 @@ import { existsSync, readFileSync } from 'node:fs';
 import { basename, dirname, extname, isAbsolute, join, posix, relative, resolve } from 'node:path';
 
 import { analyze, transpile } from './index.js';
+import { compilerMetaOf, hasComponentDecorator, normalizePath, stencilMeta } from './vite-meta.js';
+
+export { compilerMetaOf, hasComponentDecorator, normalizePath, stencilMeta };
 
 const HTML_ELEMENT_METHODS = new Set([
   'attachInternals', 'blur', 'click', 'focus', 'hidePopover', 'showPopover', 'togglePopover', 'after', 'animate',
@@ -29,28 +32,6 @@ const HTML_ELEMENT_METHODS = new Set([
   'removeEventListener',]);
 
 // ---- Stencil's small utilities -------------------------------------------------------------------------------
-
-/** Stencil's `normalizePath`: forward slashes, `.` and `..` folded, a leading `./` kept on a relative path. */
-export const normalizePath = (path, relativize = true) => {
-  path = path.trim().replace(/\\/g, '/');
-  const root = /^(?:\/\/[^/]+\/|\/|[A-Za-z]:\/?)?/.exec(path)[0];
-  const out = [];
-  for (const part of path.slice(root.length).split('/')) {
-    if (!part || part === '.') continue;
-    if (part === '..') {
-      if (out.length && out[out.length - 1] !== '..') {
-        out.pop();
-        continue;
-      }
-      if (root) continue;
-    }
-    out.push(part);
-  }
-  const normalized = root + out.join('/');
-  if (normalized === '') return '.';
-  if (root === '' && out[0] && path.includes('/') && !out[0].startsWith('.') && !out[0].startsWith('@') && relativize) return `./${normalized}`;
-  return normalized;
-};
 
 const sortBy = (array, prop) =>
   array.slice().sort((a, b) => {
@@ -99,8 +80,6 @@ const addDocBlock = (str, docs, indentation = 0) => (docs ? [formatDocBlock(docs
 
 // ---- component metadata --------------------------------------------------------------------------------------
 
-const COMPONENT_DECORATOR_RE = /(@Component|@Prop|@State|@Event|@Method|@Watch|@Listen)\s*[(\s]/;
-export const hasComponentDecorator = (code) => COMPONENT_DECORATOR_RE.test(code);
 
 /** Stencil's `parseVirtualProp`, on the component's `@virtualProp` tags. */
 const virtualProperties = (docs) =>
@@ -112,24 +91,6 @@ const virtualProperties = (docs) =>
       return { type: m[1] == null ? 'any' : m[1].trim(), name: m[2].trim(), docs: m[3].trim() };
     })
     .filter(Boolean);
-
-/** The object literal `static get COMPILER_META()` returns (JSON strings, `undefined`, `null`, `true`, `false`, nesting). */
-export const compilerMetaOf = (code) => {
-  const at = code.indexOf('static get COMPILER_META()');
-  if (at < 0) return null;
-  const start = code.indexOf('return {', at) + 7;
-  let depth = 0;
-  let i = start;
-  do {
-    const ch = code[i++];
-    if (ch === '"') {
-      while (code[i] !== '"') i += code[i] === '\\' ? 2 : 1;
-      i++;
-    } else if (ch === '{') depth++;
-    else if (ch === '}') depth--;
-  } while (depth > 0);
-  return new Function(`return ${code.slice(start, i)}`)();
-};
 
 /**
  * The compiler metadata (Stencil's `ComponentCompilerMeta`, the part docs and types read) of the components of one
@@ -157,14 +118,6 @@ export function stencilrsMeta(file, source, { resolveImports = true, onUnported 
     metas.push(cmp);
   }
   return analysis.components.length === 1 ? metas : null;
-}
-
-/** The same metadata from Stencil's own compiler (`transpileSync`, as @stencil/unplugin reads it): loads TypeScript. */
-export async function stencilMeta(file, source) {
-  const { transpileSync } = await import('@stencil/core/compiler');
-  file = normalizePath(file, false);
-  const result = transpileSync(source, { file, componentExport: 'customelement' });
-  return (result.data ?? []).filter((c) => c.tagName).map((c) => ({ ...c, sourceFilePath: c.sourceFilePath ?? file }));
 }
 
 // ---- stylesheet docs (`parseStyleDocs`) ----------------------------------------------------------------------

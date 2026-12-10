@@ -21,7 +21,7 @@
   "type": "module",
   "main": "index.js",
   "engines": {
-    "node": ">=22"
+    "node": ">=22.12"
   },
   "scripts": {
     "build:native": "napi build --platform --release --package stencilrs_napi --manifest-path crates/stencilrs_napi/Cargo.toml --output-dir . --no-js --dts target/napi.d.ts",
@@ -80,8 +80,11 @@
     "express-worker.js",
     "vite.js",
     "vite-css.js",
+    "vite-css-store.js",
     "vite-types.js",
     "vite-docs.js",
+    "vite-meta.js",
+    "vite-filter.js",
     "vite-project.js",
     "vite-fold.js",
     "vite-intl.js",

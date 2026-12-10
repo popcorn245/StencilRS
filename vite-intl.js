@@ -1,7 +1,12 @@
 // `intlCache`: `new Intl.DateTimeFormat(locales, options)` and its siblings go through the shared cache in intl-cache.js. It runs after
 // TypeScript is stripped (a `post` plugin in vite.js), so the parser only sees JavaScript.
-import { parseAst } from 'vite';
-import MagicString from 'magic-string';
+import { createRequire } from 'node:module';
+
+// `vite` and `magic-string` are loaded on the first module that needs them, not when the plugin loads: importing `vite` from here
+// can resolve a second copy of Vite (the plugin's own node_modules, not the project's: ~75 ms), which the build never needs because
+// the plugin hands in the bundler's own parser (`this.parse`).
+const require = createRequire(import.meta.url);
+const defaultParse = (code, id) => require('vite').parseAst(code, { lang: 'js' }, id);
 
 export const INTL_CACHE_DEFAULT = true;
 
@@ -47,12 +52,13 @@ function bindsIntl(node, names = []) {
  * @param {string} code JavaScript
  * @param {string} id the module id (for the map)
  * @param {string} helperFile the module that exports `intl` (intl-cache.js)
+ * @param {(code: string) => object} [parse] JavaScript to ESTree: the bundler's (`this.parse`); Vite's `parseAst` when not given
  */
-export function rewriteIntl(code, id, helperFile) {
+export function rewriteIntl(code, id, helperFile, parse) {
   if (!code.includes('Intl') || code.includes(HELPER)) return null; // cheap exit: most modules never mention it
   let ast;
   try {
-    ast = parseAst(code, { lang: 'js' }, id);
+    ast = parse ? parse(code) : defaultParse(code, id);
   } catch {
     return null; // not ours to report: the bundler's own parse says what is wrong
   }
@@ -75,6 +81,7 @@ export function rewriteIntl(code, id, helperFile) {
   };
   walk(ast);
   if (shadowed || !hits.length) return null;
+  const MagicString = require('magic-string');
   const s = new MagicString(code);
   for (const node of hits) {
     s.overwrite(node.start, node.callee.object.end, HELPER); // `new Intl` -> `__rsIntl`, so `.X(args)` stays as it is
