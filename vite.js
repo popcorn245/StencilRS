@@ -81,7 +81,12 @@ const SCRIPT_RE = /\.[cm]?[jt]sx?$/;
 const SIDE_EFFECT_IMPORT_RE = /^[ \t]*import\s*(["'])([^"'\n]+)\1\s*;?[ \t]*$/gm;
 const RUNTIME_HOT_FILE = fileURLToPath(new URL('./runtime-hot.js', import.meta.url));
 // The runtime's own files: what a module imports from them is not a use of the runtime (`runtimeFeatures`).
-const OWN_RUNTIME_FILES = new Set([RUNTIME_FILE, RUNTIME_HOT_FILE, SIGNALS_FILE, ...['runtime-server.js', 'islands-client.js', 'lazy-client.js'].map((f) => fileURLToPath(new URL(`./${f}`, import.meta.url)))]);
+// Forward slashes: Vite's module ids use them on Windows too, and `fileURLToPath` gives backslashes there. A backslash entry never
+// matched, so the feature scan loaded runtime.js, whose own transform waits for that scan: a build that never ends on Windows.
+const slash = (p) => p.replaceAll('\\', '/');
+const OWN_RUNTIME_SET = new Set([RUNTIME_FILE, RUNTIME_HOT_FILE, SIGNALS_FILE, ...['runtime-server.js', 'islands-client.js', 'lazy-client.js'].map((f) => fileURLToPath(new URL(`./${f}`, import.meta.url)))].map(slash));
+const OWN_RUNTIME_FILES = { has: (file) => OWN_RUNTIME_SET.has(slash(file)) };
+const SIGNALS_FILE_SLASH = slash(SIGNALS_FILE);
 const SIGNALS_PEERS = new Set(['@stencil/core', 'signal-polyfill']);
 const shippedPolyfill = () => fileURLToPath(import.meta.resolve('signal-polyfill'));
 // Folders at the project root that `stencil build` writes build output and caches into (`www`, `dist`,
@@ -971,7 +976,7 @@ export function stencilrs(options = {}) {
         }
         // Hot reload: the module accepts itself; `define` moves the new class onto the registered one.
         // Dev only: the runtime's hot-reload half, which also turns on its hydration warnings.
-        return { code: isDev ? `import ${JSON.stringify(RUNTIME_HOT_FILE)};\n${fine.code}\nif (import.meta.hot) import.meta.hot.accept();\n` : fine.code, map: null };
+        return { code: isDev ? `import ${JSON.stringify(slash(RUNTIME_HOT_FILE))};\n${fine.code}\nif (import.meta.hot) import.meta.hot.accept();\n` : fine.code, map: null };
       }
       const result = await (foldActive ? foldScanner.compile(file, code, 'build') : transpileAsync(code, transpileOptionsOf(code, file)));
 
@@ -1019,7 +1024,7 @@ export function stencilrs(options = {}) {
         out += `\nexport { ${componentClassName} };`;
       }
       // `signals: true`: load signals.js once in the app even if no file imports it, so it hands the runtime its binder.
-      if (signals && !ssr) out += `\nimport ${JSON.stringify(SIGNALS_FILE)};`;
+      if (signals && !ssr) out += `\nimport ${JSON.stringify(SIGNALS_FILE_SLASH)};`;
       if (isDev && !ssr) out += hmrSnippet(tagName, componentClassName);
       const value = { code: out, map };
       if (result.diagnostics.length || !result.deps) memo.delete(memoKey);
@@ -1048,11 +1053,11 @@ export function stencilrs(options = {}) {
           if (/^@stencil\/core\//.test(id)) return this.resolve(id, join(root, 'noop.js'), { skipSelf: true });
         }
       }
-      if (runtime === 'stencilrs' && id === '@stencil/core' && !ssr && !specPage && importer) return RUNTIME_FILE;
-      if (importer === SIGNALS_FILE && SIGNALS_PEERS.has(id)) {
+      if (runtime === 'stencilrs' && id === '@stencil/core' && !ssr && !specPage && importer) return slash(RUNTIME_FILE);
+      if (importer && slash(importer) === SIGNALS_FILE_SLASH && SIGNALS_PEERS.has(id)) {
         if (!signals) this.error(SIGNALS_OFF);
         importer = join(root, 'index.js');
-        if (id === 'signal-polyfill') return (await this.resolve(id, importer, { skipSelf: true })) ?? shippedPolyfill();
+        if (id === 'signal-polyfill') return (await this.resolve(id, importer, { skipSelf: true })) ?? slash(shippedPolyfill());
         if (id !== '@stencil/core' || ssr) return this.resolve(id, importer, { skipSelf: true });
       }
       if (id === SIGNALS_ID && !signals) this.error(SIGNALS_OFF);
@@ -1093,7 +1098,7 @@ export function stencilrs(options = {}) {
         return foldedAppDataModule(foldedFlags ?? foldAllOn, foldWarnHydration);
       }
       if (collectionSource.size && collectionSource.has(id)) return collectionSource.get(id);
-      if (id === SIGNALS_FILE && !signals) this.error(SIGNALS_OFF);
+      if (slash(id) === SIGNALS_FILE_SLASH && !signals) this.error(SIGNALS_OFF);
       if (id === DOCS_MODULE && project && !needsUnplugin) {
         await project.start();
         return `export default ${project.manifestJson()}`;
