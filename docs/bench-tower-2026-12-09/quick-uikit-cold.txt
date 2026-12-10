@@ -1,0 +1,15 @@
+build run 1/5 stencilrs build end 1105 ms · wall 1139 ms
+build run 1/5 stencil   build end 3626 ms · wall 3667 ms
+build run 2/5 stencil   build end 3553 ms · wall 3594 ms
+build run 2/5 stencilrs build end 1080 ms · wall 1112 ms
+build run 3/5 stencilrs build end 1101 ms · wall 1137 ms
+build run 3/5 stencil   build end 3561 ms · wall 3604 ms
+build run 4/5 stencil   build end 3517 ms · wall 3558 ms
+build run 4/5 stencilrs build end 1087 ms · wall 1119 ms
+build run 5/5 stencilrs build end 1073 ms · wall 1107 ms
+build run 5/5 stencil   build end 3423 ms · wall 3467 ms
+
+medians of 5 cold runs (min-max)
+coldBuild  stencilrs (@popcorn245/stencilrs/vite)     wall 1119 ms (1107-1139) · build end 1087 ms
+coldBuild  Stencil v5 (@stencil/unplugin)             wall 3594 ms (3467-3667) · build end 3553 ms
+coldBuild  stencilrs faster by 3.2× wall, 3.3× to build end

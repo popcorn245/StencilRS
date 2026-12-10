@@ -1,5 +1,5 @@
 {
-  "stencil": "5.0.0-rc.18",
+  "stencil": "5.0.0-rc.21",
   "typescript": "6.0.3",
   "options": {
     "jsx": 4,
@@ -11,5 +11,5 @@
     "style": null,
     "styleImportData": "queryparams"
   },
-  "fixtures": 228
+  "fixtures": 232
 }

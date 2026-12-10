@@ -1,0 +1,23 @@
+
+wrote /root/stencilrs-bench/docs/bench-popcorn-ai-wsl-2026-12-10/benchmarks-signals.json
+| Case, 1,000 cells (median of 21; ms from the write until every cell shows it, warm (first change on a fresh page)) | Stencil runtime | stencilrs runtime |
+|---|---:|---:|
+| prop on each cell (each renders) | 14.20 (first: 16.30) | 1.90 (first: 3.20) |
+| @stencil/store value read in render (each renders) | 14.90 (first: 14.80) | 1.40 (first: 2.40) |
+| Stencil signal in template, 1 write | 0.40 (first: 0.80) | 0.20 (first: 0.50) |
+| Stencil signal in template, 10 writes | 2.60 (first: 4.20) | 2.30 (first: 2.70) |
+| Stencil signal in template, 1 write, avg of 20 in a row | 0.33 (first: 0.90) | 0.21 (first: 0.60) |
+| TC39 signal in template, 1 write, avg of 20 in a row | n/a | 0.25 (first: 0.70) |
+| TC39 signal in template, 1 write | n/a | 0.30 (first: 0.60) |
+| TC39 signal in template, 10 writes | n/a | 0.30 (first: 0.70) |
+| TC39 store read in tracked render() (each renders) | n/a | 1.80 (first: 3.70) |
+
+| Create 1,000 cells (median wall ms) | Stencil runtime | stencilrs runtime |
+|---|---:|---:|
+| bench-cell | 14.80 | 9.60 |
+| bench-store-cell | 12.90 | 9.60 |
+| bench-live-cell | 13.70 | 9.60 |
+| bench-tc39-cell | n/a | 9.60 |
+| bench-tracked-cell | n/a | 11.90 |
+
+JS (whole page): Stencil 48448 B (17271 B gzip), stencilrs 50477 B (17109 B gzip)

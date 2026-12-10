@@ -243,8 +243,9 @@ On Windows, `config/stencil.config.ssr.ts` works around a Stencil 5 bug (#146). 
 module imports the global script (`src/global/ionic-global.ts`) by a forward-slash absolute path (`J:/…`). The
 components' relative imports of the same file resolve to the backslash path (`J:\…`). The bundler keeps two copies, so
 `initialize()` sets the mode on a copy no component reads, and Stencil's hydrate app renders `class="undefined"`
-where it should render `class="md"`. A small `resolveId` plugin in that config rewrites a forward-slash absolute Windows
-path to its backslash form, and it does nothing on other platforms. stencilrs does not need it.
+where it should render `class="md"`. Since Stencil 5.0.0-rc.19 the relative imports resolve to the forward-slash form, so a small
+`resolveId` plugin in that config gives absolute and aliased imports that resolve to a backslash path their forward-slash form, and it
+does nothing on other platforms. stencilrs does not need it.
 
 ## Benchmark (`npm run bench`)
 

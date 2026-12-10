@@ -241,11 +241,84 @@ const subscribes = (v) => typeof v.peek === 'function' && typeof v.subscribe ===
 const isSignal = (v) => subscribes(v) || (sig !== null && sig.is(v));
 const follow = (p) => {
   const s = p.$s;
+  if (!subscribes(s)) return sig.watch(s, (v) => put(p, v, typeof v === 'string' || typeof v === 'number' ? String(v) : null));
   const apply = (v) => p.set(v);
-  if (!subscribes(s)) return sig.watch(s, apply);
   // On the server a render happens once: nothing to watch, nothing to leak per request.
   if (SERVER) return apply(s.peek()), null;
-  return s.subscribe(apply);
+  return join(s, p);
+};
+// A signal's new value into a part. Text is the common case: `t` is the value as text (made once
+// per write by the caller, or null), written straight to a hole already showing text (NodePart) or
+// to a text-only element's text (TextPart, no `defer`). Anything else goes through `set`.
+const put = (p, v, t) => {
+  if (t !== null && p.text && !p.defer && (p instanceof NodePart || p instanceof TextPart)) {
+    if (p instanceof NodePart) {
+      if (p.v !== v) (p.v = v), (p.text.data = t);
+    } else if (p.s !== t) (p.s = t), (p.text.data = t);
+  } else p.set(v);
+};
+// Stencil signals: one subscription per source signal, however many parts show it, fanned out to
+// its parts, synchronously on each write (Stencil's own semantic; `batch()` groups them).
+// Preact makes an effect per `subscribe`, which was the cost of a thousand cells on one signal.
+const fan = new Map();
+// An entry holds one part in `p` (`parts` null: the common case, a signal of its own) until a
+// second joins, then an array (`parts`, with null holes while firing), and one part again once
+// it is back to one.
+const join = (s, p) => {
+  let e = fan.get(s);
+  if (!e) {
+    e = { p: null, parts: null, n: 0, firing: false, holes: false, off: null };
+    const run = (v) => {
+      // Text is the common case: made once here, and written straight to each text node.
+      const t = typeof v === 'string' || typeof v === 'number' ? String(v) : null;
+      const a = e.parts;
+      if (a === null) {
+        if (e.p !== null) put(e.p, v, t);
+        return;
+      }
+      e.firing = true;
+      try {
+        for (let i = 0; i < a.length; i++) {
+          const p = a[i];
+          if (p !== null) put(p, v, t);
+        }
+      } finally {
+        // A part that throws (as a subscriber's effect would) still leaves the list consistent.
+        e.firing = false;
+      }
+      if (e.holes) {
+        e.holes = false;
+        let j = 0;
+        for (let i = 0; i < a.length; i++) if (a[i] !== null) (a[j] = a[i]).$i = j++;
+        a.length = j;
+        if (j === 1) (e.p = a[0]), (e.parts = null), (a[0].$i = 0);
+      }
+    };
+    fan.set(s, e);
+    e.off = s.subscribe(run); // runs now, with no parts yet
+  }
+  if (e.n === 0) (e.p = p), (p.$i = 0);
+  else if (e.parts === null) (e.parts = [e.p, p]), (e.p = null), (p.$i = 1);
+  else p.$i = e.parts.push(p) - 1;
+  e.n++;
+  p.set(s.peek());
+  return () => {
+    if (p.$i < 0) return;
+    const a = e.parts;
+    if (a === null) e.p = null;
+    else if (e.firing) (a[p.$i] = null), (e.holes = true);
+    else {
+      // Swap with the last: order among a signal's parts doesn't matter.
+      const last = a.pop();
+      if (last !== p) (a[p.$i] = last).$i = p.$i;
+      if (a.length === 1) (e.p = a[0]), (e.parts = null), (e.p.$i = 0);
+    }
+    p.$i = -1;
+    if (--e.n === 0) {
+      fan.delete(s);
+      e.off();
+    }
+  };
 };
 const bind = (p, v, host) => {
   if (v !== null && typeof v === 'object' && isSignal(v)) {
@@ -794,6 +867,10 @@ class ClassPart {
   }
 }
 
+const importantRe = /\s*!\s*important\s*$/i;
+/** The property name `style.setProperty()` expects for a style object key (as Stencil's `toCssPropertyName`). */
+const cssPropName = (k) => (k.includes('-') ? k : k === 'cssFloat' ? 'float' : k.replace(/^webkit(?=[A-Z])|[A-Z]/g, '-$&').toLowerCase());
+
 class StylePart {
   constructor(el) {
     this.el = el;
@@ -810,7 +887,10 @@ class StylePart {
     for (const k in this.cur) if (!(k in v)) k.includes('-') ? style.removeProperty(k) : (style[k] = '');
     for (const k in v) {
       const x = v[k];
-      if (this.cur[k] !== x) k.includes('-') ? style.setProperty(k, x) : (style[k] = x);
+      if (this.cur[k] === x) continue;
+      // `'red !important'`: assigning it through `style[k]` / `setProperty(k, v)` is dropped by the browser (Stencil rc.20+)
+      if (typeof x === 'string' && x.includes('!') && importantRe.test(x)) style.setProperty(cssPropName(k), x.replace(importantRe, ''), 'important');
+      else k.includes('-') ? style.setProperty(k, x) : (style[k] = x);
     }
     this.cur = { ...v };
   }

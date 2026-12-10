@@ -561,7 +561,8 @@ What it says:
   below the frame and event-timing resolution, so differences there are noise.
 - **The slow rows are not the runtime's.** Toggling in 200 rows costs ~150 ms to the next paint with 8 ms of script, on both runtimes: with 20 rows it is ~25 ms, and the
   trace puts 347 of 472 ms of the main thread in `Layerize` (compositor layer building for the 200 shadow-DOM rows). Datetime next-month is ~100 ms of Ionic's own render code
-  (`Intl.DateTimeFormat` built per cell in `getDateTimeFormat`, ~70 ms), the runtime part is ~11 ms. Both are the same on either runtime and belong to Ionic's components and CSS.
+  (`Intl.DateTimeFormat` built per cell in `getDateTimeFormat`, ~70 ms), the runtime part is ~11 ms. Both are the same on either runtime and belong to Ionic's components and CSS. The Vite plugin's
+  [`intlCache`](vite-plugin.md#sharing-intl-formatters-intlcache) takes most of that Intl cost away (numbers below).
 - Where the runtime does matter, creation (append 50, re-render 200 rows), a profile of 400 appended items shows no single hot spot: runtime functions are each under 5% of script; the
   rest is DOM creation, Ionic's `componentWillLoad` / `render` and event dispatch.
 
@@ -573,3 +574,17 @@ Changes (all behaviour-preserving, `test/runtime-hot-paths.test.js` covers the o
 - Shadow components adopt one shared `[sheet]` array per component and mode instead of allocating one per instance.
 
 Together they take about 5 to 10% off the script of creation-heavy steps (append, re-render) at 4x; nothing else moved beyond noise.
+
+`ion-datetime` built a new `Intl.DateTimeFormat` for every calendar cell (a profile of next-month put 138 ms self time in `getDateTimeFormat` and 74 ms in `getDayAriaLabel`, both inside the constructor).
+`intlCache` (on by default) rewrites `new Intl.X(locales, options)` in the project's modules to a memoising helper, so a formatter is built once per distinct locale and options. Median of 15 runs
+(`node bench-interactions.mjs --runs 15 --only datetime,datetime-mount --builds before,stencilrs-rt`), 4x CPU, load about 1, ms; `datetime-mount` inserts an `<ion-datetime presentation="date" value="2026-12-07">`
+and measures to the first frame with its calendar days:
+
+| Step | | paint | eventTiming | script | task | style + layout | long tasks (n / ms) |
+|---|---|---:|---:|---:|---:|---:|---:|
+| datetime mount | before | 563.8 | 528.0 | 443.7 | 601.1 | 67.2 | 1 / 493.0 |
+| | after | 358.1 | 336.0 | 272.8 | 384.5 | 55.7 | 1 / 310.0 |
+| datetime next month | before | 17.3 | 24.0 | 147.4 | 263.3 | 15.3 | 1 / 151.0 |
+| | after | 14.6 | 24.0 | 35.9 | 148.3 | 15.1 | 0 / 0 |
+
+Script time falls by 76% on next-month and 39% on mount (the first render still builds each distinct formatter once). Ionic's parity check output is identical before and after.

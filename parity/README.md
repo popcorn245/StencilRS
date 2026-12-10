@@ -4,7 +4,7 @@ Real Stencil v5 compiles every fixture and its output is committed as the golden
 stencilrs runs on the same fixtures and must match.
 
 ```sh
-npm install                 # @stencil/core@5.0.0-rc.19, pinned
+npm install                 # @stencil/core@5.0.0-rc.21, pinned
 npm run snapshot            # rewrite snapshots/ from Stencil v5
 npm run compare             # stencilrs against snapshots/  (--verbose for every diff)
 node errors.mjs [suite]     # Stencil's error diagnostics per fixture

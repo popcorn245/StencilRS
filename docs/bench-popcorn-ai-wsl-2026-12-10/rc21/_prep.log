@@ -1,0 +1,151 @@
+ examples/ionic/package.json   | 4 ++--
+ examples/starter/package.json | 4 ++--
+ examples/ui-kit/package.json  | 6 +++---
+ package.json                  | 8 ++++----
+ parity/package.json           | 2 +-
+ 5 files changed, 12 insertions(+), 12 deletions(-)
+### .: npm install --no-audit --no-fund
+
+changed 6 packages in 4s
+npm warn install-scripts 1 package has install scripts not yet covered by allowScripts:
+npm warn install-scripts   @parcel/watcher@2.6.0 (install: node-gyp rebuild)
+npm warn install-scripts
+npm warn install-scripts Run `npm install-scripts ls` to review, or `npm install-scripts approve <pkg>` to allow.
+exit 0
+### ./examples/ui-kit: npm install --no-audit --no-fund
+npm error Conflicting peer dependency: @stencil/core@5.0.0-rc.21
+npm error node_modules/@stencil/core
+npm error   peer @stencil/core@"^5.0.0 || 5.0.0-rc.21" from @stencil/cli@5.0.0-rc.21
+npm error   node_modules/@stencil/cli
+npm error     dev @stencil/cli@"5.0.0-rc.21" from the root project
+npm error
+npm error Fix the upstream dependency conflict, or retry this command with --force or --legacy-peer-deps to accept an incorrect (and potentially broken) dependency resolution.
+npm error
+npm error
+npm error For a full report see:
+npm error /root/.npm/_logs/2026-12-10T04_04_06_384Z-eresolve-report.txt
+npm error A complete log of this run can be found in: /root/.npm/_logs/2026-12-10T04_04_06_384Z-debug-0.log
+exit 1
+### ./parity: npm install --no-audit --no-fund
+
+changed 7 packages in 1s
+npm warn install-scripts 1 package has install scripts not yet covered by allowScripts:
+npm warn install-scripts   @parcel/watcher@2.6.0 (install: node-gyp rebuild)
+npm warn install-scripts
+npm warn install-scripts Run `npm install-scripts ls` to review, or `npm install-scripts approve <pkg>` to allow.
+exit 0
+### ./examples/starter: npm install --no-audit --no-fund
+
+changed 7 packages in 677ms
+npm warn install-scripts 1 package has install scripts not yet covered by allowScripts:
+npm warn install-scripts   @parcel/watcher@2.6.0 (install: node-gyp rebuild)
+npm warn install-scripts
+npm warn install-scripts Run `npm install-scripts ls` to review, or `npm install-scripts approve <pkg>` to allow.
+exit 0
+### ./examples/ionic: npm install --ignore-scripts --no-audit --no-fund
+
+removed 2 packages, and changed 10 packages in 1s
+exit 0
+### ./examples/ionic: npm run migrate
+Found 84 item(s) to migrate in 78 file(s)
+✓ Successfully migrated 84 item(s)
+By migration rule:
+Encapsulation API: 77 item(s)
+Output Target Renames: 3 item(s)
+Light DOM Patches Migration: 1 item(s)
+Drop redundant enableImportInjection: true: 1 item(s)
+Removed Extras Options: 1 item(s)
+externalRuntime Default Change: 1 item(s)
+(full stencil migrate output: logs/migrate.log)
+
+applied 9 source patches and the tsconfig patch
+exit 0
+### ./examples/ionic: npm run build:stencilrs
+[39m
+[33m[INEFFECTIVE_DYNAMIC_IMPORT] migrated/src/utils/keyboard/keyboard.ts is dynamically imported by migrated/src/components/app/app.tsx but also statically imported by migrated/src/components/modal/modal.tsx, dynamic import will not move module into another chunk.
+[33m[INEFFECTIVE_DYNAMIC_IMPORT] migrated/src/utils/keyboard/keyboard.ts is dynamically imported by migrated/src/components/app/app.tsx but also statically imported by migrated/src/components/modal/modal.tsx, dynamic import will not move module into another chunk.
+[39m
+[39m
+
+[32m✓ built in 587ms[39m
+[32m✓ built in 587ms[39m
+
+
+stencilrs: vite build exited 0 in 1.2s (full log: logs/stencilrs.log)
+stencilrs: compiled 95 component file(s), reused 0; 0 left to Stencil's compiler -> /root/stencilrs-bench/examples/ionic/dist-stencilrs
+exit 0
+### ./examples/ionic: npm run build:ssr
+[04:15.8]  build, ionic, prod mode, started ...
+[04:15.8]  transpile started ...
+[04:18.3]  transpile finished in 2.47 s
+[04:18.8]  build, ionic, prod mode, started ...
+[04:18.8]  transpile started ...
+[04:21.0]  transpile finished in 2.22 s
+[04:21.0]  generate SSR app started ...
+[04:23.4]  generate SSR app finished in 2.38 s
+[04:23.7]  build finished in 4.87 s
+
+ssr: stencil build exited 0 in 10.0s (full log: logs/ssr.log)
+ssr: hydrate app -> /root/stencilrs-bench/examples/ionic/dist/hydrate-stencil/index.js
+exit 0
+### ./examples/ionic: npm run build:hydrate
+
+> build:hydrate
+> node scripts/build-hydrate.mjs
+
+hydrate-stencilrs: 96 components -> /root/stencilrs-bench/examples/ionic/dist/hydrate-stencilrs/index.js in 0.8s
+exit 0
+. core=5.0.0-rc.21 unplugin=5.0.0-rc.21 cli=5.0.0-rc.21
+examples/ui-kit core=5.0.0-rc.19 unplugin=5.0.0-rc.19 cli=5.0.0-rc.19
+parity core=5.0.0-rc.21 unplugin=- cli=5.0.0-rc.21
+examples/ionic core=5.0.0-rc.21 unplugin=- cli=5.0.0-rc.21
+examples/starter core=5.0.0-rc.21 unplugin=5.0.0-rc.21 cli=5.0.0-rc.21
+### ui-kit retry: drop @stencil/* entries from package-lock.json (the rc.19 core<->cli peer cycle blocks an in-place bump), then npm install
+
+added 6 packages in 1s
+npm warn install-scripts 3 packages have install scripts not yet covered by allowScripts:
+npm warn install-scripts   @firebase/util@1.15.3 (postinstall: node ./postinstall.js)
+npm warn install-scripts   @parcel/watcher@2.6.0 (install: node-gyp rebuild)
+npm warn install-scripts   protobufjs@7.6.6 (postinstall: node scripts/postinstall)
+npm warn install-scripts
+npm warn install-scripts Run `npm install-scripts ls` to review, or `npm install-scripts approve <pkg>` to allow.
+exit 0
+node:internal/modules/cjs/loader:772
+      throw e;
+      ^
+
+Error [ERR_PACKAGE_PATH_NOT_EXPORTED]: Package subpath './package.json' is not defined by "exports" in /root/stencilrs-bench/examples/ui-kit/node_modules/@stencil/unplugin/package.json
+    at exportsNotFound (node:internal/modules/esm/resolve:282:10)
+    at packageExportsResolve (node:internal/modules/esm/resolve:630:9)
+    at resolveExports (node:internal/modules/cjs/loader:765:36)
+    at Module._findPath (node:internal/modules/cjs/loader:832:31)
+    at Module._resolveFilename (node:internal/modules/cjs/loader:1596:27)
+    at wrapResolveFilename (node:internal/modules/cjs/loader:1145:27)
+    at defaultResolveImplForCJSLoading (node:internal/modules/cjs/loader:1169:10)
+    at resolveForCJSWithHooks (node:internal/modules/cjs/loader:1196:12)
+    at Module._load (node:internal/modules/cjs/loader:1370:5)
+    at wrapModuleLoad (node:internal/modules/cjs/loader:261:19) {
+  code: 'ERR_PACKAGE_PATH_NOT_EXPORTED'
+}
+
+Node.js v26.12.1
+node:internal/modules/cjs/loader:772
+      throw e;
+      ^
+
+Error [ERR_PACKAGE_PATH_NOT_EXPORTED]: Package subpath './package.json' is not defined by "exports" in /root/stencilrs-bench/examples/ui-kit/node_modules/@stencil/cli/package.json
+    at exportsNotFound (node:internal/modules/esm/resolve:282:10)
+    at packageExportsResolve (node:internal/modules/esm/resolve:630:9)
+    at resolveExports (node:internal/modules/cjs/loader:765:36)
+    at Module._findPath (node:internal/modules/cjs/loader:832:31)
+    at Module._resolveFilename (node:internal/modules/cjs/loader:1596:27)
+    at wrapResolveFilename (node:internal/modules/cjs/loader:1145:27)
+    at defaultResolveImplForCJSLoading (node:internal/modules/cjs/loader:1169:10)
+    at resolveForCJSWithHooks (node:internal/modules/cjs/loader:1196:12)
+    at Module._load (node:internal/modules/cjs/loader:1370:5)
+    at wrapModuleLoad (node:internal/modules/cjs/loader:261:19) {
+  code: 'ERR_PACKAGE_PATH_NOT_EXPORTED'
+}
+
+Node.js v26.12.1
+examples/ui-kit core=5.0.0-rc.21 unplugin= cli=

@@ -458,15 +458,17 @@ export function createCssPipeline(options = {}) {
         // `::slotted(*) h1` (a scoped component's own way of styling slotted content's descendants) is
         // not valid CSS: lightningcss refuses it, while `stencil build` rewrites the selector (scopeCss)
         // before it optimizes. Do the same for the stylesheets lightningcss rejects.
+        // lightningcss's message has neither file nor position: `file:line:col: message`, as @stencil/unplugin (rc.20+) names it
+        const at = () => `${file}${err.loc ? `:${err.loc.line}:${err.loc.column}` : ''}: ${err.message}`;
         if (!scoped) {
-          err.message = `${file}: ${err.message}`; // lightningcss's message has no file name
+          err.message = at();
           throw err;
         }
         scopedFirst = true;
         try {
           css = lower(scope(css));
         } catch {
-          err.message = `${file}: ${err.message}`;
+          err.message = at(); // the first error: its position is in the stylesheet as written
           throw err;
         }
       }
@@ -529,6 +531,7 @@ export function createCssPipeline(options = {}) {
     const minify = minifyOption ?? (isDev ? false : 'whitespace');
     return sha('css', OWN_KEY(), versions, ext, toRel(file), source, tag, encapsulation, mode, isDev, minify, JSON.stringify(targetsOption), ext === 'scss' || ext === 'sass' ? sassOptionsKey : '');
   };
+  let madeDir = null;
   const load = async function load(id, isDev) {
     const { file } = parseStencilCssId(id);
     const source = existsSync(file) ? readSource(file) : null;
@@ -552,7 +555,11 @@ export function createCssPipeline(options = {}) {
       finalMemo.set(key, { out, depHashes });
       if (finalDir) {
         try {
-          mkdirSync(finalDir, { recursive: true });
+          // Once per cache folder, not once per sheet written.
+          if (madeDir !== finalDir) {
+            mkdirSync(finalDir, { recursive: true });
+            madeDir = finalDir;
+          }
           const tmp = join(finalDir, `${key}.${process.pid}.tmp`);
           writeFileSync(tmp, JSON.stringify({ code: out.code, deps: out.deps.map(toRel), depHashes }));
           renameSync(tmp, join(finalDir, `${key}.json`));

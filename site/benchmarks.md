@@ -78,16 +78,19 @@ const ssrMed = (page, mode, k) => ssr.timing[k].results[`${page}.${mode}`].media
 const ssrX = (a, b) => `${(a / b).toFixed(1)}×`
 const ssrEqual = ssr.equal ? 'it was, on all ' + ssr.comparisons + ' combinations' : 'it was not: see the JSON'
 const L = 'list-50', DSD = 'declarative-shadow-dom'
+
+// Signals (examples/starter/bench/signals): one page per runtime, 1,000 cells, Chromium.
+import sig from './data/benchmarks-signals.json'
+import mem from './data/benchmarks-signals-members.json'
+const sm = (c) => (c ? `${c.summary.median}` : 'n/a')
+const sigHead = ['Case', 'Stencil runtime', 'stencilrs', 'Stencil, first change', 'stencilrs, first change', 'Create 1,000: Stencil', 'Create 1,000: stencilrs']
+const sigRows = sig.rows.map((r) => [r.name, sm(r.stencil?.warm), sm(r.stencilrs?.warm), sm(r.stencil?.first), sm(r.stencilrs?.first), sm(r.stencil?.create), sm(r.stencilrs?.create)])
+const memHead = ['Scope', 'Kind', 'Stencil runtime: work (shown)', 'stencilrs: work (shown)']
+const ws = (x) => (x ? `${x.work.summary.median} (${x.shown.summary.median})` : 'n/a')
+const memRows = mem.rows.map((r) => [r.scope, r.kind, ws(r.stencil), ws(r.stencilrs)])
 </script>
 
 # Benchmarks
-
-::: tip Newer run
-The charts below are the reference-machine runs of 2026-11-21 and 2026-11-22. `next` was rerun on 2026-12-07, after the warm-build CSS cache
-and the other recent speed work, in a 4 vCPU cloud container: ui-kit warm `vite build` 8.4× faster than Stencil v5, Ionic cold build 18.5× and
-warm build 31× faster than Stencil 5, SSR output still byte-identical. Compare those ratios, not the milliseconds:
-[docs/bench-2026-12-07.md](https://github.com/popcorn245/StencilRS/blob/next/docs/bench-2026-12-07.md). A reference-machine run replaces these charts.
-:::
 
 Two sets of numbers: the ui-kit (a small library, measured on the maintainer's machine) and [Ionic](#ionic-one-source-three-compilers) (94 components, measured on a quiet desktop).
 
@@ -194,7 +197,7 @@ rows above compare it with Stencil):
   ui-kit's Vitest suite, Stencil's compiler took over 10 s to compile all 136 components for a single
   spec file's first test; stencilrs does it in a fraction of a second.
 - **Production builds** spend time on more than compiling (bundling, CSS, minifying), so the speedup
-  is smaller: ~3× through Vite. Inside a full `stencil build` it is ~1.1×, because Stencil's
+  is smaller: ~6× through Vite. Inside a full `stencil build` it is ~1.1×, because Stencil's
   type-checked TypeScript pass, CSS and bundling remain Stencil's.
 - stencilrs is single-threaded here; Vite calls it per file, so it parallelises with Vite's own work.
 
@@ -355,7 +358,7 @@ The compiler is rarely the long pole; what is left is file system work and bundl
   relinking and writing the bundle. Minifying it costs about 10 ms. The Vite dev server only transforms the module that was requested,
   in about {{ format('ms', ionic.metrics.editDevTransform.rows.stencilrs.median) }}.
 - **A cold build is mostly Sass.** `sass` is JavaScript and single-threaded here, and a cold build compiles every stylesheet, so the
-  compile of 95 files (about 53 ms, see the per-file table) and the bundling are the smaller part. This is why the whole build is about 8x faster than
+  compile of 95 files (about 34 ms, see the per-file table) and the bundling are the smaller part. This is why the whole build is about 17x faster than
   `stencil build`, not as many times faster as the compile step alone.
 - **Warm builds do not help any row.** Stencil v5's `.stencil` cache saves nothing measurable on a rebuild in a fresh process
   (its warm median is not below the cold one), and Vite keeps nothing between processes. Only watch mode and the dev server are incremental.
@@ -441,6 +444,33 @@ npm run build:ssr && npm run build:hydrate   # Stencil 5's hydrate app and stenc
 npm run check:ssr                            # byte-for-byte parity of the two
 node bench-ssr.mjs --machine "my machine"    # writes ../../site/data/benchmarks-ionic-ssr.json; --help lists the options
 ```
+
+## Signals and component state
+
+1,000 cells on one page, each a component, in Chromium ({{ sig.machine.browser }}) on {{ sig.machine.cpu }}, {{ sig.machine.os }};
+Stencil {{ sig.versions.stencil }}. Every case is the same page on Stencil's own runtime and on the stencilrs runtime; TC39 and
+`@Signal()` rows exist only on stencilrs. Medians of {{ sig.runs }} runs, ms; lower is better. Full guide to which one to use:
+[docs/signals.md](https://github.com/popcorn245/StencilRS/blob/next/docs/signals.md).
+
+### A change, until every cell shows it
+
+{{ sig.units }}.
+
+<DataTable :head="sigHead" :rows="sigRows" />
+
+Stencil's runtime waits for the next animation frame before it renders a `@Prop`, `@State` or store change, which is most of its
+time in the rows where each cell renders; stencilrs renders in the same task. A signal placed in the template renders nothing on
+either runtime: only the text that shows it changes.
+
+### `@Prop`, `@State`, `@Signal()` or a signal in the template
+
+{{ mem.units }}.
+
+<DataTable :head="memHead" :rows="memRows" />
+
+`node bench/signals/run.mjs 21 --out ../../site/data/benchmarks-signals.json` and
+`node bench/signals/members.mjs 21 --out ../../site/data/benchmarks-signals-members.json` in `examples/starter`, after
+building `bench/signals/vite.stencil.config.ts` and `vite.stencilrs.config.ts`. `CHROME` picks the browser.
 
 ## Reproduce
 

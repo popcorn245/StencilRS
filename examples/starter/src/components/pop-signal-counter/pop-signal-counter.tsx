@@ -3,7 +3,7 @@ import { Computed, Signal } from '@popcorn245/stencilrs/signals';
 
 import { total } from '../../shared/signal-store';
 
-/** Experimental: a counter whose state is TC39 Signals (`@Signal`, `@Computed`, a shared store). */
+/** A counter whose state is TC39 Signals (`@Signal`, `@Computed`, a shared store). */
 @Component({
   tag: 'pop-signal-counter',
   encapsulation: { type: 'shadow' },

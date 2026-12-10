@@ -31,6 +31,8 @@ export function foldRuntimeFlagsOption(option) {
 }
 
 const SKIP_DIRS = new Set(['node_modules', 'dist', 'www', 'loader', 'hydrate', 'coverage']);
+// Specs, e2e tests and stories are never part of an app bundle; reading them (ui-kit: 224 of 405 files) cost about 0.2 s on Windows.
+const TEST_OR_STORY_RE = /\.(?:spec|e2e|test|stories)\.[jt]sx?$/;
 const isSource = (f) => (f.endsWith('.tsx') || f.endsWith('.ts') || f.endsWith('.jsx')) && !f.endsWith('.d.ts');
 const posix = (p) => p.replaceAll('\\', '/');
 
@@ -45,7 +47,7 @@ function collect(dir, out) {
     if (e.name.startsWith('.') || SKIP_DIRS.has(e.name)) continue;
     const abs = join(dir, e.name);
     if (e.isDirectory()) collect(abs, out);
-    else if (e.isFile() && isSource(abs)) out.push(abs);
+    else if (e.isFile() && isSource(abs) && !TEST_OR_STORY_RE.test(e.name)) out.push(abs);
   }
   return out;
 }

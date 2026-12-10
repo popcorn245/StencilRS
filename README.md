@@ -9,21 +9,20 @@
 stencilrs replaces the slow part of the Stencil compiler: the TypeScript transform layer that turns
 a component file (`@Component`, `@Prop`, `@State`, JSX…) into a working custom element. It is a
 Rust port on [oxc](https://oxc.rs), runs as a Vite 8 plugin, and produces **the same output as
-Stencil v5**: about **22× faster per file** and **2.9× faster** for a production Vite build. From a
-fresh process, with module load counted, a build is about **4.8× faster** and the dev server answers
-its first request about **2.9× sooner** than Stencil v5's (measured on the reference Windows machine,
-[details](https://popcorn245.github.io/StencilRS/benchmarks.html#cold-start-a-fresh-process)). Those figures are from 2026-11-21.
-A rerun of `next` on 2026-12-07, after the warm-build CSS cache and the other recent speed work, put the production build at **8.4×**
-(warm) and the fresh-process build at **6.2×**; on Ionic, stencilrs builds **18.5×** (cold) and **31×** (warm) faster than Stencil 5.
-That run was a 4 vCPU cloud container, so compare its ratios, not its milliseconds: [docs/bench-2026-12-07.md](docs/bench-2026-12-07.md).
+Stencil v5**: about **20× faster per file** and **6.3× faster** for a production Vite build. From a
+fresh process, with module load counted, a build is about **3.2× faster** and the dev server answers
+its first request about **2.2× sooner** than Stencil v5's. On Ionic's 94 components a build is **17×** faster cold and **27×**
+warm, and the dev server is ready **23×** sooner (Stencil 5.0.0-rc.21, measured on popcorn-ai under WSL2 on 2026-12-10,
+[details](https://popcorn245.github.io/StencilRS/benchmarks.html#cold-start-a-fresh-process); the earlier Windows reference run is in
+[docs/bench-tower-2026-12-09/](docs/bench-tower-2026-12-09/), where Windows file and process costs narrow every ratio).
 
 You write components exactly as you would for Stencil v5. stencilrs compiles them, and Stencil's
 own runtime (`@stencil/core`) runs them in the browser.
 
 [![Ionic Framework's core built three ways: cold build, dev server start and per-file transform, stencilrs against Stencil 5 and Stencil 4](site/public/img/chart-ionic-headline.png)](https://popcorn245.github.io/StencilRS/benchmarks.html)
 
-Ionic's core, built three ways (lower is better; bars are medians of 10 runs, whiskers min to max; measured on a quiet
-Windows 11 desktop, i9-10850K, 64 GB). Every measure, the watch rebuild included (stencilrs 2× faster than Stencil 5 since
+Ionic's core, built three ways (lower is better; bars are medians of 10 runs, whiskers min to max; measured on popcorn-ai,
+NVIDIA RTX Spark N1X, 20 cores, Ubuntu under WSL2). Every measure, the watch rebuild included (stencilrs 2× faster than Stencil 5 since
 [#85](https://github.com/popcorn245/StencilRS/issues/85)), is a chart on the
 [Benchmarks page](https://popcorn245.github.io/StencilRS/benchmarks.html), drawn from the data files.
 
@@ -33,7 +32,7 @@ Windows 11 desktop, i9-10850K, 64 GB). Every measure, the watch rebuild included
 
 ```sh
 npm install --save-dev @popcorn245/stencilrs vite@8 \
-  @stencil/core@5.0.0-rc.19 @stencil/unplugin@5.0.0-rc.19
+  @stencil/core@5.0.0-rc.21 @stencil/unplugin@5.0.0-rc.21
 ```
 
 Node 22 or newer. Prebuilt binaries ship for Linux x64/arm64 (glibc 2.17+, and musl, so Alpine
@@ -201,11 +200,10 @@ and library builds) copy [`examples/starter`](examples/starter/README.md).
 | Same scoped CSS as Stencil v5's `scopeCss`: its spec, every stylesheet here, 5,000 generated | **5,386/5,386**, byte for byte |
 | Same metadata as a full `stencil build`, 136-component library | **136/136** |
 | That library's spec suite (874 tests) | **874/874** with either compiler |
-| Per-file compile, 222 files, source maps on ([chart](site/public/img/chart-uikit-transpile.png)) | **108 ms** vs 2.4 s (22×) |
-| Production `vite build` of the library ([chart](site/public/img/chart-uikit-vite-build.png)) | **1.0 s** vs 3.0 s (2.9×) |
+| Per-file compile, 228 files, source maps on ([chart](site/public/img/chart-uikit-transpile.png)) | **52 ms** vs 1.06 s (20×) |
+| Production `vite build` of the library ([chart](site/public/img/chart-uikit-vite-build.png)) | **0.21 s** vs 1.31 s (6.3×) |
 
-The two timing rows are the 2026-11-21 reference-machine run. The 2026-12-07 rerun of `next` ([docs/bench-2026-12-07.md](docs/bench-2026-12-07.md),
-a cloud container: read the ratios) has per-file compile still at 22× and the warm `vite build` at 8.4×.
+The two timing rows are the 2026-12-10 run against Stencil 5.0.0-rc.21 on popcorn-ai WSL2 (`docs/bench-popcorn-ai-wsl-2026-12-10/rc21/`).
 
 Supported: every Stencil decorator (`@Component`, `@Prop`, `@State`, `@Event`, `@Method`,
 `@Watch`, `@Element`, `@Listen`, `@AttachInternals`, `@PropSerialize`, `@AttrDeserialize`),
@@ -278,20 +276,18 @@ stencilrs copies it on purpose ([`docs/quirks.md`](docs/quirks.md)). Design note
 
 stencilrs builds the hydrate app too: `buildHydrate` from `@popcorn245/stencilrs/ssr` turns your components into the module that
 `renderToString` runs from, with a single-pass serializer and guarded runtime patches (both on by default, each can be turned
-off). Its output is byte-identical to Stencil 5's `ssr` output target. On Ionic 9.0.12 (`list-50`, declarative shadow DOM), on a
-quiet Windows desktop (i9-10850K, 10 cores, Node 26; medians of 200 renders; Express at 8 connections):
+off). Its output is byte-identical to Stencil 5's `ssr` output target. On Ionic 9.0.12 (`list-50`, declarative shadow DOM), on
+popcorn-ai under WSL2 (NVIDIA RTX Spark N1X, 20 cores, Node 26; Stencil 5.0.0-rc.21; 2026-12-10; medians of 200 renders; Express at 8 connections):
 
 | | Ionic published (Stencil 4) | Stencil 5 | stencilrs |
 |---|---|---|---|
-| ms per render | 338 | 33.7 | **24.9** |
-| Express req/s | 2.7 | 25.0 | **32.6** |
-| Express req/s, 8 workers | 11.1 | 104.8 | **122.0** |
+| ms per render | 251 | 18.0 | **16.5** |
+| Express req/s | 3.8 | 51.6 | **55.0** |
+| Express req/s, 8 workers | 23.2 | 252.0 | **277.8** |
+| Express req/s, 8 workers + `shadowStyleLinks` (1,015 KB to 111 KB a page) | 23.4 | 276.2 | **280.6** |
 
-The 2026-12-07 rerun of `next` ([docs/bench-2026-12-07.md](docs/bench-2026-12-07.md), a 4 vCPU cloud container) reproduces the render
-times (372 / 31.4 / 25.5 ms) and byte-identical output, but not the Express lead: at 4 connections, single process, Stencil 5 and stencilrs
-tied on dsd (28.2 and 28.0 req/s); stencilrs led on scoped (21.8 against 18.2). What does move dsd throughput is the deployment: there,
-`workers: 3` took stencilrs from 28.6 to 53.9 req/s, and with `shadowStyleLinks: true` as well to 58.0, each response 108 KB instead of 991 KB
-(means of two runs, same doc, section 3a).
+The workers and `shadowStyleLinks` rows are what moves throughput; the renderer is Stencil's runtime in both columns, so
+stencilrs's lead there is small (1.02× to 1.10×).
 
 Most of the gap to Ionic's published hydrate app is Stencil 5 itself; stencilrs's part is the Stencil 5 column against its own.
 Guide: [Server-side rendering](https://popcorn245.github.io/StencilRS/guide/ssr.html); all pages, cold start and memory on the
