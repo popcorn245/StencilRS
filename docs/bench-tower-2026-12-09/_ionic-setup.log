@@ -1,0 +1,213 @@
+### npm run migrate
+
+> migrate
+> node scripts/migrate.mjs
+
+copied 804 entries from upstream/core into migrated/
+Migration Summary
+────────────────────────────────────────
+Found 84 item(s) to migrate in 78 file(s)
+✓ Successfully migrated 84 item(s)
+By migration rule:
+Encapsulation API: 77 item(s)
+Output Target Renames: 3 item(s)
+Light DOM Patches Migration: 1 item(s)
+Drop redundant enableImportInjection: true: 1 item(s)
+Removed Extras Options: 1 item(s)
+externalRuntime Default Change: 1 item(s)
+(full stencil migrate output: logs/migrate.log)
+
+applied 9 source patches and the tsconfig patch
+### npm run build:stencilrs
+
+> build:stencilrs
+> node scripts/build.mjs stencilrs
+
+[36mvite v8.4.0 [32mbuilding client environment for production...[36m[39m
+[36mvite v8.4.0 [32mbuilding client environment for production...[36m[39m
+
+transforming...
+transforming...
+
+[plugin @popcorn245/stencilrs] [stencilrs] foldRuntimeFlags: 95 component(s) in 3152 ms, 50/80 flags on
+[plugin @popcorn245/stencilrs] [stencilrs] foldRuntimeFlags: 95 component(s) in 3152 ms, 50/80 flags on
+
+[plugin @popcorn245/stencilrs] [stencilrs] compiled 95 component file(s), reused 0; 0 left to Stencil's compiler
+[plugin @popcorn245/stencilrs] [stencilrs] compiled 95 component file(s), reused 0; 0 left to Stencil's compiler
+
+✓ 388 modules transformed.
+✓ 388 modules transformed.
+
+rendering chunks...
+rendering chunks...
+
+computing gzip size...
+computing gzip size...
+
+dist-stencilrs/css/palettes\dark.css                           0.00 kB │ gzip:   0.02 kB
+dist-stencilrs/css/palettes\dark.css                           0.00 kB │ gzip:   0.02 kB
+dist-stencilrs/css/palettes\high-contrast-dark.css             0.00 kB │ gzip:   0.02 kB
+dist-stencilrs/css/palettes\high-contrast-dark.css             0.00 kB │ gzip:   0.02 kB
+dist-stencilrs/css/palettes\high-contrast.css                  0.00 kB │ gzip:   0.02 kB
+dist-stencilrs/css/palettes\high-contrast.css                  0.00 kB │ gzip:   0.02 kB
+dist-stencilrs/css/typography.css                              0.59 kB │ gzip:   0.33 kB
+dist-stencilrs/css/typography.css                              0.59 kB │ gzip:   0.33 kB
+dist-stencilrs/css/structure.css                               0.78 kB │ gzip:   0.38 kB
+dist-stencilrs/css/structure.css                               0.78 kB │ gzip:   0.38 kB
+dist-stencilrs/css/text-transformation.css                     0.99 kB │ gzip:   0.18 kB
+dist-stencilrs/css/text-transformation.css                     0.99 kB │ gzip:   0.18 kB
+dist-stencilrs/css/ionic-swiper.css                            1.19 kB │ gzip:   0.38 kB
+dist-stencilrs/css/ionic-swiper.css                            1.19 kB │ gzip:   0.38 kB
+dist-stencilrs/css/normalize.css                               1.52 kB │ gzip:   0.63 kB
+dist-stencilrs/css/normalize.css                               1.52 kB │ gzip:   0.63 kB
+dist-stencilrs/css/text-alignment.css                          1.98 kB │ gzip:   0.28 kB
+dist-stencilrs/css/text-alignment.css                          1.98 kB │ gzip:   0.28 kB
+dist-stencilrs/css/float-elements.css                          2.24 kB │ gzip:   0.30 kB
+dist-stencilrs/css/float-elements.css                          2.24 kB │ gzip:   0.30 kB
+dist-stencilrs/css/global.bundle.css                           2.89 kB │ gzip:   1.13 kB
+dist-stencilrs/css/global.bundle.css                           2.89 kB │ gzip:   1.13 kB
+dist-stencilrs/css/padding.css                                 3.03 kB │ gzip:   0.37 kB
+dist-stencilrs/css/padding.css                                 3.03 kB │ gzip:   0.37 kB
+dist-stencilrs/css/palettes\high-contrast.always.css           3.59 kB │ gzip:   0.93 kB
+dist-stencilrs/css/palettes\high-contrast.always.css           3.59 kB │ gzip:   0.93 kB
+dist-stencilrs/css/palettes\high-contrast.system.css           3.62 kB │ gzip:   0.95 kB
+dist-stencilrs/css/palettes\high-contrast.system.css           3.62 kB │ gzip:   0.95 kB
+dist-stencilrs/css/palettes\high-contrast.class.css            3.70 kB │ gzip:   0.94 kB
+dist-stencilrs/css/palettes\high-contrast.class.css            3.70 kB │ gzip:   0.94 kB
+dist-stencilrs/css/display.css                                 4.62 kB │ gzip:   0.45 kB
+dist-stencilrs/css/display.css                                 4.62 kB │ gzip:   0.45 kB
+dist-stencilrs/css/palettes\dark.always.css                    5.93 kB │ gzip:   1.18 kB
+dist-stencilrs/css/palettes\dark.always.css                    5.93 kB │ gzip:   1.18 kB
+dist-stencilrs/css/palettes\dark.system.css                    5.97 kB │ gzip:   1.20 kB
+dist-stencilrs/css/palettes\dark.system.css                    5.97 kB │ gzip:   1.20 kB
+dist-stencilrs/css/palettes\dark.class.css                     5.98 kB │ gzip:   1.19 kB
+dist-stencilrs/css/palettes\dark.class.css                     5.98 kB │ gzip:   1.19 kB
+dist-stencilrs/css/palettes\high-contrast-dark.always.css      7.66 kB │ gzip:   1.44 kB
+dist-stencilrs/css/palettes\high-contrast-dark.always.css      7.66 kB │ gzip:   1.44 kB
+dist-stencilrs/css/palettes\high-contrast-dark.system.css      7.73 kB │ gzip:   1.48 kB
+dist-stencilrs/css/palettes\high-contrast-dark.system.css      7.73 kB │ gzip:   1.48 kB
+dist-stencilrs/css/palettes\high-contrast-dark.class.css       7.97 kB │ gzip:   1.46 kB
+dist-stencilrs/css/palettes\high-contrast-dark.class.css       7.97 kB │ gzip:   1.46 kB
+dist-stencilrs/css/core.css                                   11.70 kB │ gzip:   2.65 kB
+dist-stencilrs/css/core.css                                   11.70 kB │ gzip:   2.65 kB
+dist-stencilrs/css/flex-utils.css                             14.23 kB │ gzip:   1.54 kB
+dist-stencilrs/css/flex-utils.css                             14.23 kB │ gzip:   1.54 kB
+dist-stencilrs/css/utils.bundle.css                           27.10 kB │ gzip:   2.84 kB
+dist-stencilrs/css/utils.bundle.css                           27.10 kB │ gzip:   2.84 kB
+dist-stencilrs/css/ionic.bundle.css                           41.70 kB │ gzip:   6.35 kB
+dist-stencilrs/css/ionic.bundle.css                           41.70 kB │ gzip:   6.35 kB
+dist-stencilrs/browser-iEditzHr.js                             0.15 kB │ gzip:   0.12 kB
+dist-stencilrs/browser-iEditzHr.js                             0.15 kB │ gzip:   0.12 kB
+dist-stencilrs/status-tap-Idx616ux.js                          0.64 kB │ gzip:   0.39 kB
+dist-stencilrs/status-tap-Idx616ux.js                          0.64 kB │ gzip:   0.39 kB
+dist-stencilrs/keyboard-Cqi3ftdH.js                            0.72 kB │ gzip:   0.42 kB
+dist-stencilrs/keyboard-Cqi3ftdH.js                            0.72 kB │ gzip:   0.42 kB
+dist-stencilrs/swipe-back-Bepp2Ipj.js                          0.91 kB │ gzip:   0.54 kB
+dist-stencilrs/swipe-back-Bepp2Ipj.js                          0.91 kB │ gzip:   0.54 kB
+dist-stencilrs/md.transition-Cb6665sv.js                       1.05 kB │ gzip:   0.54 kB
+dist-stencilrs/md.transition-Cb6665sv.js                       1.05 kB │ gzip:   0.54 kB
+dist-stencilrs/content-i1po5dny.js                             1.29 kB │ gzip:   0.64 kB
+dist-stencilrs/content-i1po5dny.js                             1.29 kB │ gzip:   0.64 kB
+dist-stencilrs/logging-B67rMaKa.js                             1.60 kB │ gzip:   0.76 kB
+dist-stencilrs/logging-B67rMaKa.js                             1.60 kB │ gzip:   0.76 kB
+dist-stencilrs/tap-click-DKG-UxTq.js                           2.09 kB │ gzip:   0.94 kB
+dist-stencilrs/tap-click-DKG-UxTq.js                           2.09 kB │ gzip:   0.94 kB
+dist-stencilrs/helpers-Cy2N6nFH.js                             4.58 kB │ gzip:   1.97 kB
+dist-stencilrs/helpers-Cy2N6nFH.js                             4.58 kB │ gzip:   1.97 kB
+dist-stencilrs/input-shims-kIhlBBZx.js                         6.21 kB │ gzip:   2.37 kB
+dist-stencilrs/input-shims-kIhlBBZx.js                         6.21 kB │ gzip:   2.37 kB
+dist-stencilrs/gesture-B1t7coEQ.js                             7.69 kB │ gzip:   2.65 kB
+dist-stencilrs/gesture-B1t7coEQ.js                             7.69 kB │ gzip:   2.65 kB
+dist-stencilrs/ios.transition-BaYCCUQ4.js                     12.24 kB │ gzip:   3.23 kB
+dist-stencilrs/ios.transition-BaYCCUQ4.js                     12.24 kB │ gzip:   3.23 kB
+dist-stencilrs/transition-_cttDooA.js                         12.45 kB │ gzip:   4.28 kB
+dist-stencilrs/transition-_cttDooA.js                         12.45 kB │ gzip:   4.28 kB
+dist-stencilrs/runtime-D2EjaBNG.js                            44.75 kB │ gzip:  14.02 kB
+dist-stencilrs/runtime-D2EjaBNG.js                            44.75 kB │ gzip:  14.02 kB
+dist-stencilrs/ionic.js                                    1,093.94 kB │ gzip: 211.60 kB
+dist-stencilrs/ionic.js                                    1,093.94 kB │ gzip: 211.60 kB
+
+
+[33m[INEFFECTIVE_DYNAMIC_IMPORT] migrated/src/utils/hardware-back-button.ts is dynamically imported by migrated/src/components/app/app.tsx but also statically imported by migrated/src/components/app/app.tsx, migrated/src/components/menu/menu.tsx, migrated/src/utils/menu-controller/index.ts, migrated/src/utils/overlays.ts, dynamic import will not move module into another chunk.
+[33m[INEFFECTIVE_DYNAMIC_IMPORT] migrated/src/utils/hardware-back-button.ts is dynamically imported by migrated/src/components/app/app.tsx but also statically imported by migrated/src/components/app/app.tsx, migrated/src/components/menu/menu.tsx, migrated/src/utils/menu-controller/index.ts, migrated/src/utils/overlays.ts, dynamic import will not move module into another chunk.
+[39m
+[39m
+
+[33m[INEFFECTIVE_DYNAMIC_IMPORT] migrated/src/utils/focus-visible.ts is dynamically imported by migrated/src/components/app/app.tsx but also statically imported by migrated/src/components/datetime/datetime.tsx, dynamic import will not move module into another chunk.
+[33m[INEFFECTIVE_DYNAMIC_IMPORT] migrated/src/utils/focus-visible.ts is dynamically imported by migrated/src/components/app/app.tsx but also statically imported by migrated/src/components/datetime/datetime.tsx, dynamic import will not move module into another chunk.
+[39m
+[39m
+
+[33m[INEFFECTIVE_DYNAMIC_IMPORT] migrated/src/utils/keyboard/keyboard.ts is dynamically imported by migrated/src/components/app/app.tsx but also statically imported by migrated/src/components/modal/modal.tsx, dynamic import will not move module into another chunk.
+[33m[INEFFECTIVE_DYNAMIC_IMPORT] migrated/src/utils/keyboard/keyboard.ts is dynamically imported by migrated/src/components/app/app.tsx but also statically imported by migrated/src/components/modal/modal.tsx, dynamic import will not move module into another chunk.
+[39m
+[39m
+
+[32m✓ built in 9.98s[39m
+[32m✓ built in 9.98s[39m
+
+[33m[PLUGIN_TIMINGS] JavaScript callbacks ran for 9.7s of this 10.0s build (98%).
+[33m[PLUGIN_TIMINGS] JavaScript callbacks ran for 9.7s of this 10.0s build (98%).
+The slowest callbacks, timed inside each callback (the wait before a callback starts is excluded, the time it awaits is included):
+The slowest callbacks, timed inside each callback (the wait before a callback starts is excluded, the time it awaits is included):
+  - plugin @popcorn245/stencilrs load (14%, 1.4s, 387 calls)
+  - plugin @popcorn245/stencilrs load (14%, 1.4s, 387 calls)
+  - plugin @popcorn245/stencilrs buildStart (14%, 1.4s, 1 call)
+  - plugin @popcorn245/stencilrs buildStart (14%, 1.4s, 1 call)
+Additional callback time came from the callbacks below and from callbacks under 1s.
+Additional callback time came from the callbacks below and from callbacks under 1s.
+2 callbacks are listed without a time. Their calls overlapped, so the time inside one call includes work from other calls. To find their cost, profile the build with `node --cpu-prof`:
+2 callbacks are listed without a time. Their calls overlapped, so the time inside one call includes work from other calls. To find their cost, profile the build with `node --cpu-prof`:
+  - plugin @popcorn245/stencilrs transform (388 calls)
+  - plugin @popcorn245/stencilrs transform (388 calls)
+  - plugin @popcorn245/stencilrs resolveId (1382 calls)
+  - plugin @popcorn245/stencilrs resolveId (1382 calls)
+See https://rolldown.rs/reference/InputOptions.checks#bundlertimings for more details.
+See https://rolldown.rs/reference/InputOptions.checks#bundlertimings for more details.
+[39m
+[39m
+
+
+stencilrs: vite build exited 0 in 11.4s (full log: logs/stencilrs.log)
+stencilrs: compiled 95 component file(s), reused 0; 0 left to Stencil's compiler -> J:\apps\@popcorn245\stencilrs-bench\examples\ionic\dist-stencilrs
+### npm run build:ssr
+
+> build:ssr
+> node scripts/build.mjs ssr
+
+[35:29.6]  @stencil/core
+[35:29.6]  v5.0.0-rc.19
+[ WARN  ]  This is a prerelease build, undocumented changes might happen at any
+           time. Technical support is not available for prereleases, but any
+           assistance testing is appreciated.
+[35:32.5]  cache optimizations disabled
+[35:36.2]  build, ionic, prod mode, started ...
+[35:36.2]  transpile started ...
+[35:43.6]  transpile finished in 7.46 s
+[35:45.7]  build, ionic, prod mode, started ...
+[35:45.7]  transpile started ...
+[35:53.8]  transpile finished in 8.03 s
+[35:53.8]  generate SSR app started ...
+[36:01.8]  generate SSR app finished in 8.05 s
+[36:02.8]  build finished in 17.06 s
+
+ssr: stencil build exited 0 in 35.0s (full log: logs/ssr.log)
+ssr: hydrate app -> J:\apps\@popcorn245\stencilrs-bench\examples\ionic\dist\hydrate-stencil\index.js
+### npm run build:hydrate
+
+> build:hydrate
+> node scripts/build-hydrate.mjs
+
+[33m[PLUGIN_TIMINGS] JavaScript callbacks ran for 3.4s of the 3.6s build (96%).
+
+  total  %build  calls    avg   max  callback
+   2.8s     77%    377  7.3ms  1.5s  plugin @popcorn245/stencilrs · load
+      -       -    382      -     -  plugin @popcorn245/stencilrs · transform
+      -       -   1031      -     -  plugin stencilrs-ssr-factory · resolveId
+
+A "-" means calls of that hook overlapped, so their times include other work.
+To see how much CPU time that hook uses, run the build with `node --cpu-prof`.
+
+Learn more at https://rolldown.rs/reference/InputOptions.checks#bundlertimings
+[39m
+hydrate-stencilrs: 96 components -> J:\apps\@popcorn245\stencilrs-bench\examples\ionic\dist\hydrate-stencilrs\index.js in 4.2s

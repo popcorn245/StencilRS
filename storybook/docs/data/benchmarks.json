@@ -1,61 +1,61 @@
 {
-  "date": "2026-10-20",
-  "machine": "Intel Core i9-10850K (10 cores / 20 threads), 64 GB, Windows 11 Pro, Node 22.20.0",
+  "date": "2026-12-09",
+  "machine": "Intel Core i9-10850K (10 cores / 20 threads), 64 GB, Windows 11 Pro, Node 26.12.1",
   "versions": {
-    "stencil": "5.0.0-beta.25",
+    "stencil": "5.0.0-rc.19",
     "typescript": "6.0.3",
-    "vite": "8.3.4",
+    "vite": "8.4.0",
     "oxc": "0.154",
     "rust": "1.99"
   },
   "transpile": {
-    "what": "Compile each file to its customelement module, one process, single-threaded (parity/bench.mjs, 10 rounds; median of 3 runs)",
-    "files": 222,
-    "kib": 1125,
+    "what": "Compile each file to its customelement module, one process, single-threaded (parity/bench.mjs, 10 rounds; one run)",
+    "files": 228,
+    "kib": 1140,
     "rows": [
       {
         "compiler": "Stencil v5 transpileSync (source maps, as @stencil/unplugin runs it)",
-        "coldMs": 3609,
-        "medianMs": 2390,
-        "perFileUs": 10767
+        "coldMs": 2702,
+        "medianMs": 2059,
+        "perFileUs": 9030
       },
       {
         "compiler": "Stencil v5 transpileSync (no source maps)",
-        "coldMs": 2235,
-        "medianMs": 2222,
-        "perFileUs": 10008
+        "coldMs": 1879,
+        "medianMs": 1798,
+        "perFileUs": 7887
       },
       {
         "compiler": "stencilrs transpile (source maps, the default)",
-        "coldMs": 113,
-        "medianMs": 108,
-        "perFileUs": 488
+        "coldMs": 96,
+        "medianMs": 88,
+        "perFileUs": 388
       },
       {
         "compiler": "stencilrs transpile (no source maps)",
-        "coldMs": 89,
-        "medianMs": 89,
-        "perFileUs": 402
+        "coldMs": 73,
+        "medianMs": 79,
+        "perFileUs": 345
       }
     ],
-    "speedup": "22× with source maps, 25× without"
+    "speedup": "23× with source maps, 23× without"
   },
   "viteBuild": {
-    "what": "Production vite build of all 137 ui-kit components as one library (examples/ui-kit/bench-build.mjs, 3 rounds; median of 3 runs)",
+    "what": "Production vite build of all 137 ui-kit components as one library (examples/ui-kit/bench-build.mjs, 5 rounds; one run)",
     "components": 137,
     "rows": [
       {
         "compiler": "Stencil v5 (@stencil/unplugin)",
-        "firstMs": 3890,
-        "warmMedianMs": 2955
+        "firstMs": 2701,
+        "warmMedianMs": 2425
       },
       {
         "compiler": "stencilrs (@popcorn245/stencilrs/vite)",
-        "firstMs": 1167,
-        "warmMedianMs": 1002
+        "firstMs": 745,
+        "warmMedianMs": 517
       }
     ],
-    "speedup": "2.9× warm, 3.3× first build"
+    "speedup": "4.7× warm, 3.6× first build"
   },
   "stencilBuild": {
     "what": "Full `stencil build` of the ui-kit (type-check, loader-bundle, standalone, www, docs-json), 5 runs, medians",
@@ -85,7 +85,7 @@
     }
   },
   "coldBuild": {
-    "date": "2026-11-21",
+    "date": "2026-12-09",
     "preview": false,
     "machine": "Intel Core i9-10850K CPU @ 3.60GHz, 20 logical cores, 64 GB, Windows_NT 10.0.26120 (win32-x64), Node 26.12.1",
     "loadavgAtStart": [
@@ -98,51 +98,51 @@
     "rows": [
       {
         "compiler": "stencilrs (@popcorn245/stencilrs/vite)",
-        "wallMedianMs": 812,
-        "buildEndMedianMs": 784,
+        "wallMedianMs": 1096,
+        "buildEndMedianMs": 1063,
         "wallSpreadMs": [
-          800,
-          821
+          1076,
+          1126
         ],
         "wallRunsMs": [
-          803,
-          821,
-          810,
-          814,
-          812,
-          814,
-          806,
-          816,
-          808,
-          800
+          1126,
+          1090,
+          1099,
+          1093,
+          1092,
+          1076,
+          1098,
+          1097,
+          1080,
+          1096
         ]
       },
       {
         "compiler": "Stencil v5 (@stencil/unplugin)",
-        "wallMedianMs": 3935,
-        "buildEndMedianMs": 3897,
+        "wallMedianMs": 3510,
+        "buildEndMedianMs": 3470,
         "wallSpreadMs": [
-          3897,
-          3965
+          3446,
+          3670
         ],
         "wallRunsMs": [
-          3915,
-          3965,
-          3928,
-          3897,
-          3904,
-          3935,
-          3941,
-          3944,
-          3914,
-          3937
+          3621,
+          3446,
+          3546,
+          3455,
+          3481,
+          3457,
+          3510,
+          3478,
+          3542,
+          3670
         ]
       }
     ],
-    "speedup": "4.8× wall, 5.0× to build end"
+    "speedup": "3.2× wall, 3.3× to build end"
   },
   "coldDev": {
-    "date": "2026-11-21",
+    "date": "2026-12-09",
     "preview": false,
     "machine": "Intel Core i9-10850K CPU @ 3.60GHz, 20 logical cores, 64 GB, Windows_NT 10.0.26120 (win32-x64), Node 26.12.1",
     "loadavgAtStart": [
@@ -155,45 +155,45 @@
     "rows": [
       {
         "compiler": "stencilrs (@popcorn245/stencilrs/vite)",
-        "firstResponseMedianMs": 423,
+        "firstResponseMedianMs": 438,
         "firstResponseSpreadMs": [
-          418,
-          433
+          424,
+          472
         ],
         "firstResponseRunsMs": [
-          423,
-          421,
-          426,
           424,
-          420,
-          423,
-          433,
-          422,
-          430,
-          418
+          444,
+          472,
+          439,
+          438,
+          441,
+          425,
+          427,
+          435,
+          430
         ]
       },
       {
         "compiler": "Stencil v5 (@stencil/unplugin)",
-        "firstResponseMedianMs": 1211,
+        "firstResponseMedianMs": 1223,
         "firstResponseSpreadMs": [
-          1144,
-          2259
+          1120,
+          1301
         ],
         "firstResponseRunsMs": [
-          1208,
+          1213,
+          1215,
+          1292,
+          1301,
+          1287,
+          1253,
+          1220,
+          1120,
           1223,
-          1163,
-          1144,
-          1168,
-          1202,
-          2075,
-          2259,
-          2093,
-          1211
+          1198
         ]
       }
     ],
-    "speedup": "2.9×"
+    "speedup": "2.8×"
   }
 }
