@@ -18,7 +18,7 @@ const here = join(root, 'runtime-string.js');
 
 // The baseline: its runtime-string.js (and what it imports) from the ref, and the same server bundle pointed at it.
 const dir = mkdtempSync(join(tmpdir(), 'rs-base-'));
-for (const f of ['runtime-string.js', 'nonce.js', 'runtime-string-dom.js']) writeFileSync(join(dir, f), execFileSync('git', ['show', `${ref}:${f}`], { cwd: root, maxBuffer: 1 << 26 }));
+for (const f of ['runtime-string.js', 'nonce.js', 'compact-ids.js', 'runtime-string-dom.js']) writeFileSync(join(dir, f), execFileSync('git', ['show', `${ref}:${f}`], { cwd: root, maxBuffer: 1 << 26 }));
 writeFileSync(join(dir, 'entry-server.js'), readFileSync(entry, 'utf8').replace('"@popcorn245/stencilrs/runtime/string"', JSON.stringify(join(dir, 'runtime-string.js'))));
 
 const mk = async (rt, e) => (await import(pathToFileURL(rt))).createStringRenderer(() => import(pathToFileURL(e)));
