@@ -667,6 +667,99 @@ export class Cx_varcustomlong { render() { return <div style={{ '--x': 'red blue
   'x-varrepeat': `import { Component, Prop, h } from '@stencil/core';
 @Component({ tag: 'x-varrepeat', encapsulation: { type: 'shadow' } })
 export class Cx_varrepeat { @Prop() s = 'color: var(--a); color: var(--b)'; render() { return <div style={this.s}>a</div>; } }`,
+  // h() vnodes with a static tag, plain props and text or vnode children.
+  'x-icon': `import { Component, h } from '@stencil/core';
+const SHAPES: [string, Record<string, string>][] = [['circle', { cx: '12', cy: '12', r: '9' }], ['path', { d: 'M12 7v5' }]];
+const Icon = () => <svg viewBox="0 0 24 24">{SHAPES.map(([tag, attrs]) => h(tag, { ...attrs }))}</svg>;
+@Component({ tag: 'x-icon', styles: ':host{display:inline-block}', encapsulation: { type: 'shadow' } })
+export class XIcon {
+  render() { return <Icon />; }
+}`,
+  'x-hdom': `import { Component, Prop, h } from '@stencil/core';
+@Component({ tag: 'x-hdom', styles: '.a{color:red}', encapsulation: { type: 'scoped' } })
+export class XHdom {
+  @Prop() label = 'a & b <c> "q"';
+  render() {
+    return <section>
+      {h('div', { class: { on: true, off: false }, id: 'd1', 'data-x': this.label, hidden: false, title: null, tabindex: 3 }, 'text ', h('b', { className: 'bold' }, this.label, 7), null, false, ['x', h('i', null)], 0)}
+      {h('p', { style: { color: 'red' } }, 'styled')}
+      {[1, 2].map((n) => h('span', { key: n }, 'n', n))}
+      {h('ul', null, h('li', null, 'one'), h('li', { class: 'two' }, h('em', null, 'two')))}
+      {h('div', null)}
+    </section>;
+  }
+}`,
+  'x-hsvg': `import { Component, h } from '@stencil/core';
+@Component({ tag: 'x-hsvg', encapsulation: { type: 'shadow' } })
+export class XHsvg {
+  render() {
+    return <div>
+      {h('svg', { viewBox: '0 0 10 10', class: 'a', width: 10 }, h('linearGradient', { id: 'g' }, h('stop', { offset: '0', 'stop-color': 'red' })), h('g', { class: 'grp' }, h('rect', { x: 1, y: 2, width: '3', height: 4 }), h('text', { x: 1 }, 'a<b & c')))}
+      <svg viewBox="0 0 4 4"><g>{h('circle', { r: 1, fill: true, stroke: false, 'data-n': null })}</g>{[h('path', { d: 'M0 0' }), 'tail']}</svg>
+    </div>;
+  }
+}`,
+  'x-hevent': `import { Component, h } from '@stencil/core';
+@Component({ tag: 'x-hevent', encapsulation: { type: 'shadow' } })
+export class XHevent { render() { return <div>{h('button', { onClick: () => {} }, 'go')}</div>; } }`,
+  'x-hevent2': `import { Component, h } from '@stencil/core';
+@Component({ tag: 'x-hevent2', encapsulation: { type: 'shadow' } })
+export class XHevent2 { render() { return <div>{h('button', { onclick: () => {} }, 'go')}</div>; } }`,
+  'x-href': `import { Component, h } from '@stencil/core';
+@Component({ tag: 'x-href', encapsulation: { type: 'shadow' } })
+export class XHref { render() { return <div>{h('span', { ref: () => {} }, 'r')}</div>; } }`,
+  'x-hfn': `import { Component, h } from '@stencil/core';
+const Row = (p: any, kids: any) => <li>{p.n}{kids}</li>;
+@Component({ tag: 'x-hfn', encapsulation: { type: 'shadow' } })
+export class XHfn { render() { return <ul>{h(Row, { n: 1 }, 'kid')}</ul>; } }`,
+  'x-hmix': `import { Component, Prop, h } from '@stencil/core';
+@Component({ tag: 'x-hmix', encapsulation: { type: 'scoped' } })
+export class XHmix {
+  @Prop() n = 2;
+  render() {
+    return <div>
+      {Array.from({ length: this.n }, (_, i) => <p key={i}><x-leaf a={i} b="b"></x-leaf>{h('em', { class: 'e' + i }, 'e', i)}{[1, 2].map((j) => h('u', null, j))}</p>)}
+      {h('div', null, h('span', null, 'a'), h('span', null, 'b'))}
+      <x-leaf a="after" b="x"></x-leaf>
+    </div>;
+  }
+}`,
+  'x-hlight': `import { Component, h } from '@stencil/core';
+@Component({ tag: 'x-hlight', styles: 'b{color:red}' })
+export class XHlight { render() { return <div>{h('b', { class: 'x' }, 'light')}</div>; } }`,
+  'x-hsvgdiv': `import { Component, h } from '@stencil/core';
+@Component({ tag: 'x-hsvgdiv', encapsulation: { type: 'shadow' } })
+export class XHsvgdiv { render() { return <svg><g>{h('div', null, 'x')}</g></svg>; } }`,
+  'x-hsvgstyle': `import { Component, h } from '@stencil/core';
+@Component({ tag: 'x-hsvgstyle', encapsulation: { type: 'shadow' } })
+export class XHsvgstyle { render() { return <svg>{h('rect', { style: { fill: 'red' } })}</svg>; } }`,
+  'x-hvoid': `import { Component, h } from '@stencil/core';
+@Component({ tag: 'x-hvoid', encapsulation: { type: 'shadow' } })
+export class XHvoid { render() { return <div>{h('br', null)}</div>; } }`,
+  'x-hdomprop': `import { Component, h } from '@stencil/core';
+@Component({ tag: 'x-hdomprop', encapsulation: { type: 'shadow' } })
+export class XHdomprop { render() { return <div>{h('div', { innerHTML: '<b>x</b>' })}</div>; } }`,
+  'x-hcustom': `import { Component, h } from '@stencil/core';
+@Component({ tag: 'x-hcustom', encapsulation: { type: 'shadow' } })
+export class XHcustom { render() { return <div>{h('x-leaf', { a: 'v' })}</div>; } }`,
+  'x-hobj': `import { Component, h } from '@stencil/core';
+@Component({ tag: 'x-hobj', encapsulation: { type: 'shadow' } })
+export class XHobj { render() { return <div>{h('span', { data: { a: 1 } }, 'o')}</div>; } }`,
+  'x-hkidtpl': `import { Component, h } from '@stencil/core';
+@Component({ tag: 'x-hkidtpl', encapsulation: { type: 'shadow' } })
+export class XHkidtpl { render() { return <div>{h('div', null, <b>tpl</b>)}</div>; } }`,
+  'x-htable': `import { Component, h } from '@stencil/core';
+@Component({ tag: 'x-htable', encapsulation: { type: 'shadow' } })
+export class XHtable { render() { return <div>{h('table', null, h('tr', null))}</div>; } }`,
+  'x-hfo': `import { Component, h } from '@stencil/core';
+@Component({ tag: 'x-hfo', encapsulation: { type: 'shadow' } })
+export class XHfo { render() { return <svg>{h('foreignObject', null, h('div', null, 'x'))}</svg>; } }`,
+  'x-htbody': `import { Component, h } from '@stencil/core';
+@Component({ tag: 'x-htbody', encapsulation: { type: 'shadow' } })
+export class XHtbody { render() { return <table><tbody>{h('div', null, 'x')}</tbody></table>; } }`,
+  'x-hroot': `import { Component, h } from '@stencil/core';
+@Component({ tag: 'x-hroot', encapsulation: { type: 'shadow' } })
+export class XHroot { render() { return h('div', { class: 'r' }, 'root', h('b', null, 'x')) as any; } }`,
 };
 
 /** Pages: [name, html, options?, fallbackReason?]. A reason (substring) means the string renderer must fall back. */
@@ -821,6 +914,26 @@ export const PAGES = [
   ['FALLBACK CR in a <pre>', '<pre>\r\nx\r\ny</pre>', undefined, '<pre>'],
   ['FALLBACK CR in a <textarea>', '<textarea>\r\nx</textarea>', undefined, 'textarea'],
   ['FALLBACK a control character with CRLF', '<div>\r\n\u0001</div>', undefined, 'control'],
+  ['h(): an svg icon drawn from data (static tags, attributes)', '<x-icon></x-icon>'],
+  ['h(): scoped, nested children, text escaping, class, style, keys', '<x-hdom label="x &amp; <y>"></x-hdom>'],
+  ['h(): svg namespace, standalone and inside an svg template', '<x-hsvg></x-hsvg>'],
+  ['h(): a vnode as the render result', '<x-hroot></x-hroot>'],
+  ['h(): in a page with other components, twice', '<x-icon></x-icon><x-hdom></x-hdom><x-icon></x-icon>'],
+  ['FALLBACK h() with an event handler', '<x-hevent></x-hevent>', undefined, 'event handler'],
+  ['FALLBACK h() with a lowercase on* handler', '<x-hevent2></x-hevent2>', undefined, 'plain value'],
+  ['FALLBACK h() with a ref', '<x-href></x-href>', undefined, 'ref'],
+  ['h(): a functional component as the tag (called, as the DOM runtime does)', '<x-hfn></x-hfn>'],
+  ['h(): among components and lists, with and without a scope', '<x-hmix n="3"></x-hmix><x-hlight></x-hlight>'],
+  ['FALLBACK h() a void element', '<x-hvoid></x-hvoid>', undefined, '<br>'],
+  ['FALLBACK h() an html tag inside svg', '<x-hsvgdiv></x-hsvgdiv>', undefined, '<div>'],
+  ['FALLBACK h() style on an svg element', '<x-hsvgstyle></x-hsvgstyle>', undefined, 'style'],
+  ['FALLBACK h() with a custom element tag', '<x-hcustom></x-hcustom>', undefined, 'custom element'],
+  ['FALLBACK h() with a DOM property', '<x-hdomprop></x-hdomprop>', undefined, 'property'],
+  ['FALLBACK h() with an object prop', '<x-hobj></x-hobj>', undefined, 'plain value'],
+  ['FALLBACK h() with a template child', '<x-hkidtpl></x-hkidtpl>', undefined, 'child'],
+  ['FALLBACK h() with a table tag', '<x-htable></x-htable>', undefined, '<table>'],
+  ['FALLBACK h() foreignObject', '<x-hfo></x-hfo>', undefined, 'foreignObject'],
+  ['FALLBACK h() in a table section', '<x-htbody></x-htbody>', undefined, 'h() vnode in a table'],
 ];
 
 /** The component sources: the SSR fixtures, then the extra ones. */

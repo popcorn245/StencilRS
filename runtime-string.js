@@ -13,7 +13,9 @@
 // the happy-dom renderer's, so anything it cannot reproduce exactly is a fallback:
 //   - a `<slot>` outside shadow DOM (slot relocation), light children inside a light-DOM component,
 //   - an async hook, a timer or microtask started by a hook, state or props changed after the first render,
-//   - signals, `h()` vnodes, dynamic tags, a `<table>` the parser would restructure (see `tableShape`), `<select>`, `<textarea>`, `<template>`, `<math>`, and
+//   - signals, `h()` vnodes other than a static tag with plain attributes and text or vnode children (handlers, refs,
+//     functional or custom element tags, templates as children), dynamic tags, a `<table>` the parser would restructure
+//     (see `tableShape`), `<select>`, `<textarea>`, `<template>`, `<math>`, and
 //     elements and properties whose DOM behaviour is not reproduced (`runtime-string-dom.js` lists the DOM),
 //   - a hook that touches the DOM, however it does so: while a page renders, every DOM global (`window`,
 //     `document`, `HTMLElement`, ...) is an accessor that falls back, and so is any element member read from a
@@ -121,7 +123,13 @@ for (const name of ELEMENT_PROPS) {
 
 export const Host = { __host: true };
 export const Fragment = (_props, children) => children;
-export const h = () => fallback('h() vnode');
+// A vnode is the runtime's own (`h` in runtime.js); what it renders to is decided by `buildH`.
+export const h = (tag, props, ...children) => {
+  children = children.flat(Infinity);
+  if (typeof tag === 'function' && tag !== Fragment) return fc(tag, props || {}, children);
+  if (tag === Host) fallback('h(Host)');
+  return { $h: 1, tag, props: props || {}, children, k: props?.key };
+};
 const fcUtils = { forEach: () => fallback('functional component utilities'), map: () => fallback('functional component utilities') };
 export const fc = (fn, props, children) => (typeof fn === 'string' ? fallback('dynamic tag') : fn(props, children, fcUtils));
 export const Env = {};
@@ -511,12 +519,13 @@ const compile = (tmpl, page) => {
   tmpl.parts.forEach(([m], i) => (partOf.get(m) || partOf.set(m, []).get(m)).push(i));
   const topIdx = new Map(tree.map((nd, i) => [nd, i]));
   const partTop = [];
+  const pSvg = []; // for a node part: whether its parent element is svg, or null at the top of the template
   const cmps = []; // the component elements, in document order
   const cmpOfM = []; // marked index -> index in `cmps`
   const tagOfM = [];
   const svgOfM = [];
   const attrsOfM = [];
-  const emit = (nd, parentRaw) => {
+  const emit = (nd, parentRaw, par) => {
     const ti = topIdx.has(nd) ? topIdx.get(nd) : -1;
     if (nd.t === 't') {
       if (ti >= 0) {
@@ -527,6 +536,7 @@ const compile = (tmpl, page) => {
       if (nd.m !== undefined) {
         flush();
         for (const pi of partOf.get(nd.m) || []) {
+          pSvg[pi] = par === null ? null : par.svg;
           prog.push({ k: PART, i: pi });
           partTop[pi] = ti >= 0;
         }
@@ -560,13 +570,13 @@ const compile = (tmpl, page) => {
       const kidsCtx = cmp && nd.kids.length > 0;
       if (kidsCtx) (flush(), prog.push({ k: CTXIN, ci: cmps.length - 1 }));
       if (!VOID.has(nd.tag) || nd.svg) {
-        for (const kid of nd.kids) emit(kid, raw);
+        for (const kid of nd.kids) emit(kid, raw, nd);
         if (kidsCtx) (flush(), prog.push({ k: CTXOUT }));
         buf += `</${nd.tag}>`;
       }
     }
   };
-  for (const nd of tree) emit(nd, false);
+  for (const nd of tree) emit(nd, false, null);
   flush();
   // The count of top-level nodes a build of this template has, apart from its top-level parts: with a host (`cH`), where a
   // text is a mark and a text, or without (`c0`).
@@ -603,6 +613,8 @@ const compile = (tmpl, page) => {
     svgOfM,
     attrsOfM,
     partTop,
+    pSvg,
+    svgTop: !!tmpl.svg,
   };
 };
 const compiled = (tmpl, page) => {
@@ -925,7 +937,15 @@ const build = (tmpl, vals, H, offset, ctx = '') => {
           f.ph[i] = str;
           f.pc[i] = H ? (H.__seq++ << 2) | c : c;
         } else {
-          f.ph[i] = buildValue(v, H, false, s.hc[m]);
+          // The namespace an h() vnode in this part gets: that of the element the part is in (`setH` in runtime.js).
+          const outer = SVGP;
+          const here = s.pSvg[i];
+          SVGP = here == null ? s.svgTop || outer : here;
+          try {
+            f.ph[i] = buildValue(v, H, false, s.hc[m]);
+          } finally {
+            SVGP = outer;
+          }
           f.pc[i] = CNT;
         }
         break;
@@ -983,6 +1003,69 @@ const build = (tmpl, vals, H, offset, ctx = '') => {
   return f;
 };
 
+/** Whether the element a value is written into is an svg element (not <foreignObject>): where an h() vnode is made. */
+let SVGP = false;
+const VNODE_NO_SVG = new Set(['foreignObject', 'title', 'desc', 'script', 'style']);
+
+/** An element made by `h()` called directly (`setH` of runtime.js): its element and marker claims, its props, then its children as a list. */
+class Elem {
+  constructor(H, tag, a, b, ops, kids) {
+    this.$k = 4;
+    this.H = H;
+    this.tag = tag;
+    this.a = a;
+    this.b = b;
+    this.ops = ops;
+    this.kids = kids;
+  }
+}
+const buildH = (v, H, conn) => {
+  const tag = v.tag;
+  if (typeof tag !== 'string') fallback('an h() vnode with a tag that is not a string');
+  if (H === null) fallback('an h() vnode outside a component');
+  if (tag === Fragment) fallback('h(Fragment)');
+  const svg = tag === 'svg' || SVGP;
+  if (svg) {
+    if (!/^[a-zA-Z][a-zA-Z0-9]*$/.test(tag) || VNODE_NO_SVG.has(tag) || VOID.has(tag) || PLAIN.has(tag) && tag !== 'a') fallback(`<${tag}> in an h() vnode in svg`);
+  } else if (tag.includes('-')) fallback(`the custom element <${tag}> in an h() vnode`);
+  else if (!PLAIN.has(tag) || tag === 'style' || tag === 'slot' || VOID.has(tag)) fallback(`<${tag}> in an h() vnode`);
+  const props = v.props;
+  for (const k in props) {
+    const x = props[k];
+    if (k === 'key' || k === 'children') continue;
+    if (k === 'ref') fallback('a ref on an h() vnode');
+    if (/^on[A-Z-]/.test(k)) fallback(`the event handler ${k} on an h() vnode`);
+    if (k === 'style' && svg) fallback('a style on an svg h() vnode');
+    if (k === 'class' || k === 'className' || k === 'style') {
+      if (typeof x === 'function' || typeof x === 'symbol' || typeof x === 'bigint') fallback(`the ${k} of an h() vnode`);
+    } else if (x !== null && typeof x !== 'string' && typeof x !== 'number' && typeof x !== 'boolean' && x !== undefined) fallback(`the prop ${k} of an h() vnode is not a plain value`);
+  }
+  const children = v.children;
+  for (let i = 0; i < children.length; i++) {
+    const c = children[i];
+    if (c !== null && c !== undefined && typeof c !== 'string' && typeof c !== 'number' && typeof c !== 'boolean' && !(typeof c === 'object' && c.$h === 1)) fallback('an h() vnode child that is not text or a vnode');
+  }
+  // claim the element and its marker, then the props (no claims), then the children
+  const a = H.__seq++;
+  const b = H.__seq++;
+  H.__live++; // its props may hold handlers and refs, which the client must run
+  const ops = [];
+  setSpread(ops, tag, undefined, svg, props, H);
+  // A scoped component's styled elements get its scope class after the props.
+  const m = H.constructor.__meta;
+  if (m.style && m.scoped && H.__sc) ops.push(['c', H.__sc]);
+  const outer = SVGP;
+  SVGP = svg; // <foreignObject> is a fallback: the children of an svg element are svg
+  let kids;
+  try {
+    kids = buildList(children, H, conn);
+  } finally {
+    SVGP = outer;
+  }
+  CNT = 1;
+  return new Elem(H, tag, a, b, ops, kids);
+};
+
 /** What `NodePart.set` makes of a value: text (a string, already written), a template, or a list. */
 const buildValue = (v, H, conn = false, ctx = '') => {
   if (v == null || v === false || v === true) {
@@ -990,7 +1073,10 @@ const buildValue = (v, H, conn = false, ctx = '') => {
     return '';
   }
   if (typeof v === 'object') {
-    if (v.$h === 1) fallback('an h() vnode');
+    if (v.$h === 1) {
+      if (ctx) fallback('an h() vnode in a table row or section');
+      return buildH(v, H, conn);
+    }
     if (v.$t !== undefined) {
       const f = build(v.$t, v.v, H, 0, ctx);
       CNT = f.cnt;
@@ -1097,6 +1183,12 @@ const emitValue = (p, w) => {
   else if (p.$k === 1) emitFrame(p, w);
   else if (p.$k === 2) emitList(p, w);
   else if (p.$k === 3) put(w, claims(w, '<!--^t', p.H, p.n, undefined, M_DOT) + `-->${p.s}`);
+  else if (p.$k === 4) {
+    // `<tag attrs r:n="a">` the children, then the marker, which is the last child
+    put(w, claims(w, `<${p.tag}${attrStr(applyOps([], p.ops))} r:n="`, p.H, p.a, undefined, M_DOT) + '">');
+    emitValue(p.kids, w);
+    put(w, claims(w, '<!--^', p.H, p.b, undefined, M_DOT) + `--></${p.tag}>`);
+  }
 };
 
 /**
