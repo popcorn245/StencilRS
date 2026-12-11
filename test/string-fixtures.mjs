@@ -567,6 +567,50 @@ export class XLeafHost {
   @Prop() v: any = 'v';
   render() { return <Host class="h"><span>{this.v}</span><span>{this.v}</span></Host>; }
 }`,
+  // var() values: kept as written (docs/runtime.md, "Server rendering").
+  'x-stylevar': `import { Component, Prop, h } from '@stencil/core';
+@Component({ tag: 'x-stylevar', styles: ':host{display:block}', encapsulation: { type: 'shadow' } })
+export class XStyleVar {
+  @Prop() c = 'background:var(--a);  color : var(--b) ;margin-top: 4px';
+  @Prop() e = '--x:red; --y: 10px; border-color: var(--bc)';
+  render() {
+    return <div>
+      <div style={{ background: 'var(--brand)' }}>tint</div>
+      <p style={{ backgroundColor: 'var(--bg)', color: 'var(--fg)', margin: 'var(--m)', padding: 'var(--p)' }}>a</p>
+      <p style={{ border: 'var(--b)', font: 'var(--f)', width: 'var(--w)', opacity: 'var(--o)', 'z-index': 'var(--z)' }}>b</p>
+      <p style={this.c}>c</p>
+      <p style={{ '--brand': '#FFF', '--Gap': '1.5em', '--ref': 'var(--brand)', color: 'red' }}>d</p>
+      <p style={this.e}>e</p>
+    </div>;
+  }
+}`,
+  'x-varmix': `import { Component, h } from '@stencil/core';
+@Component({ tag: 'x-varmix', encapsulation: { type: 'shadow' } })
+export class Cx_varmix { render() { return <div style={{ background: 'var(--x)', backgroundColor: 'red' }}>a</div>; } }`,
+  'x-varmix2': `import { Component, h } from '@stencil/core';
+@Component({ tag: 'x-varmix2', encapsulation: { type: 'shadow' } })
+export class Cx_varmix2 { render() { return <div style={{ marginTop: '4px', margin: 'var(--x)' }}>a</div>; } }`,
+  'x-varborder': `import { Component, h } from '@stencil/core';
+@Component({ tag: 'x-varborder', encapsulation: { type: 'shadow' } })
+export class Cx_varborder { render() { return <div style={{ border: '1px solid var(--x)' }}>a</div>; } }`,
+  'x-varfallback': `import { Component, h } from '@stencil/core';
+@Component({ tag: 'x-varfallback', encapsulation: { type: 'shadow' } })
+export class Cx_varfallback { render() { return <div style={{ color: 'var(--x, red)' }}>a</div>; } }`,
+  'x-varimportant': `import { Component, Prop, h } from '@stencil/core';
+@Component({ tag: 'x-varimportant', encapsulation: { type: 'shadow' } })
+export class Cx_varimportant { @Prop() s = 'color: var(--x) !important'; render() { return <div style={this.s}>a</div>; } }`,
+  'x-varmulti': `import { Component, h } from '@stencil/core';
+@Component({ tag: 'x-varmulti', encapsulation: { type: 'shadow' } })
+export class Cx_varmulti { render() { return <div style={{ margin: '0 var(--x)' }}>a</div>; } }`,
+  'x-varcalc': `import { Component, h } from '@stencil/core';
+@Component({ tag: 'x-varcalc', encapsulation: { type: 'shadow' } })
+export class Cx_varcalc { render() { return <div style={{ width: 'calc(var(--w) * 2)' }}>a</div>; } }`,
+  'x-varcustomlong': `import { Component, h } from '@stencil/core';
+@Component({ tag: 'x-varcustomlong', encapsulation: { type: 'shadow' } })
+export class Cx_varcustomlong { render() { return <div style={{ '--x': 'red blue' }}>a</div>; } }`,
+  'x-varrepeat': `import { Component, Prop, h } from '@stencil/core';
+@Component({ tag: 'x-varrepeat', encapsulation: { type: 'shadow' } })
+export class Cx_varrepeat { @Prop() s = 'color: var(--a); color: var(--b)'; render() { return <div style={this.s}>a</div>; } }`,
 };
 
 /** Pages: [name, html, options?, fallbackReason?]. A reason (substring) means the string renderer must fall back. */
@@ -660,6 +704,16 @@ export const PAGES = [
   ['FALLBACK an event that bubbles to a listener above the emitter', '<x-listenabove></x-listenabove>', undefined, 'listeners'],
   ['FALLBACK an event that a @Listen on the host hears', '<x-hostlisten></x-hostlisten>', undefined, 'listeners'],
   ['FALLBACK a style the DOM would rewrite', '<x-styleunsafe></x-styleunsafe>', undefined, 'style'],
+  ['style values that are var(), shorthands and custom properties', '<x-stylevar></x-stylevar>'],
+  ['FALLBACK var() style: x-varmix', '<x-varmix></x-varmix>', undefined, 'family'],
+  ['FALLBACK var() style: x-varmix2', '<x-varmix2></x-varmix2>', undefined, 'family'],
+  ['FALLBACK var() style: x-varborder', '<x-varborder></x-varborder>', undefined, 'style border'],
+  ['FALLBACK var() style: x-varfallback', '<x-varfallback></x-varfallback>', undefined, 'style color'],
+  ['FALLBACK var() style: x-varimportant', '<x-varimportant></x-varimportant>', undefined, 'style color'],
+  ['FALLBACK var() style: x-varmulti', '<x-varmulti></x-varmulti>', undefined, 'style margin'],
+  ['FALLBACK var() style: x-varcalc', '<x-varcalc></x-varcalc>', undefined, 'style width'],
+  ['FALLBACK var() style: x-varcustomlong', '<x-varcustomlong></x-varcustomlong>', undefined, 'style --x'],
+  ['FALLBACK var() style: x-varrepeat', '<x-varrepeat></x-varrepeat>', undefined, 'repeated'],
   ['FALLBACK page markup the HTML parser restructures', '<table><tr><td>1</td></tr></table>', undefined, 'table'],
   ['FALLBACK a page <p> that a <div> closes', '<p>a<div>b</div></p>', undefined, '<p>'],
   ['FALLBACK an entity without a semicolon', 'a &copy 2020', undefined, 'entity'],

@@ -607,12 +607,27 @@ const STYLE_PROPS = {
   opacity: /^(?:0|1|0?\.\d+)$/, 'z-index': /^-?\d+$/,
 };
 const kebab = (k) => (k.includes('-') ? k : k.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`));
+// `var(--name)` alone as a value is kept as written (verified against happy-dom, also on shorthands: `background: var(--x)`
+// stays one declaration), but a shorthand and a longhand of one family collapse in the DOM (`background: var(--x);
+// background-color: red` leaves one), so a family (the property's first word) with a `var()` declaration may have no other.
+const STYLE_VAR = /^var\(--[A-Za-z_][\w-]*\)$/;
+const STYLE_VAR_PROPS = new Set('background margin padding border border-color border-width border-style border-top border-right border-bottom border-left font outline box-shadow transition flex gap'.split(' '));
+// A custom property set directly (`--brand: #fff`): one token, which the DOM keeps as written (a longer value may be rewritten).
+const STYLE_CUSTOM = /^--[A-Za-z_][\w-]*$/;
+const STYLE_CUSTOM_VALUE = /^(?:[A-Za-z0-9#%.+-]+|var\(--[A-Za-z_][\w-]*\))$/;
+const styleFamily = (prop) => prop.split('-', 1)[0];
 const styleDecl = (out, prop, value) => {
-  const re = STYLE_PROPS[prop];
+  const custom = STYLE_CUSTOM.test(prop);
   const v = typeof value === 'number' ? String(value) : value;
+  const isVar = typeof v === 'string' && STYLE_VAR.test(v);
+  const re = custom ? STYLE_CUSTOM_VALUE : isVar ? (STYLE_PROPS[prop] || STYLE_VAR_PROPS.has(prop) ? STYLE_VAR : null) : STYLE_PROPS[prop];
   if (!re || typeof v !== 'string' || !re.test(v)) fallback(`style ${prop}: ${String(value).slice(0, 30)}`);
-  if (typeof value === 'number' && prop !== 'opacity' && prop !== 'z-index') fallback(`style ${prop} as a number`);
+  if (typeof value === 'number' && !custom && prop !== 'opacity' && prop !== 'z-index') fallback(`style ${prop} as a number`);
   if (out.some((d) => d.startsWith(`${prop}:`))) fallback('a repeated style property');
+  if (!custom) {
+    const fam = styleFamily(prop);
+    if (out.some((d) => !d.startsWith('--') && styleFamily(d.slice(0, d.indexOf(':'))) === fam && (isVar || d.includes(': var(')))) fallback(`style ${prop} next to a var() of its shorthand family`);
+  }
   out.push(`${prop}: ${v};`);
 };
 const styleText = (v) => {
