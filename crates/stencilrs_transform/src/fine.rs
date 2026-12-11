@@ -109,7 +109,10 @@ pub fn generate(
     let dec = |n: &str| aliases.get(n).cloned().unwrap_or_else(|| n.to_owned());
     let component_dec = dec("Component");
     let stencil_decs: Vec<String> = MEMBER_DECORATORS_TO_REMOVE.iter().map(|d| dec(d)).collect();
-    let is_custom = |d: &Decorator| is_custom_decorator(d, &stencil_decs, &component_dec);
+    let page_names = crate::page::names(program);
+    let page_dec = page_names.page.clone().unwrap_or_default();
+    // `@Page` is consumed here (docs/pages.md), not applied.
+    let is_custom = |d: &Decorator| decorator_name(d) != Some(page_dec.as_str()) && is_custom_decorator(d, &stencil_decs, &component_dec);
     let mut uses_decorate = false;
 
     let mut jsx = JsxCompiler {
@@ -120,6 +123,8 @@ pub fn generate(
         scope: None,
         emulate_slots: false,
         pending_class: None,
+        dynamic_name: page_names.dynamic.clone(),
+        page_server: opts.page_server,
     };
     let mut style_imports = Vec::new();
     let mut after_classes: Vec<(u32, String)> = Vec::new();
@@ -160,6 +165,22 @@ pub fn generate(
         }
         for d in &class.decorators {
             ed.remove(d.span.start, d.span.end);
+        }
+        // `@Page({...})`: the options stay as `Class.__page` for the server (the prerender step and `pages.js` read them); a browser build has no use for them,
+        // nor for the static members only the server runs.
+        let page_options = page_names.page.as_deref().and_then(|p| crate::page::page_decorator(class, p)).and_then(|d| crate::page::page_options(d));
+        if page_options.is_some() && !opts.page_server {
+            for el in &class.body.body {
+                let (span, is_static, key) = match el {
+                    ClassElement::MethodDefinition(m) => (m.span, m.r#static, property_key_name(&m.key)),
+                    ClassElement::PropertyDefinition(p) => (p.span, p.r#static, property_key_name(&p.key)),
+                    _ => continue,
+                };
+                if is_static && key.is_some_and(|k| crate::page::SERVER_STATICS.contains(&k.as_str())) {
+                    ed.remove(span.start, span.end);
+                    consumed.push(span);
+                }
+            }
         }
         // Stencil's `hasSlotRelocation`: only a class whose own JSX has a `<slot>` relocates its
         // host's children (the runtime looks up the class chain). Others leave them alone.
@@ -259,10 +280,14 @@ pub fn generate(
         // before `__rs_define` registers it (`docs/decorators.md`).
         if let Some(cls) = &name {
             let mut calls = custom_member_calls(class, source, &mut ed, cls, &is_custom);
+
             calls.extend(custom_class_call(class, source, cls, &is_custom));
             if !calls.is_empty() {
                 uses_decorate = true;
                 after_classes.push((stmt_end, calls.join("\n")));
+            }
+            if let (Some(o), true) = (page_options, opts.page_server) {
+                after_classes.push((stmt_end, format!("{cls}.__page = {};", o.span.source_text(source))));
             }
         }
 
@@ -530,6 +555,9 @@ struct JsxCompiler<'s> {
     emulate_slots: bool,
     /// Classes the current element gets besides its own (scope, slot container).
     pending_class: Option<String>,
+    /// The local name of `Dynamic` from the page module, and whether the server-only parts of it are kept (`CodegenOptions2::page_server`).
+    dynamic_name: Option<String>,
+    page_server: bool,
 }
 
 /// The component class a JSX tree belongs to.
@@ -600,6 +628,10 @@ impl<'s> JsxCompiler<'s> {
 
     /// `<Fn a={1}>kids</Fn>` → `__rs_fc(Fn, { a: 1 }, [kids])`.
     fn functional(&mut self, el: &JSXElement, tag: &str) -> Result<String, String> {
+        // A `<Dynamic>` in a browser build: an empty part. The server renders it, so its loader, body and fallback leave the bundle.
+        if !self.page_server && self.dynamic_name.as_deref() == Some(tag) {
+            return Ok(format!("__rs_fc({tag}, {{}}, [])"));
+        }
         let mut props = Vec::new();
         for a in &el.opening_element.attributes {
             match a {

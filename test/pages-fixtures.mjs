@@ -32,7 +32,7 @@ export class CartCount {
 
 /** The product page: static data, a stock badge and a cart link as holes, a list in the body of one, and a fallback. */
 export const PRODUCT_PAGE = `import { Component, Prop, h } from '@stencil/core';
-import { Page, Dynamic } from ${JSON.stringify(PAGE_URL)};
+import { Page, Dynamic } from '@popcorn245/stencilrs/page';
 @Page({ route: '/products/:id' })
 @Component({ tag: 'product-page', encapsulation: { type: 'shadow' } })
 export class ProductPage {
@@ -67,7 +67,7 @@ export function writeBundle(runtimeUrl, extra = {}, { pages = {} } = {}) {
     const errors = diagnostics.filter((d) => d.level === 'error');
     if (errors.length) throw new Error(`${tag}: ${errors.map((d) => d.message).join('\n')}`);
     const file = join(dir, `${tag}.mjs`);
-    writeFileSync(file, code.replaceAll('"@popcorn245/stencilrs/runtime"', JSON.stringify(runtimeUrl)));
+    writeFileSync(file, code.replaceAll('"@popcorn245/stencilrs/runtime"', JSON.stringify(runtimeUrl)).replaceAll('"@popcorn245/stencilrs/page"', JSON.stringify(PAGE_URL)));
     urls.push(pathToFileURL(file).href);
   }
   void pages;

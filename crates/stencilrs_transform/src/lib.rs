@@ -20,6 +20,7 @@ mod inherit;
 mod jsdoc;
 mod locals;
 pub mod meta;
+pub mod page;
 mod prop_type;
 mod resolve;
 pub mod scope_css;
@@ -55,6 +56,9 @@ pub struct TranspileResult {
     #[serde(rename = "compilerMeta")]
     pub compiler_meta: Vec<String>,
     pub components: Vec<ComponentMeta>,
+    /// `@Page` classes (docs/pages.md): route, params, which static members and holes the page has.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub pages: Vec<page::PageMeta>,
     pub diagnostics: Vec<Diagnostic>,
     /// The other files the components' ancestor classes were read from. A bundler compiles
     /// those with `transform_as_base_class` (as @stencil/unplugin does), so they extend `HTMLElement`.
@@ -177,8 +181,18 @@ pub fn transpile(source: &str, opts: &TranspileOptions) -> TranspileResult {
     if opts.component_export == ComponentExport::Ssr && !analysis.failed {
         diagnostics.extend(ssr_reserved_attributes(&analysis.components));
     }
+    // `@Page` and `<Dynamic>`: read, and checked.
+    let (pages, page_diagnostics) = if analysis.failed {
+        (Vec::new(), Vec::new())
+    } else {
+        let aliases = analyze::import_aliases(&parsed.program);
+        let component = aliases.get("Component").cloned().unwrap_or_else(|| "Component".to_owned());
+        page::scan(&parsed.program, &analysis.components, &component, opts.component_export)
+    };
+    let page_failed = page_diagnostics.iter().any(|d| d.level == Level::Error);
+    diagnostics.extend(page_diagnostics);
     // When Stencil throws, `transpileSync` returns the source as it came in.
-    let generated = if analysis.failed {
+    let generated = if analysis.failed || page_failed {
         Ok(codegen::Generated {
             code: source.to_owned(),
             map: None,
@@ -211,6 +225,7 @@ pub fn transpile(source: &str, opts: &TranspileOptions) -> TranspileResult {
         map,
         compiler_meta,
         components: analysis.components,
+        pages,
         diagnostics,
         base_classes,
         deps: resolver
