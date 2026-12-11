@@ -52,6 +52,47 @@ const fallback = (why) => {
 export const template = (html, parts = [], svg = false, host = null) => ({ html, parts, svg, host, s: null });
 export const t = (tmpl, v, k) => ({ $t: tmpl, v, k });
 
+// Compiled render functions (the compiler's `ssrRender` option, crates/stencilrs_transform/src/ssr.rs): a component whose `render()` is leaf
+// markup (static elements, text parts, inline event handlers) has an `__ssr()` method that writes its content as one string, with the claim
+// numbers of the markers and texts in it, and says so by calling `ssrEnd`. `renderComponent` calls it in place of `render()`; when a value is
+// not plain text it returns what `render()` would have (a `t()`), and the render goes on as it always did. What `ssrEnd` does is what `build`
+// and `quick` do for such a template: the claim counter, the component's events, and the listeners the client has to wake.
+const SSR_DONE = { $ssr: 1 };
+let SSR_STR = '';
+let SSR_N = 0;
+const SSR_EVENTS = new Map();
+/** A text part's value (a string or a number) as the runtime writes it: `String(v)` for a number, `escText` for a string. */
+export const ssrEsc = (v) => (typeof v === 'string' ? escText(v) : String(v));
+/**
+ * Ends a compiled render: `str` is the content, `n` the claim counter after it, `ev` the component's event parts as `name:type,...` in part
+ * order (or null), `bits` which of them have a handler (bit i for event i).
+ */
+export const ssrEnd = (host, str, n, ev, bits) => {
+  if (ev !== null) {
+    let types = SSR_EVENTS.get(ev);
+    if (types === undefined) {
+      types = [];
+      for (const pair of ev.split(',')) {
+        const at = pair.indexOf(':');
+        // The compiler wrote the event types itself: a name whose type is not the one the runtime makes of it is a compiler bug, and the page is rendered by happy-dom instead.
+        if (eventType(pair.slice(0, at)) !== pair.slice(at + 1)) fallback(`the compiled event type of ${pair}`);
+        types.push(pair.slice(at + 1));
+      }
+      SSR_EVENTS.set(ev, types);
+    }
+    host.__live++;
+    const evs = (host.__evs ||= []);
+    for (let i = 0; i < types.length; i++) {
+      const type = types[i];
+      if (!evs.includes(type)) evs.push(type);
+      if ((bits >> i) & 1) RC.listen[type] = (RC.listen[type] | 0) + 1;
+    }
+  }
+  SSR_STR = str;
+  SSR_N = n;
+  return SSR_DONE;
+};
+
 const PROP = 1;
 const T_BOOLEAN = 256, T_NUMBER = 128, T_STRING = 64;
 const REFLECT = 32;
@@ -1879,6 +1920,10 @@ const renderComponent = (host) => {
   }
   const root = RC.root;
   const shadow = !!meta.shadow;
+  // Its compiled render function, when the class has one of its own and its templates are the ones it was compiled for (a style mode rewrites their scope class).
+  let ssr = meta.$ssr;
+  if (ssr === undefined) ssr = meta.$ssr = Object.prototype.hasOwnProperty.call(C.prototype, '__ssr');
+  ssr = ssr && (sc === null || sc.sid === meta.tag);
   let rc = root;
   let styles = null;
   let scAt = -1; // where the scope class goes among the host's attribute changes: after what the hooks made, before what the render makes
@@ -1909,7 +1954,7 @@ const renderComponent = (host) => {
       try {
         if (host.render instanceof AsyncFunction) fallback('an async render');
         try {
-          out = host.render();
+          out = ssr ? host.__ssr() : host.render();
         } catch (e) {
           thrown(e, 'render');
         }
@@ -1918,7 +1963,10 @@ const renderComponent = (host) => {
       }
       host.__seq = 0;
       host.__seq++; // the root marker: claim 0
-      if (out != null && out.$t !== undefined && out.$t.host) {
+      if (out === SSR_DONE) {
+        host.__seq = SSR_N;
+        put(content, SSR_STR);
+      } else if (out != null && out.$t !== undefined && out.$t.host) {
         const hostParts = out.$t.host;
         for (let i = 0; i < hostParts.length; i++) {
           const [type, name] = hostParts[i];

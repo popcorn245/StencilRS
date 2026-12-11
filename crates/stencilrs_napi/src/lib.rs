@@ -65,6 +65,8 @@ pub struct JsTranspileOptions {
     pub use_define_for_class_fields: Option<bool>,
     /// Keep the server-only parts of `@Page` components and their `<Dynamic>`s. Default true; a browser build passes false.
     pub page_server: Option<bool>,
+    /// Write the string renderer's compiled render functions (`__ssr`) for leaf components. Default false; the string renderer's server bundle sets it.
+    pub ssr_render: Option<bool>,
     /// The output to generate, as Stencil's `componentExport`: `"customelement"` (default),
     /// `"module"`, `"lazy"` (the lazy-loading `loader-bundle` shape, `null` in Stencil) or `"ssr"`
     /// (the hydrate / server-side rendering shape).
@@ -139,6 +141,7 @@ impl JsTranspileOptions {
             transform_as_base_class: self.transform_as_base_class.unwrap_or(false),
             use_define_for_class_fields: self.use_define_for_class_fields.unwrap_or(true),
             page_server: self.page_server.unwrap_or(true),
+            ssr_render: self.ssr_render.unwrap_or(false),
         })
     }
 }

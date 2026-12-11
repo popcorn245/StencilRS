@@ -309,7 +309,7 @@ const SPEC_PAGE_OPTIONS = {
 };
 
 /**
- * @param {import('@stencil/unplugin').StencilPluginOptions & { signals?: boolean, buildFlags?: Record<string, boolean>, fallback?: boolean, watchIgnore?: false | string[], deferWatch?: boolean | { idle?: number, cap?: number }, verbose?: boolean, css?: { targets?: string | string[] | Record<string, number> | false, minify?: boolean | 'whitespace' | 'stencil', transform?: (css: string, file: string) => string | undefined | Promise<string | undefined>, sass?: Record<string, unknown>, cache?: boolean | 'memory' }, dts?: boolean | { fileName?: string, standalone?: boolean }, typecheck?: boolean | { tsconfig?: string, bin?: 'tsgo' | 'tsc' | 'tsrs' | 'tsc-rs' }, resolveImports?: boolean, componentExport?: 'customelement' | 'ssr', hydrateClient?: boolean | { split?: boolean, manifest?: string | false, dir?: string, islands?: boolean }, foldRuntimeFlags?: boolean | { dirs?: string[] }, runtime?: 'stencil' | 'stencilrs', runtimeFeatures?: false | 'all' | 'auto' | 'client' | { server?: boolean, hydrate?: boolean, resume?: boolean, light?: boolean, signals?: boolean, vnode?: boolean, hot?: boolean }, stringRenderer?: boolean, intlCache?: boolean, lazyHydration?: boolean }} [options]
+ * @param {import('@stencil/unplugin').StencilPluginOptions & { signals?: boolean, buildFlags?: Record<string, boolean>, fallback?: boolean, watchIgnore?: false | string[], deferWatch?: boolean | { idle?: number, cap?: number }, verbose?: boolean, css?: { targets?: string | string[] | Record<string, number> | false, minify?: boolean | 'whitespace' | 'stencil', transform?: (css: string, file: string) => string | undefined | Promise<string | undefined>, sass?: Record<string, unknown>, cache?: boolean | 'memory' }, dts?: boolean | { fileName?: string, standalone?: boolean }, typecheck?: boolean | { tsconfig?: string, bin?: 'tsgo' | 'tsc' | 'tsrs' | 'tsc-rs' }, resolveImports?: boolean, componentExport?: 'customelement' | 'ssr', hydrateClient?: boolean | { split?: boolean, manifest?: string | false, dir?: string, islands?: boolean }, foldRuntimeFlags?: boolean | { dirs?: string[] }, runtime?: 'stencil' | 'stencilrs', runtimeFeatures?: false | 'all' | 'auto' | 'client' | { server?: boolean, hydrate?: boolean, resume?: boolean, light?: boolean, signals?: boolean, vnode?: boolean, hot?: boolean }, stringRenderer?: boolean, ssrRender?: boolean, intlCache?: boolean, lazyHydration?: boolean }} [options]
  *   dts (default false): emit `components.d.ts` with the build output. `true`, or `{ fileName }`,
  *   a path inside the output directory (default `components.d.ts`). `standalone: true` writes declarations that need nothing
  *   from `@stencil/core` (for a consumer that is not a Stencil app): elements extend `HTMLElement`, no `declare module "@stencil/core"`.
@@ -349,12 +349,14 @@ const SPEC_PAGE_OPTIONS = {
  *   `false` drops that part (one left out stays on); `light: false` with a component that is not shadow DOM fails the build.
  *   stringRenderer (default false, `runtime: 'stencilrs'`): an SSR build (`vite build --ssr`) also writes the variant of the server bundle for the DOM-free
  *   string renderer (runtime-string.js) to `<outDir>/string/`, for `createRenderer(load, { renderer: 'string' })` (docs/runtime.md, Server rendering).
+ *   ssrRender (default true, with `stringRenderer`): the string variant's components also get a compiled render function (`__ssr()`, docs/runtime.md, "Compiled render functions") for each
+ *   whose `render()` is leaf markup; false leaves every render to the runtime's own walk. The output is the same either way.
  *   resolveImports (default true): component metadata as a full `stencil build` computes it,
  *   following relative imports for prop types and defaults. false: exactly what Stencil's
  *   single-file transpileSync (and so @stencil/unplugin) produces.
  */
 export function stencilrs(options = {}) {
-  const { signals = false, fallback = true, watchIgnore = DEFAULT_WATCH_IGNORE, deferWatch = true, verbose = false, dts = false, resolveImports = true, componentExport = 'customelement', buildFlags = {}, foldRuntimeFlags: foldOption, hydrateClient: hydrateClientOption = false, lazy: lazyOption = false, css: cssOptions = {}, styleModes: styleModesOption, typecheck = false, runtime = 'stencil', runtimeFeatures: runtimeFeaturesOption, stringRenderer = false, intlCache: intlCacheOpt, lazyHydration = false, pages: pagesOption = false, ...stencilOptions } = options;
+  const { signals = false, fallback = true, watchIgnore = DEFAULT_WATCH_IGNORE, deferWatch = true, verbose = false, dts = false, resolveImports = true, componentExport = 'customelement', buildFlags = {}, foldRuntimeFlags: foldOption, hydrateClient: hydrateClientOption = false, lazy: lazyOption = false, css: cssOptions = {}, styleModes: styleModesOption, typecheck = false, runtime = 'stencil', runtimeFeatures: runtimeFeaturesOption, stringRenderer = false, ssrRender: ssrRenderOpt = true, intlCache: intlCacheOpt, lazyHydration = false, pages: pagesOption = false, ...stencilOptions } = options;
   const intlCache = intlCacheOption(intlCacheOpt);
   if (componentExport !== 'customelement' && componentExport !== 'ssr') {
     throw new Error(`[stencilrs] componentExport must be 'customelement' or 'ssr', got ${JSON.stringify(componentExport)}`);
@@ -964,7 +966,7 @@ export function stencilrs(options = {}) {
       // `runtime: 'stencilrs'`: JSX outside components (functional components, helpers) is
       // compiled to templates too.
       if (runtime === 'stencilrs' && !ssr && !specPage && file.endsWith('.tsx') && !DECORATORS_RE.test(code) && !id.startsWith(BASE_PREFIX) && /<[A-Za-z>]/.test(code)) {
-        const fine = await transpileAsync(code, { file, resolveImports: false, componentExport: 'stencilrs', useDefineForClassFields, pageServer: !!transformOpts?.ssr, ...jsxFor(code, tsconfigJsx) });
+        const fine = await transpileAsync(code, { file, resolveImports: false, componentExport: 'stencilrs', useDefineForClassFields, pageServer: !!transformOpts?.ssr, ssrRender: ssrRenderOpt && stringVariant && !!transformOpts?.ssr, ...jsxFor(code, tsconfigJsx) });
         const errors = fine.diagnostics.filter((d) => d.level === 'error' && !d.message.startsWith('stencilrs:'));
         if (errors.length) this.error(`[stencilrs] ${file}:\n${errors.map((d) => d.message).join('\n')}`);
         if (featuresOn) featureScan.compiled(file, { components: [], code: fine.code, source: code });
@@ -990,7 +992,7 @@ export function stencilrs(options = {}) {
         code = foldBuildFlags(code, file, { isBrowser: true, isServer: false }) ?? code;
       }
 
-      const memoKey = `${id}\0${transformOpts?.ssr ? 1 : 0}\0${foldActive ? 1 : 0}`; // a folding build's components write no flags
+      const memoKey = `${id}\0${transformOpts?.ssr ? 1 : 0}\0${foldActive ? 1 : 0}\0${stringVariant ? 1 : 0}`; // a folding build's components write no flags
       const kept = memo.get(memoKey);
       if (kept && kept.source === original && depsFresh(kept.deps, buildStamps ? stamps : new Map())) {
         counts.reused++;
@@ -1007,7 +1009,7 @@ export function stencilrs(options = {}) {
       // Experimental: `runtime: 'stencilrs'` compiles client components for the stencilrs runtime
       // (compiled templates, no virtual DOM). No fallback: Stencil's compiler targets its own runtime.
       if (runtime === 'stencilrs' && !ssr && !specPage) {
-        const fine = await transpileAsync(code, { file, resolveImports, componentExport: 'stencilrs', useDefineForClassFields, pageServer: !!transformOpts?.ssr, ...jsxFor(code, tsconfigJsx) });
+        const fine = await transpileAsync(code, { file, resolveImports, componentExport: 'stencilrs', useDefineForClassFields, pageServer: !!transformOpts?.ssr, ssrRender: ssrRenderOpt && stringVariant && !!transformOpts?.ssr, ...jsxFor(code, tsconfigJsx) });
         const errors = fine.diagnostics.filter((d) => d.level === 'error' && !d.message.startsWith('stencilrs:'));
         if (errors.length) this.error(`[stencilrs] ${file}:\n${errors.map((d) => d.message).join('\n')}`);
         if (featuresOn) {

@@ -194,6 +194,9 @@ test('vite: an SSR build with stringRenderer also writes string/, importing the 
     const code = readFileSync(join(outDir, 'string', 'entry-server.js'), 'utf8');
     assert.match(code, /@popcorn245\/stencilrs\/runtime\/string/);
     assert.doesNotMatch(readFileSync(join(outDir, 'entry-server.js'), 'utf8'), /runtime\/string/);
+    // Only the string variant gets the compiled render functions (ssr.rs): the happy-dom bundle and the client's own `render()` are the same as ever.
+    assert.match(code, /__ssr\(\)/);
+    assert.doesNotMatch(readFileSync(join(outDir, 'entry-server.js'), 'utf8'), /__ssr|ssrEnd/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

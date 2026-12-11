@@ -114,6 +114,7 @@ pub fn generate(
     // `@Page` is consumed here (docs/pages.md), not applied.
     let is_custom = |d: &Decorator| decorator_name(d) != Some(page_dec.as_str()) && is_custom_decorator(d, &stencil_decs, &component_dec);
     let mut uses_decorate = false;
+    let mut uses_ssr = false;
 
     let mut jsx = JsxCompiler {
         source,
@@ -125,6 +126,8 @@ pub fn generate(
         pending_class: None,
         dynamic_name: page_names.dynamic.clone(),
         page_server: opts.page_server,
+        last: None,
+        fn_literal: false,
     };
     let mut style_imports = Vec::new();
     let mut after_classes: Vec<(u32, String)> = Vec::new();
@@ -292,6 +295,25 @@ pub fn generate(
         }
 
         let (Some(cmp), Some(name)) = (cmp, name) else { continue };
+        // The string renderer's compiled render function (`ssr.rs`): for a leaf `render()` only; the rest keeps `render()` alone.
+        if opts.ssr_render {
+            if let Some((lead, node)) = leaf_render(class, cmp.element_ref.as_deref()) {
+                jsx.enter(&contexts, node.span());
+                jsx.last = None;
+                if let Ok(call) = jsx.compile_root(node) {
+                    if let Some(fin) = jsx.last.take() {
+                        // The outermost template is the last one finished; a functional root has none of its own.
+                        if call == format!("__rs_t(__rs_tmpl{}, [{}])", fin.index, fin.values.join(", ")) {
+                            let lead_src = lead.iter().map(|s| text(*s)).collect::<Vec<_>>().join(" ");
+                            if let Some(method) = crate::ssr::render_method(&fin, &lead_src) {
+                                ed.insert(class.body.span.end - 1, method);
+                                uses_ssr = true;
+                            }
+                        }
+                    }
+                }
+            }
+        }
         if cmp.form_associated {
             ed.insert(class.body.span.start + 1, " static get formAssociated() { return true; } ");
         }
@@ -418,7 +440,8 @@ pub fn generate(
     }
 
     let header = format!(
-        "\nimport {{ Base as __rs_Base, define as __rs_define, template as __rs_template, t as __rs_t, fc as __rs_fc, createEvent as __rs_createEvent }} from {};\n{}\n{}\n",
+        "\nimport {{ Base as __rs_Base, define as __rs_define, template as __rs_template, t as __rs_t, fc as __rs_fc, createEvent as __rs_createEvent{} }} from {};\n{}\n{}\n",
+        if uses_ssr { ", ssrEnd as __rs_end, ssrEsc as __rs_e" } else { "" },
         json(RUNTIME_MODULE),
         style_imports.join("\n"),
         jsx.templates
@@ -491,6 +514,71 @@ fn has_slot_jsx(class: &Class) -> bool {
     f.0
 }
 
+/// `render() { <variable declarations without JSX> return <jsx>; }`: the declarations' spans and the JSX root. Anything else (another
+/// statement, a second return, a decorator, a parameter, `async`, the element reference in it) is not one the string renderer's compiled
+/// render function is written for.
+fn leaf_render<'n, 'a>(class: &'n Class<'a>, element_ref: Option<&str>) -> Option<(Vec<Span>, JsxNode<'n, 'a>)> {
+    #[derive(Default)]
+    struct Jsx(bool);
+    impl<'a> Visit<'a> for Jsx {
+        fn visit_jsx_element(&mut self, _: &JSXElement<'a>) {
+            self.0 = true;
+        }
+        fn visit_jsx_fragment(&mut self, _: &JSXFragment<'a>) {
+            self.0 = true;
+        }
+    }
+    let method = class.body.body.iter().find_map(|el| match el {
+        ClassElement::MethodDefinition(m) if m.kind == MethodDefinitionKind::Method && !m.r#static && !m.computed && property_key_name(&m.key).as_deref() == Some("render") => Some(m),
+        _ => None,
+    })?;
+    let f = &method.value;
+    if !method.decorators.is_empty() || f.r#async || f.generator || !f.params.items.is_empty() || f.params.rest.is_some() {
+        return None;
+    }
+    let body = f.body.as_ref()?;
+    let (last, lead) = body.statements.split_last()?;
+    let Statement::ReturnStatement(ret) = last else { return None };
+    let node = match ret.argument.as_ref()?.without_parentheses() {
+        Expression::JSXElement(el) => JsxNode::Element(el),
+        Expression::JSXFragment(fr) => JsxNode::Fragment(fr),
+        _ => return None,
+    };
+    let mut spans = Vec::new();
+    for st in lead {
+        let Statement::VariableDeclaration(d) = st else { return None };
+        let mut v = Jsx::default();
+        v.visit_variable_declaration(d);
+        if v.0 {
+            return None;
+        }
+        spans.push(d.span);
+    }
+    if let Some(el) = element_ref {
+        let mut v = ElementRef { name: el, found: false };
+        v.visit_function_body(body);
+        if v.found {
+            return None;
+        }
+    }
+    Some((spans, node))
+}
+
+/// Whether a function body reads `this.<name>`.
+struct ElementRef<'s> {
+    name: &'s str,
+    found: bool,
+}
+
+impl<'a, 's> Visit<'a> for ElementRef<'s> {
+    fn visit_static_member_expression(&mut self, it: &StaticMemberExpression<'a>) {
+        if it.property.name == self.name {
+            self.found = true;
+        }
+        oxc::ast_visit::walk::walk_static_member_expression(self, it);
+    }
+}
+
 /// Every class in the module with the end of the statement it is declared in.
 struct Classes<'n, 'a>(Vec<(&'n Class<'a>, u32)>);
 
@@ -558,6 +646,10 @@ struct JsxCompiler<'s> {
     /// The local name of `Dynamic` from the page module, and whether the server-only parts of it are kept (`CodegenOptions2::page_server`).
     dynamic_name: Option<String>,
     page_server: bool,
+    /// The template the last `finish` made, for `ssr.rs`.
+    last: Option<crate::ssr::Finished>,
+    /// Whether the value `classify` last returned is a function expression (an event handler written inline).
+    fn_literal: bool,
 }
 
 /// The component class a JSX tree belongs to.
@@ -571,6 +663,8 @@ struct JsxContext {
 struct Builder {
     html: String,
     parts: Vec<String>,
+    /// `parts`, structured (what `ssr.rs` reads).
+    part_info: Vec<crate::ssr::Part>,
     values: Vec<String>,
     host: Vec<String>,
     host_values: Vec<String>,
@@ -593,6 +687,7 @@ impl<'s> JsxCompiler<'s> {
         Builder {
             html: String::new(),
             parts: Vec::new(),
+            part_info: Vec::new(),
             values: Vec::new(),
             host: Vec::new(),
             host_values: Vec::new(),
@@ -620,6 +715,15 @@ impl<'s> JsxCompiler<'s> {
         };
         let mut values = b.host_values;
         values.extend(b.values);
+        self.last = Some(crate::ssr::Finished {
+            index,
+            html: b.html,
+            parts: b.part_info,
+            values: values.clone(),
+            has_host: !b.host.is_empty(),
+            has_key: b.key.is_some(),
+            svg,
+        });
         match b.key {
             Some(k) => format!("__rs_t(__rs_tmpl{index}, [{}], {k})", values.join(", ")),
             None => format!("__rs_t(__rs_tmpl{index}, [{}])", values.join(", ")),
@@ -792,6 +896,7 @@ impl<'s> JsxCompiler<'s> {
             };
             b.html.push_str("<!--rs-->");
             b.parts.push(format!("[{}, {SLOT}, {}]", b.marks, json(&name)));
+            b.part_info.push(crate::ssr::Part { mark: b.marks, ty: SLOT, name: Some(name.clone()), fn_literal: false });
             b.marks += 1;
             b.values.push(fallback);
             return Ok(());
@@ -835,6 +940,7 @@ impl<'s> JsxCompiler<'s> {
         };
         if let Some(value) = &text_value {
             b.parts.push(format!("[{mark}, {TEXT}]"));
+            b.part_info.push(crate::ssr::Part { mark, ty: TEXT, name: None, fn_literal: false });
             b.values.push(value.clone());
         }
         if b.parts.len() > before {
@@ -927,6 +1033,7 @@ impl<'s> JsxCompiler<'s> {
         }
         let (ty, name, value) = self.classify(a, custom)?;
         if let Some(ty) = ty {
+            b.part_info.push(crate::ssr::Part { mark, ty, name: name.clone(), fn_literal: self.fn_literal });
             b.parts.push(match name {
                 Some(n) => format!("[{mark}, {ty}, {}]", json(&n)),
                 None => format!("[{mark}, {ty}]"),
@@ -938,6 +1045,7 @@ impl<'s> JsxCompiler<'s> {
 
     /// A dynamic attribute: its part type, name and value expression.
     fn classify(&mut self, a: &JSXAttributeItem, _custom: bool) -> Result<(Option<u8>, Option<String>, String), String> {
+        self.fn_literal = false;
         match a {
             JSXAttributeItem::SpreadAttribute(s) => Ok((Some(SPREAD), None, self.compile_in(s.argument.span(), &s.argument)?)),
             JSXAttributeItem::Attribute(attr) => {
@@ -946,7 +1054,12 @@ impl<'s> JsxCompiler<'s> {
                     None => "true".to_owned(),
                     Some(JSXAttributeValue::StringLiteral(s)) => json(&s.value),
                     Some(JSXAttributeValue::ExpressionContainer(c)) => match c.expression.as_expression() {
-                        Some(e) => self.compile_in(e.span(), e)?,
+                        Some(e) => {
+                            let v = self.compile_in(e.span(), e)?;
+                            // Set after the compile: a nested template's own `classify` resets it.
+                            self.fn_literal = matches!(e.without_parentheses(), Expression::ArrowFunctionExpression(_) | Expression::FunctionExpression(_));
+                            v
+                        }
                         None => return Ok((None, None, String::new())),
                     },
                     Some(JSXAttributeValue::Element(e)) => self.compile_root(JsxNode::Element(e))?,
@@ -995,6 +1108,7 @@ impl<'s> JsxCompiler<'s> {
     fn hole(&mut self, b: &mut Builder, value: String) {
         b.html.push_str("<!--rs-->");
         b.parts.push(format!("[{}, {NODE}]", b.marks));
+        b.part_info.push(crate::ssr::Part { mark: b.marks, ty: NODE, name: None, fn_literal: false });
         b.marks += 1;
         b.values.push(value);
     }
