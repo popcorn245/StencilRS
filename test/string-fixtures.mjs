@@ -541,6 +541,50 @@ export class XLight { render() { return <div class="l"><slot name="a" /><slot />
   'x-lightuse': `import { Component, h } from '@stencil/core';
 @Component({ tag: 'x-lightuse', encapsulation: { type: 'scoped' } })
 export class XLightUse { render() { return <x-light><b slot="a">A</b>rest</x-light>; } }`,
+  'x-btn': `import { Component, h } from '@stencil/core';
+@Component({ tag: 'x-btn', styles: '.b{color:red}', encapsulation: { type: 'scoped' } })
+export class XBtn { render() { return <button class="b"><slot /></button>; } }`,
+  'x-btnnone': `import { Component, h } from '@stencil/core';
+@Component({ tag: 'x-btnnone', encapsulation: { type: 'none' } })
+export class XBtnNone { render() { return <div class="w"><p>hi</p><slot /><em>e</em></div>; } }`,
+  'x-btnstate': `import { Component, State, h } from '@stencil/core';
+@Component({ tag: 'x-btnstate', encapsulation: { type: 'scoped' } })
+export class XBtnState { @State() n = 1; render() { return <button class="b" onClick={() => this.n++}><span>{this.n}</span><slot /></button>; } }`,
+  'x-btnuse': `import { Component, Prop, h } from '@stencil/core';
+@Component({ tag: 'x-btnuse', encapsulation: { type: 'scoped' }, styles: '.u{color:blue}' })
+export class XBtnUse {
+  @Prop() items = ['a', 'b'];
+  render() {
+    return <form class="u"><x-btn>Save</x-btn><x-btn><b>Cancel</b> now</x-btn><ul>{this.items.map((i) => <li><x-btn>x</x-btn><x-btn>Go</x-btn></li>)}</ul><x-btnnone>Plain <i>kid</i></x-btnnone></form>;
+  }
+}`,
+  'x-btnlist': `import { Component, Prop, h } from '@stencil/core';
+@Component({ tag: 'x-btnlist', encapsulation: { type: 'scoped' } })
+export class XBtnList {
+  @Prop() items = ['a', 'b', 'c'];
+  render() { return <div>{this.items.map((i) => <x-btn>Go</x-btn>)}<x-btn>last</x-btn></div>; }
+}`,
+  'x-slotnamed': `import { Component, h } from '@stencil/core';
+@Component({ tag: 'x-slotnamed', encapsulation: { type: 'scoped' } })
+export class XSlotNamed { render() { return <div><slot name="a" /></div>; } }`,
+  'x-slottwo': `import { Component, h } from '@stencil/core';
+@Component({ tag: 'x-slottwo', encapsulation: { type: 'scoped' } })
+export class XSlotTwo { render() { return <div><slot /><p><slot /></p></div>; } }`,
+  'x-slotcond': `import { Component, Prop, h } from '@stencil/core';
+@Component({ tag: 'x-slotcond', encapsulation: { type: 'scoped' } })
+export class XSlotCond { @Prop() on = true; render() { return <div>{this.on && <slot />}</div>; } }`,
+  'x-slottop': `import { Component, h } from '@stencil/core';
+@Component({ tag: 'x-slottop', encapsulation: { type: 'scoped' } })
+export class XSlotTop { render() { return <slot />; } }`,
+  'x-slotfb': `import { Component, h } from '@stencil/core';
+@Component({ tag: 'x-slotfb', encapsulation: { type: 'scoped' } })
+export class XSlotFb { render() { return <div><slot>default</slot></div>; } }`,
+  'x-btndyn': `import { Component, Prop, h } from '@stencil/core';
+@Component({ tag: 'x-btndyn', encapsulation: { type: 'scoped' } })
+export class XBtnDyn { @Prop() label = 'L'; render() { return <x-btn>{this.label}</x-btn>; } }`,
+  'x-btncmp': `import { Component, h } from '@stencil/core';
+@Component({ tag: 'x-btncmp', encapsulation: { type: 'scoped' } })
+export class XBtnCmp { render() { return <x-btn><x-lightplain></x-lightplain></x-btn>; } }`,
   'x-lightplain': `import { Component, Prop, h } from '@stencil/core';
 @Component({ tag: 'x-lightplain', encapsulation: { type: 'none' }, styles: 'x-lightplain{display:block}' })
 export class XLightPlain { @Prop() n = 1; render() { return <div class="lp">{this.n}</div>; } }`,
@@ -631,6 +675,30 @@ export const PAGES = [
   ['lazyDefine idle, with a :defined rule in the page', '<style>x-click:not(:defined){visibility:hidden}</style><x-click></x-click>', { lazyDefine: 'idle' }],
   // Fallbacks
   ['FALLBACK style set by a parent and by <Host>', '<x-hostusestyle></x-hostusestyle>', undefined, 'style set by'],
+  ['scoped component with a default <slot> and a text child', '<x-btn>Save</x-btn>'],
+  ['scoped <slot>: an element child and text', '<x-btn><b>S</b> a</x-btn>'],
+  ['scoped <slot>: whitespace child', '<x-btn> </x-btn>'],
+  ['scoped <slot>: whitespace around text and elements', '<x-btn>\n  <b>S</b>\n  <i class="k" title="a>b">x<br>y</i> &amp; z &lt;\n</x-btn>'],
+  ['scoped <slot>: no children', '<x-btn></x-btn>'],
+  ['scoped <slot>: several hosts, text around', 'a<x-btn>One</x-btn> b <x-btn><u>Two</u></x-btn><p>c</p><x-btn>Three</x-btn>'],
+  ['light <slot> (no encapsulation), text and elements', '<x-btnnone>q<b>w</b> e</x-btnnone><x-btnnone></x-btnnone>'],
+  ['scoped <slot> with state and an event', '<x-btnstate>a</x-btnstate><x-btnstate><b>b</b></x-btnstate>'],
+  ['scoped <slot>: children of a host in a template, in lists', '<x-btnlist></x-btnlist><x-btnlist items=\'["a"]\'></x-btnlist>'],
+  ['scoped <slot> in a template with static children', '<x-btnuse items=\'["a","b","c"]\'></x-btnuse>'],
+  ['FALLBACK a named <slot> with children', '<x-slotnamed><b slot="a">x</b></x-slotnamed>', undefined, 'slot'],
+  ['FALLBACK a named <slot>, unnamed children', '<x-slotnamed>x</x-slotnamed>', undefined, 'slot'],
+  ['FALLBACK two <slot>s', '<x-slottwo>x</x-slottwo>', undefined, 'slot'],
+  ['FALLBACK a conditional <slot>', '<x-slotcond>x</x-slotcond>', undefined, 'slot'],
+  ['FALLBACK a conditional <slot> that is off', '<x-slotcond on={false}>x</x-slotcond>', undefined, 'slot'],
+  ['FALLBACK a <slot> at the top of the template', '<x-slottop>x</x-slottop>', undefined, 'slot'],
+  ['FALLBACK a <slot> with fallback content', '<x-slotfb>x</x-slotfb>', undefined, 'slot'],
+  ['FALLBACK a <slot> with fallback content, no children', '<x-slotfb></x-slotfb>', undefined, 'slot'],
+  ['FALLBACK a component among the slotted children', '<x-btn><x-lightplain></x-lightplain></x-btn>', undefined, 'slot'],
+  ['FALLBACK a component among the slotted children of a template', '<x-btncmp></x-btncmp>', undefined, 'slot'],
+  ['FALLBACK a comment among the slotted children', '<x-btn>a<!--c-->b</x-btn>', undefined, 'slot'],
+  ['FALLBACK slotted children with a part', '<x-btndyn label="Z"></x-btndyn>', undefined, 'slot'],
+  ['FALLBACK a <style> among the slotted children', '<x-btn><style>.a{color:red}</style></x-btn>', undefined, 'slot'],
+  ['FALLBACK children for a light component that renders no <slot>', '<x-lightplain n="1">kid</x-lightplain>', undefined, 'slot'],
   ['FALLBACK scoped <slot>', '<ssr-card heading="Hi"><b slot="title">T</b>body</ssr-card>', undefined, 'slot'],
   ['FALLBACK light children of a light component in the page', '<x-lightplain n="3"><b>kid</b></x-lightplain>', undefined, 'light'],
   ['FALLBACK light slots in a template', '<x-lightuse></x-lightuse>', undefined, 'slot'],

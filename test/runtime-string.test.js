@@ -338,6 +338,39 @@ test('client: the string output hydrates keeping every server node, resumes, and
   }
 });
 
+test('client: the string output of scoped components with slotted children hydrates keeping every server node, and clicks work', chromiumOnly, async () => {
+  for (const resumable of [false, true]) {
+    const html = await strRender('<x-btn>Save</x-btn><x-btnstate>a<b>b</b></x-btnstate>', { resumable });
+    assert.match(html, /<!--\^t@1-->Save/);
+    const browser = await chromium.launch();
+    const page = await browser.newPage();
+    const errors = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    page.on('console', (m) => ['error', 'warning'].includes(m.type()) && errors.push(m.text()));
+    const files = { '/runtime.js': readFileSync(join(root, 'runtime.js'), 'utf8'), '/runtime-hydrate.js': readFileSync(join(root, 'runtime-hydrate.js'), 'utf8') };
+    for (const [tag, code] of Object.entries(sources())) files[`/${tag}.js`] = code.replaceAll('"@popcorn245/stencilrs/runtime"', '"/runtime.js"');
+    await page.route('http://rs.test/**', (route) => {
+      const path = new URL(route.request().url()).pathname;
+      if (path === '/') return route.fulfill({ contentType: 'text/html', body: `<!doctype html><html><body>${html}</body></html>` });
+      return route.fulfill({ contentType: 'text/javascript', body: files[path] ?? '' });
+    });
+    await page.goto('http://rs.test/');
+    const mine = () => [document.querySelector('x-btn button'), [...document.querySelector('x-btn button').childNodes].find((n) => n.nodeType === 3), document.querySelector('x-btnstate button'), document.querySelector('x-btnstate b'), document.querySelector('x-btnstate span')];
+    await page.evaluate((f) => { window.before = new Function(`return (${f})()`)(); }, mine.toString());
+    await page.evaluate(() => Promise.all([import('/x-btn.js'), import('/x-btnstate.js')]));
+    await page.evaluate(() => Promise.all([...document.querySelectorAll('x-btn, x-btnstate')].map((e) => e.componentOnReady?.())));
+    const kept = await page.evaluate((f) => new Function(`return (${f})()`)().map((n, i) => n === window.before[i]), mine.toString());
+    assert.deepEqual(kept, [true, true, true, true, true], `resumable ${resumable}`);
+    assert.equal(await page.evaluate(() => document.querySelector('x-btn').textContent), 'Save');
+    await page.click('x-btnstate button');
+    await page.evaluate(() => new Promise((r) => setTimeout(r, 20)));
+    assert.equal(await page.evaluate(() => document.querySelector('x-btnstate span').textContent), '2', `resumable ${resumable}`);
+    assert.equal(await page.evaluate(() => document.querySelector('x-btnstate button').textContent), '2ab', `resumable ${resumable}`);
+    assert.deepEqual(errors, []);
+    await browser.close();
+  }
+});
+
 test("lazyDefine is 'wake' by default (string renderer, hybrid, happy-dom); null and false opt out, per renderer and per render", async () => {
   const page = '<x-click></x-click>';
   const wake = /<script type="rs\/state" e="click" ld="wake" lt="x-click">/;

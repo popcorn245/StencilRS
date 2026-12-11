@@ -295,8 +295,11 @@ it like the DOM renderer's (same nodes kept, clicks work, resumable or not).
 `onFallback(reason, html)` is called, `render.fallbacks` counts them and `render.lastFallback` says why. The page
 falls back when it uses:
 
-- slots of light-DOM (`encapsulation: 'none'`) components, scoped slots, or light children of a component in the page
-  (relocation of nodes is not modelled);
+- slot relocation beyond the usual case: a light-DOM (scoped or `'none'`) component renders on the string path when it
+  has one default `<slot />` (no fallback content) right in its render, and the light children it is given are text or
+  plain elements (`<x-btn>Save</x-btn>`). Named or several slots, a conditional slot, a slot at the top of the template,
+  light children that are components, comments, parts or have a `slot` attribute, and light children of a component
+  that renders no slot for them, fall back;
 - an async or promise-returning lifecycle hook, signals, an `h()` vnode (non-template render), a `<table>`, `<select>`
   or `<textarea>` in a template (the HTML parser restructures them), or markup the parser would change (a `<div>` in a
   `<p>`, an entity without a semicolon or an unknown one, a style value the DOM rewrites);
