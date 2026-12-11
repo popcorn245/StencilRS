@@ -315,11 +315,11 @@ const decode = (s) => {
   return r;
 };
 // The renderer's placeholder characters (U+0001..U+0008) cannot be in data.
-const CTL = /[&<>\u0000-\u0008\r]/;
+const CTL = /[&<>\u0000-\u0008]/;
 const escText = (s) => (CTL.test(s) ? esc(s, false) : s);
-const escAttr = (s) => (/[&"\u0000-\u0008\r]/.test(s) ? esc(s, true) : s);
+const escAttr = (s) => (/[&"\u0000-\u0008]/.test(s) ? esc(s, true) : s);
 const esc = (s, attr) => {
-  if (/[\u0000-\u0008\r]/.test(s)) fallback('a control character in text');
+  if (/[\u0000-\u0008]/.test(s)) fallback('a control character in text');
   s = s.replace(/&/g, '&amp;');
   return attr ? s.replace(/"/g, '&quot;') : s.replace(/</g, '&lt;').replace(/>/g, '&gt;');
 };
@@ -337,7 +337,7 @@ const parse = (html) => {
   const n = html.length;
   let i = 0;
   let svg = 0; // depth inside <svg>
-  if (/[\u0000-\u0008\r]/.test(html)) fallback('a control character or CR in a template');
+  if (/[\u0000-\u0008]/.test(html)) fallback('a control character in a template');
   while (i < n) {
     if (html.charCodeAt(i) !== 60) {
       let j = html.indexOf('<', i);

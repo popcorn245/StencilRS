@@ -664,6 +664,16 @@ export const PAGES = [
   ['FALLBACK a page <p> that a <div> closes', '<p>a<div>b</div></p>', undefined, '<p>'],
   ['FALLBACK an entity without a semicolon', 'a &copy 2020', undefined, 'entity'],
   ['FALLBACK an unknown entity', 'a &acd; b', undefined, 'entity'],
+  // CR is kept as it is (happy-dom does not normalize CRLF or lone CR to LF)
+  ['CRLF line endings around a component (#353)', '<div>\r\n  <x-uid name="a"></x-uid>\r\n</div>'],
+  ['lone CR in text and between tags', 'a\rb<div>\r<x-uid name="a"></x-uid>\r</div>\r'],
+  ['CR and CRLF in attribute values and in a tag', '<div\r\ntitle="a\r\nb\rc" data-x=\'q\rr\'\r></div>'],
+  ['CRLF in a component\'s light children and attribute', '<x-host kind="b\r\nc" n="2">\r\n  <b>x\r\ny</b>\r\n</x-host>'],
+  ['CR in a prop value rendered as text', '<x-uid name="a\r\nb\rc"></x-uid>'],
+  ['CR in a comment and a <style>', '<!--a\r\nb\rc--><style>.a{\r\n}\r</style>'],
+  ['FALLBACK CR in a <pre>', '<pre>\r\nx\r\ny</pre>', undefined, '<pre>'],
+  ['FALLBACK CR in a <textarea>', '<textarea>\r\nx</textarea>', undefined, 'textarea'],
+  ['FALLBACK a control character with CRLF', '<div>\r\n\u0001</div>', undefined, 'control'],
 ];
 
 /** The component sources: the SSR fixtures, then the extra ones. */
