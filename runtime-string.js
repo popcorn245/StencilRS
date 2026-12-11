@@ -827,7 +827,11 @@ const build = (tmpl, vals, H, offset) => {
   }
   if (s.cmps.length) {
     f.insts = new Array(s.cmps.length);
-    for (let k = 0; k < s.cmps.length; k++) f.insts[k] = newInstance(s.cmps[k].tag, s.cmps[k].attrs);
+    for (let k = 0; k < s.cmps.length; k++) {
+      const inst = (f.insts[k] = newInstance(s.cmps[k].tag, s.cmps[k].attrs));
+      // The page a `render.page` renders: its properties are set before it connects.
+      if (RC.init !== null && s.page && RC.init(s.cmps[k].tag, inst)) RC.pageHost = inst;
+    }
   }
   const n = parts.length;
   if (n) {
@@ -869,6 +873,7 @@ const build = (tmpl, vals, H, offset) => {
         }
         break;
       case 2: {
+        if (H === null) throw new Error('stencilrs: an event handler in a <Dynamic> body (or a page markup) has no component to wake; put it in a component');
         const type = eventType(name);
         const evs = (H.__evs ||= []);
         if (!evs.includes(type)) evs.push(type);
@@ -926,12 +931,30 @@ const buildValue = (v, H, conn = false) => {
       return f;
     }
     if (Array.isArray(v)) return buildList(v, H, conn);
+    // A `<Dynamic>` of a @Page (page.js): a part the server renders per request. It takes no claim, so what is around it is numbered as if it was not there.
+    if (v.$d === 1) return hole(v, H);
   }
   const s = escText(String(v));
   // text: its own claim, and a `<!--^t<n>-->` mark before it
   const n = H ? H.__seq++ : 0;
   CNT = s === '' ? 1 : 2;
   return H ? new Text(n, s, H) : s;
+};
+/** A `<Dynamic>` met by a render: `k` is its order of appearance (what `render.page` and `render.holes` agree on). */
+class Hole {
+  constructor(k, d) {
+    this.$k = 4;
+    this.k = k;
+    this.d = d;
+  }
+}
+const hole = (d, H) => {
+  if (RC === null || !RC.holes) return fallback('<Dynamic> outside of a render of a page');
+  if (H !== RC.pageHost) throw new Error('stencilrs: <Dynamic> is only allowed in the render() of the @Page component, not in a component it uses');
+  if (RC.inList > 0) throw new Error('stencilrs: <Dynamic> cannot be inside a list: a hole\'s identity would depend on the data');
+  CNT = 0;
+  RC.holes.push(d);
+  return new Hole(RC.holes.length - 1, d);
 };
 class Text {
   constructor(n, s, H) {
@@ -945,6 +968,17 @@ class Text {
 /** `setList` on a first render: every entry claims a start text and a marker, then entries are built last to first. */
 const buildList = (items, H, conn) => {
   const len = items.length;
+  if (H === null) {
+    // No component owns it (a tagless part): nothing to claim, so the entries are only written one after the other.
+    const seq = { $k: 5, a: new Array(len) };
+    let total = 0;
+    for (let i = 0; i < len; i++) {
+      seq.a[i] = buildValue(items[i], null);
+      total += CNT;
+    }
+    CNT = total;
+    return seq;
+  }
   const list = new List(H);
   if (!len) {
     CNT = 0;
@@ -952,6 +986,7 @@ const buildList = (items, H, conn) => {
   }
   const live = H.__live;
   const a = H.__seq;
+  if (RC.holes) RC.inList++;
   list.starts = new Array(len);
   list.marks = new Array(len);
   for (let i = 0; i < len; i++) {
@@ -975,6 +1010,7 @@ const buildList = (items, H, conn) => {
     else list.items[i] = piece;
   }
   list.conn = conn;
+  if (RC.holes) RC.inList--;
   // `~<last claim>:<nodes>` on the first start mark: the client steps over a list nothing in it has to run. Whether
   // every component in it resumes is known once they have rendered (the numbering pass).
   list.cand = H.__live === live && RC.resume && H.__rc === 1;
@@ -990,7 +1026,7 @@ const buildList = (items, H, conn) => {
 // component that claimed a node, the start and end of a list) is a marker among them: a number, `val * 16 + kind`. A
 // piece is a string, a marker, or a list of pieces (a component's content, written before its host's tag is).
 
-const M_HOST = 1, M_LISTSTART = 2, M_LISTEND = 3, M_DOT = 4, M_COLON = 5;
+const M_HOST = 1, M_LISTSTART = 2, M_LISTEND = 3, M_DOT = 4, M_COLON = 5, M_HOLE = 8;
 // compactIds: what a regular list leaves out of its entries 1.. (see `elidable`) is a marker with an index into `RC.elv`
 // (the text as the server writes it for a list that is not regular); the numbering pass writes that text back, and blanks it
 // when the list is kept as the server left it (`~`).
@@ -1025,6 +1061,9 @@ const emitValue = (p, w) => {
   else if (p.$k === 1) emitFrame(p, w);
   else if (p.$k === 2) emitList(p, w);
   else if (p.$k === 3) put(w, claims(w, '<!--^t', p.H, p.n, undefined, M_DOT) + `-->${p.s}`);
+  else if (p.$k === 4) {
+    if (RC.place) w.push(mark(M_HOLE, p.k));
+  } else if (p.$k === 5) for (let i = 0; i < p.a.length; i++) emitValue(p.a[i], w);
 };
 
 /**
@@ -1632,7 +1671,7 @@ export async function createStringRenderer(load, { resumable = true, url = 'http
   await load();
   if (!tags.size) throw new Error('stencilrs: the string renderer found no components. The server bundle must import its runtime from @popcorn245/stencilrs/runtime/string (build it with `stringRenderer: true`), and from this copy of the package.');
 
-  const run = (html, resume, ld, cid, nonce, preload) => {
+  const run = (html, resume, ld, cid, nonce, preload, o = null) => {
     cid = resolveCompactIds(cid, html);
     FELL = null;
     let tmpl = pageCache.get(html);
@@ -1641,15 +1680,15 @@ export async function createStringRenderer(load, { resumable = true, url = 'http
       pageCache.set(html, (tmpl = template(html, [])));
     }
     const st = arm();
-    const page = (RC = { hosts: [], lists: [], listen: Object.create(null), resume, cid, elv: [], root: { styles: [], done: new Set() }, late: null });
+    const page = (RC = { hosts: [], lists: [], listen: Object.create(null), resume, cid, elv: [], root: { styles: [], done: new Set() }, late: null, init: o ? o.init : null, holes: o && o.holes ? [] : null, place: !!(o && o.holes), inList: 0, pageHost: null });
     CTX = null;
     try {
       compiled(tmpl, true);
       const f = build(tmpl, [], null, 0);
       const w = [];
       emitFrame(f, w);
-      const out = number(w, page, resume, ld, cid, nonce, preload);
-      if (ld && resume && MAYBE_DEFINED) warnDefined(out);
+      const out = number(w, page, resume, ld, cid, nonce, preload, o && o.holes ? { pieces: true } : null);
+      if (typeof out === 'string' && ld && resume && MAYBE_DEFINED) warnDefined(out);
       if (FELL !== null) throw new Fallback(FELL);
       // What a component's `disconnectedCallback` does when the page is thrown away.
       for (const host of page.hosts) if (host.__disconnected !== undefined) hook(host, '__disconnected', 'disconnectedCallback');
@@ -1675,6 +1714,107 @@ export async function createStringRenderer(load, { resumable = true, url = 'http
     return out;
   };
   render.sync = (html, opts = {}) => run(html, opts.resumable ?? resumable, lazyMode(opts.lazyDefine === undefined ? lazyDefine : opts.lazyDefine), opts.compactIds ?? compactIds, nonceAttr(opts.nonce), hydrateChunkTag(opts.hydrateChunk === undefined ? hydrateChunk : opts.hydrateChunk)).html;
+  /**
+   * `render.page(tag, props, { compactIds, nonce, hydrateChunk })`: the shell of a page (`@Page`, pages.js). `<tag>` renders with `props` set
+   * as properties; each `<Dynamic>` is recorded and left out. The result is not a string but its pieces: `segments` (one more than `order`, the
+   * holes by their index in `holes` in document order), `head` (the styles and the hydration chunk's preload, for the head), the host count and what
+   * the state script is made of (`state`: the positional array with bare ids, `types`, `seen`, `eager`), so a server can write the holes' content and the
+   * script after them. `holes` are the `<Dynamic>` markers (`{ p, c }`) in the order they were met.
+   */
+  render.page = async (tag, props, opts = {}) => {
+    const C = tags.get(tag);
+    if (C === undefined) throw new Error(`stencilrs: render.page: no component <${tag}>`);
+    const { html: r, ctx } = run(`<${tag}></${tag}>`, opts.resumable ?? resumable, lazyMode(opts.lazyDefine === undefined ? lazyDefine : opts.lazyDefine), opts.compactIds ?? true, nonceAttr(opts.nonce), hydrateChunkTag(opts.hydrateChunk === undefined ? hydrateChunk : opts.hydrateChunk), {
+      holes: true,
+      init: (t, inst) => {
+        if (t !== tag) return false;
+        for (const k in props) inst[k] = props[k];
+        return true;
+      },
+    });
+    await new Promise((res) => setImmediate(res));
+    if (ctx.late) throw new Fallback(ctx.late);
+    const segments = [''];
+    const order = [];
+    for (const piece of r.pieces) {
+      if (typeof piece === 'string') segments[segments.length - 1] += piece;
+      else {
+        order.push(piece.hole);
+        segments.push('');
+      }
+    }
+    return { head: r.head, segments, order, holes: ctx.holes, state: r.state, types: r.types, seen: r.seen, eager: r.eager, hosts: r.hosts };
+  };
+  /**
+   * `render.holes(tag, props)`: the `<Dynamic>` markers of the page, in the order `render.page` meets them, without writing anything: `render()` of an instance with `props`
+   * and the build of its template. No hook runs. What a server needs to run the closures of a shell it did not render itself (pages.js).
+   */
+  render.holes = (tag, props) => {
+    const C = tags.get(tag);
+    if (C === undefined) throw new Error(`stencilrs: render.holes: no component <${tag}>`);
+    FELL = null;
+    const st = arm();
+    const page = (RC = { hosts: [], lists: [], listen: Object.create(null), resume: false, cid: 'lists', elv: [], root: { styles: [], done: new Set() }, late: null, init: null, holes: [], place: false, inList: 0, pageHost: null });
+    CTX = null;
+    try {
+      const host = new C();
+      for (const k in props) host[k] = props[k];
+      page.pageHost = host;
+      host.__seq = 1;
+      CTX = host;
+      RENDERING = host;
+      const out = host.render();
+      if (out != null && out.$t !== undefined) build(out.$t, out.v, host, out.$t.host ? out.$t.host.length : 0);
+      else buildValue(out, host, true);
+      if (FELL !== null) throw new Fallback(FELL);
+      return page.holes;
+    } catch (e) {
+      if (e instanceof Fallback) throw e;
+      const fb = new Fallback(`${e && e.constructor && e.constructor.name}: ${e && e.message}`);
+      fb.cause = e;
+      throw fb;
+    } finally {
+      RC = null;
+      CTX = null;
+      RENDERING = null;
+      disarm(st);
+    }
+  };
+  /**
+   * `render.part(value, { idBase })`: what a hole's body (or fallback) returned, rendered with no component around it: no `s-rs`, no claim of its own, only
+   * the components in it are hosts. Their ids are explicit, `idBase`, `idBase + 1`, ... in document order, and their state is an object by those ids; lists inside it are
+   * written as they are. Returns `{ html, styles, state, types, seen, eager, hosts }`: the markup, the `<style sty-id>` of scoped components it needs, and what the
+   * state script is made of. Synchronous: a part is rendered like a page is, by a walk over compiled templates; anything it cannot model throws `Fallback`.
+   */
+  render.part = (value, opts = {}) => {
+    const idBase = opts.idBase;
+    if (!Number.isInteger(idBase) || idBase < 1) throw new TypeError('stencilrs: render.part needs an integer idBase of 1 or more');
+    FELL = null;
+    const resume = opts.resumable ?? resumable;
+    const st = arm();
+    const page = (RC = { hosts: [], lists: [], listen: Object.create(null), resume, cid: 'lists', elv: [], root: { styles: [], done: new Set() }, late: null, init: null, holes: null, place: false, inList: 0, pageHost: null });
+    CTX = null;
+    try {
+      const piece = buildValue(value, null);
+      const w = [];
+      emitValue(piece, w);
+      const r = number(w, page, resume, null, 'lists', '', '', { idBase, pieces: true });
+      if (FELL !== null) throw new Fallback(FELL);
+      for (const host of page.hosts) if (host.__disconnected !== undefined) hook(host, '__disconnected', 'disconnectedCallback');
+      if (FELL !== null) throw new Fallback(FELL);
+      return { html: r.pieces.join(''), styles: r.head, state: r.state, types: r.types, seen: r.seen, eager: r.eager, hosts: r.hosts };
+    } catch (e) {
+      if (e instanceof Fallback) throw e;
+      const fb = new Fallback(`${e && e.constructor && e.constructor.name}: ${e && e.message}`);
+      fb.cause = e;
+      throw fb;
+    } finally {
+      RC = null;
+      CTX = null;
+      RENDERING = null;
+      disarm(st);
+    }
+  };
   return render;
 }
 
@@ -1688,8 +1828,10 @@ const positional = (state, n) => {
 /** The numbering pass: the markers among the pieces of the markup become ids, `s-rs`, list skips and the state script. */
 /** What an elided mark writes when the list is not kept as the server left it (see `RC.elv`): a string as it is, else the comments of a start. */
 const elvText = (v) => (typeof v === 'string' ? v : v > 0 ? `<!--^${v - 1}--><!--^t${v}-->` : `<!--^t${-v}-->`);
-const number = (w, page, resume, ld, cid, nonce = '', preload = '') => {
-  const bare = cid === true || cid === 'ids';
+const number = (w, page, resume, ld, cid, nonce = '', preload = '', o = null) => {
+  // `o.idBase`: a part rendered apart (`render.part`): its hosts have explicit ids from there on, whatever `cid` says.
+  const explicit = o !== null && o.idBase !== undefined;
+  const bare = !explicit && (cid === true || cid === 'ids');
   const state = resume ? {} : null;
   const types = new Set();
   const seen = new Set(), eager = new Set();
@@ -1718,7 +1860,7 @@ const number = (w, page, resume, ld, cid, nonce = '', preload = '') => {
       switch (kind) {
         case M_HOST: {
           const host = page.hosts[val];
-          const id = ++next;
+          const id = explicit ? o.idBase + next++ : ++next;
           ids[val] = id;
           let now = false;
           if (state) {
@@ -1758,6 +1900,9 @@ const number = (w, page, resume, ld, cid, nonce = '', preload = '') => {
           elAt[val] = i;
           OUT.push('');
           break;
+        case M_HOLE:
+          OUT.push({ hole: val });
+          break;
         case M_DOT:
           OUT.push(`${ids[val]}.`);
           break;
@@ -1771,6 +1916,10 @@ const number = (w, page, resume, ld, cid, nonce = '', preload = '') => {
   for (let e = 0; e < elAt.length; e++) if (elAt[e] >= 0) OUT[elAt[e]] = elvText(page.elv[e]);
   // A page with hosts is hydrated by the client's hydration chunk: fetched alongside the runtime.
   if (next && preload) OUT[0] = preload + OUT[0];
+  if (o !== null && o.pieces) {
+    // A page or a part for `pages.js`: the pieces and what the state script is made of, not the script.
+    return { head: OUT[0], pieces: OUT.slice(1), state: state === null ? null : bare ? positional(state, next) : state, types: [...types], seen: [...seen], eager: [...eager], hosts: next, bare };
+  }
   if (state) {
     const e = [...types].join(',');
     const json = JSON.stringify(bare ? positional(state, next) : state);

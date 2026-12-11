@@ -505,6 +505,8 @@ class NodePart {
       this.clear();
     } else if (F_VNODE && v.$h === 1) {
       setH.call(this, v);
+    } else if (v.$d === 1) {
+      // A `<Dynamic>` of a @Page (page.js): the server wrote it between two comments and the nodes stay as they are. Nothing here renders it.
     } else if (v.$t !== undefined) {
       if (this.inst && this.inst.tmpl === v.$t) {
         update(this.inst, v.v);
