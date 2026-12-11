@@ -133,6 +133,7 @@
     "pages.d.ts",
     "pages-shared.js",
     "pages-build.js",
+    "pages-dev.js",
     "vite-pages.js"
   ],
   "publishConfig": {
