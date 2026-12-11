@@ -309,7 +309,13 @@ falls back when it uses:
 - state changed after the first render (in `componentDidLoad`, a timer, a continuation), a timer or microtask started
   in a render, `writeTask`/`readTask`;
 - any hook or render that touches a DOM global (`document`, `window`, `typeof window`, `HTMLElement`...), a ref
-  element's members, or an event with listeners other than the emitter's own.
+  element's members, or an event with listeners other than the emitter's own. One thing of the host element is
+  answered: a shadow component's light children, read with `this.el.querySelector` / `querySelectorAll` / `children`
+  / `hasAttribute` / `getAttribute` (the "show a wrapper only if a named slot is filled" pattern). The selectors are
+  `simpleSelectors`' (a tag, `[attr]`, `[attr="v"]`, `:not([attr])`, comma lists) plus `.class` and `#id`; the result
+  may be tested, counted, and asked `hasAttribute` / `getAttribute` / `tagName` / `querySelector` / `children`. It falls
+  back for any other selector, any other member of a result, light children that have parts, svg or a component, a
+  light-DOM component, the host's `class`, and a query made before the host's light children are known.
 
 Refs and spreads on elements, svg templates, lists, `<Host>`, reflected props and light components without children
 are supported.
