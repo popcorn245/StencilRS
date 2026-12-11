@@ -3,6 +3,8 @@ import { enableCompileCache as enable } from 'node:module';
 import { isAbsolute, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
+import { hasStringVariant, loadStringRenderToString } from './express-string.js';
+
 /** The `file:` URL of a hydrate app given as a path or URL; undefined for anything else (a module object, a promise). */
 export const hydrateHref = (app) =>
   app instanceof URL ? app.href : typeof app === 'string' ? pathToFileURL(isAbsolute(app) ? app : resolve(app)).href : undefined;
@@ -61,3 +63,26 @@ export const fragmentResult = (result) => ({
   hydratedCount: result.hydratedCount ?? 0,
   diagnostics: result.diagnostics ?? [],
 });
+
+export const RUNTIMES = ['auto', 'stencil', 'stencilrs'];
+
+/**
+ * Which runtime built the app at `hydrate`: `'stencilrs'` (the string renderer, express-string.js) or `'stencil'` (Stencil's hydrate app).
+ * `'auto'` is `'stencilrs'` for a path or URL with a string variant next to it (what `stringRenderer: true` writes), else `'stencil'`.
+ */
+export const resolveRuntime = (hydrate, runtime = 'auto') => {
+  if (!RUNTIMES.includes(runtime)) throw new TypeError(`stencilEngine: \`runtime\` must be one of ${RUNTIMES.join(', ')}`);
+  if (runtime !== 'auto') return runtime;
+  const href = hydrateHref(hydrate);
+  return href && hasStringVariant(href) ? 'stencilrs' : 'stencil';
+};
+
+/** The `renderToString` of the app at `app` (a module, or a path or URL), for the runtime it was built for. */
+export const loadRenderToString = async (app, runtime) => {
+  const href = hydrateHref(app);
+  if (runtime === 'stencilrs') {
+    if (!href) throw new TypeError("stencilEngine: with `runtime: 'stencilrs'`, `hydrate` must be a path or URL to the SSR build's entry (the string variant is found next to it)");
+    return loadStringRenderToString(href);
+  }
+  return pickRenderToString(href ? await import(href) : app);
+};
