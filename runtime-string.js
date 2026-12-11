@@ -17,7 +17,8 @@
 //     elements and properties whose DOM behaviour is not reproduced (`runtime-string-dom.js` lists the DOM),
 //   - a hook that touches the DOM, however it does so: while a page renders, every DOM global (`window`,
 //     `document`, `HTMLElement`, ...) is an accessor that falls back, and so is any element member read from a
-//     component (`this.el.classList`),
+//     component (`this.el.classList`); except a shadow component's light children, which `this.el.querySelector`,
+//     `querySelectorAll`, `children`, `hasAttribute` and `getAttribute` answer (see "The host's light children"),
 //   - an event that bubbles to a listener other than the emitting element's own.
 //
 // The data this file needs about the DOM (event names, which attributes are properties) is generated from
@@ -104,6 +105,233 @@ export class Base {
     return Promise.resolve(this);
   }
 }
+// ---------------------------------------------------------------------------------------------
+// The host's light children: `this.el.querySelector(...)` and the rest of a small read-only set
+//
+// A shadow component's light children are the ones its element has in the page or template (nothing is relocated, and
+// the DOM renderer runs a component's whole first load when it connects). They are
+// answered when they are known now: static markup (no parts among them), no svg, no component among them. The selectors are the ones the
+// `simpleSelectors` patch (ssr-patches.js) answers itself, plus `.class` and `#id`; anything else is a fallback, and so
+// is any member of a result outside the set below (a result is a read-only view: `textContent`, `setAttribute`... fall back).
+const LIGHT_SELECTORS = new Map();
+// Attributes whose value HTML compares case-insensitively in a selector: left to the DOM (as in `simpleSelectors`).
+const CASELESS = new Set('accept accept-charset align alink axis bgcolor charset checked clear codetype color compact declare defer dir direction disabled enctype face frame hreflang http-equiv lang language link media method multiple nohref noresize noshade nowrap readonly rel rev rules scope scrolling selected shape target text type valign valuetype vlink'.split(' '));
+const COMPOUND = /^(?:([a-z][a-z0-9-]*)|\*)?((?:\[[a-z][a-z0-9-]*(?:=(?:"[^"'\\,]*"|[\w-]+))?\]|\.[a-zA-Z_][\w-]*|#[a-zA-Z_][\w-]*)*)((?::not\(\[[a-z][a-z0-9-]*\]\))*)$/;
+const COMPOUND_PART = /\[([a-z][a-z0-9-]*)(?:=(?:"([^"'\\,]*)"|([\w-]+)))?\]|\.([a-zA-Z_][\w-]*)|#([a-zA-Z_][\w-]*)/g;
+const attrOf = (nd, name) => {
+  for (const a of nd.attrs) if (a[0] === name) return a[1];
+  return null;
+};
+/** A predicate over a parsed element for one compound, or null for a selector that is not one the DOM answers the same way. */
+const lightCompound = (selector) => {
+  const m = selector.length > 0 ? COMPOUND.exec(selector) : null;
+  if (m === null) return null;
+  const tag = m[1] ?? null;
+  const tests = []; // [kind, name, value]: 0 attribute present, 1 attribute equals, 2 class, 3 id
+  COMPOUND_PART.lastIndex = 0;
+  let part;
+  while ((part = COMPOUND_PART.exec(m[2])) !== null) {
+    if (part[1] !== undefined) {
+      const value = part[2] ?? part[3] ?? null;
+      // `class`, `id` and `style` have rules of their own, and some values compare case-insensitively.
+      if (part[1] === 'class' || part[1] === 'id' || part[1] === 'style') return null;
+      if (value !== null && (value === '' || CASELESS.has(part[1]))) return null;
+      tests.push(value === null ? 0 : 1, part[1], value);
+    } else if (part[4] !== undefined) {
+      if (part[4] === 'null') return null; // nwsapi tests the class attribute's text, which is "null" when it is missing
+      tests.push(2, part[4], null);
+    } else {
+      if (part[5] === 'null') return null;
+      tests.push(3, part[5], null);
+    }
+  }
+  const absent = [];
+  for (const not of m[3].matchAll(/:not\(\[([a-z][a-z0-9-]*)\]\)/g)) {
+    if (not[1] === 'class' || not[1] === 'id' || not[1] === 'style') return null;
+    absent.push(not[1]);
+  }
+  if (tag === null && m[2] === '' && absent.length === 0) return null;
+  return (nd) => {
+    if (tag !== null && nd.tag !== tag) return false;
+    for (let i = 0; i < tests.length; i += 3) {
+      const k = tests[i];
+      const v = attrOf(nd, k === 2 ? 'class' : k === 3 ? 'id' : tests[i + 1]);
+      if (v === null) return false;
+      if (k === 1 && v !== tests[i + 2]) return false;
+      if (k === 2 && !v.split(/\s+/).includes(tests[i + 1])) return false;
+      if (k === 3 && v !== tests[i + 1]) return false;
+    }
+    for (let i = 0; i < absent.length; i++) if (attrOf(nd, absent[i]) !== null) return false;
+    return true;
+  };
+};
+const lightSelector = (selector, what) => {
+  if (typeof selector !== 'string') return fallback(`the element's ${what} with a selector that is not a string`);
+  let test = LIGHT_SELECTORS.get(selector);
+  if (test === undefined) {
+    const tests = [];
+    for (const one of selector.includes(',') ? selector.split(',') : [selector]) {
+      const t = lightCompound(selector.includes(',') ? one.trim() : one);
+      if (t === null) {
+        tests.length = 0;
+        break;
+      }
+      tests.push(t);
+    }
+    test = tests.length === 0 ? null : tests.length === 1 ? tests[0] : (nd) => tests.some((t) => t(nd));
+    if (LIGHT_SELECTORS.size >= 1024) LIGHT_SELECTORS.clear();
+    LIGHT_SELECTORS.set(selector, test);
+  }
+  if (test === null) return fallback(`the element's ${what} with the selector ${JSON.stringify(selector)} (only tag, #id, .class and [attr] compounds are answered)`);
+  return test;
+};
+/** The descendant elements of `kids` that pass `test`, in document order: the first one, or all of them. */
+const lightFind = (kids, test, all) => {
+  for (const nd of kids) {
+    if (nd.t !== 'e') continue;
+    if (test(nd)) {
+      if (!all) return nd;
+      all.push(nd);
+    }
+    const hit = lightFind(nd.kids, test, all);
+    if (hit !== null && !all) return hit;
+  }
+  return null;
+};
+/** A reason the light children are not plain markup known now, or null. */
+const lightStatic = (kids) => {
+  for (const nd of kids) {
+    if (nd.m !== undefined) return 'parts among them';
+    if (nd.t === 'e') {
+      if (nd.svg) return 'svg among them';
+      // A component below has rendered (or connected) by the time the host's hooks run, in the DOM renderer: it is not the markup that was parsed.
+      if (tags.has(nd.tag)) return `a component (<${nd.tag}>) among them`;
+      const why = lightStatic(nd.kids);
+      if (why !== null) return why;
+    }
+  }
+  return null;
+};
+// What a result is: a view of a parsed element. Any member outside this set falls back (and so does any write).
+const view = (nd) => {
+  let v = nd.w;
+  if (v === undefined) {
+    v = nd.w = new Proxy(nd, {
+      get(_, key) {
+        switch (key) {
+          case 'hasAttribute':
+            return (name) => lightAttr(nd.attrs, name, 'hasAttribute') !== null;
+          case 'getAttribute':
+            return (name) => lightAttr(nd.attrs, name, 'getAttribute');
+          case 'querySelector':
+            return (selector) => {
+              const hit = lightFind(nd.kids, lightSelector(selector, 'querySelector'), null);
+              return hit === null ? null : view(hit);
+            };
+          case 'querySelectorAll':
+            return (selector) => nodeList(nd.kids, selector);
+          case 'children':
+            return elementList(nd.kids, false);
+          case 'tagName':
+          case 'nodeName':
+            return nd.tag.toUpperCase();
+          case 'localName':
+            return nd.tag;
+        }
+        return fallback(`the element's ${String(key)} on a light child`);
+      },
+      set: (_, key) => fallback(`setting ${String(key)} on a light child`),
+      defineProperty: (_, key) => fallback(`defining ${String(key)} on a light child`),
+      deleteProperty: (_, key) => fallback(`deleting ${String(key)} on a light child`),
+    });
+  }
+  return v;
+};
+const lightAttr = (attrs, name, what) => {
+  if (typeof name !== 'string') return fallback(`the element's ${what} with a name that is not a string`);
+  const n = name.toLowerCase();
+  for (const a of attrs) if (a[0] === n) return a[1];
+  return null;
+};
+/** A NodeList / HTMLCollection: its length, entries, `item`, iteration (and `forEach` for a NodeList). */
+const collection = (nodes, nodeList) =>
+  new Proxy(nodes, {
+    get(_, key) {
+      if (typeof key === 'string' && /^(?:0|[1-9]\d*)$/.test(key)) return key < nodes.length ? view(nodes[key]) : undefined;
+      if (key === 'length') return nodes.length;
+      if (key === 'item') return (i) => (i >= 0 && i < nodes.length ? view(nodes[i | 0]) : null);
+      if (key === Symbol.iterator) return () => nodes.map(view)[Symbol.iterator]();
+      if (key === 'forEach' && nodeList) return (fn, thisArg) => nodes.forEach((nd, i) => fn.call(thisArg, view(nd), i, nodes));
+      return fallback(`the ${nodeList ? 'NodeList' : 'HTMLCollection'}'s ${String(key)}`);
+    },
+    set: (_, key) => fallback(`setting ${String(key)} on a node list`),
+    defineProperty: (_, key) => fallback(`defining ${String(key)} on a node list`),
+    deleteProperty: (_, key) => fallback(`deleting ${String(key)} on a node list`),
+  });
+const elementList = (kids, nodeList) => collection(kids.filter((nd) => nd.t === 'e'), nodeList);
+const nodeList = (kids, selector) => {
+  const all = [];
+  lightFind(kids, lightSelector(selector, 'querySelectorAll'), all);
+  return collection(all, true);
+};
+/** The light children of a host, when they are known (see above): its component's entry in the template. */
+const lightOf = (host, what) => {
+  const c = host.__lt;
+  if (c === null) return fallback(`the element's ${what} before its light children are known`);
+  if (!host.constructor.__meta.shadow) return fallback(`the element's ${what} in a light-DOM component`);
+  if (c.lt === undefined) c.lt = lightStatic(c.kids);
+  if (c.lt !== null) return fallback(`the element's ${what} with light children that have ${c.lt}`);
+  return c;
+};
+// The host's own attributes: what the page wrote and what the component has changed so far (`class` is not modelled).
+const hostAttr = (host, name, what) => {
+  const c = lightOf(host, what);
+  if (c.dyn || host.__ops === null) return fallback(`the element's ${what} on a host with attribute parts`);
+  if (typeof name === 'string' && name.toLowerCase() === 'class') return fallback(`the element's ${what}('class')`);
+  return lightAttr(applyOps(c.attrs, host.__ops), name, what);
+};
+Object.defineProperties(Base.prototype, {
+  querySelector: {
+    configurable: true,
+    writable: true,
+    value(selector) {
+      const c = lightOf(this, 'querySelector');
+      const hit = lightFind(c.kids, lightSelector(selector, 'querySelector'), null);
+      return hit === null ? null : view(hit);
+    },
+  },
+  querySelectorAll: {
+    configurable: true,
+    writable: true,
+    value(selector) {
+      return nodeList(lightOf(this, 'querySelectorAll').kids, selector);
+    },
+  },
+  hasAttribute: {
+    configurable: true,
+    writable: true,
+    value(name) {
+      return hostAttr(this, name, 'hasAttribute') !== null;
+    },
+  },
+  getAttribute: {
+    configurable: true,
+    writable: true,
+    value(name) {
+      return hostAttr(this, name, 'getAttribute');
+    },
+  },
+  children: {
+    configurable: true,
+    get() {
+      return elementList(lightOf(this, 'children').kids, false);
+    },
+    set() {
+      fallback("the element's children");
+    },
+  },
+  __lt: { configurable: true, writable: true, value: null },
+});
 // The element API: reading it (or setting an accessor) falls back. A method name can be assigned over, as on an element.
 for (const name of ELEMENT_PROPS) {
   if (name in Base.prototype) continue;
@@ -500,7 +728,7 @@ const compile = (tmpl, page) => {
         let ci = -1;
         if (cmp) {
           ci = cmps.length;
-          cmps.push({ tag: nd.tag, attrs: nd.attrs });
+          cmps.push({ tag: nd.tag, attrs: nd.attrs, kids: nd.kids, dyn: nd.m !== undefined, lt: undefined });
           if (nd.m !== undefined) cmpOfM[nd.m] = ci;
         }
         prog.push({ k: OPEN, tag: nd.tag, attrs: nd.attrs, m: nd.m === undefined ? -1 : nd.m, top: ti, ci, str: `<${nd.tag}${attrStr(nd.attrs)}`, co: null, cstr: '' });
@@ -827,7 +1055,7 @@ const build = (tmpl, vals, H, offset) => {
   }
   if (s.cmps.length) {
     f.insts = new Array(s.cmps.length);
-    for (let k = 0; k < s.cmps.length; k++) f.insts[k] = newInstance(s.cmps[k].tag, s.cmps[k].attrs);
+    for (let k = 0; k < s.cmps.length; k++) (f.insts[k] = newInstance(s.cmps[k].tag, s.cmps[k].attrs)).__lt = s.cmps[k];
   }
   const n = parts.length;
   if (n) {

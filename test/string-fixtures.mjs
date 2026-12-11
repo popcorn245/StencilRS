@@ -567,6 +567,145 @@ export class XLeafHost {
   @Prop() v: any = 'v';
   render() { return <Host class="h"><span>{this.v}</span><span>{this.v}</span></Host>; }
 }`,
+  'x-card': `import { Component, Element, h } from '@stencil/core';
+@Component({ tag: 'x-card', styles: ':host{display:block}', encapsulation: { type: 'shadow' } })
+export class XCard {
+  @Element() el!: HTMLElement;
+  render() {
+    const hasFooter = !!this.el.querySelector('[slot="footer"]');
+    return <div><slot />{hasFooter && <footer><slot name="footer" /></footer>}</div>;
+  }
+}`,
+  'x-cardq': `import { Component, Element, h } from '@stencil/core';
+@Component({ tag: 'x-cardq', styles: ':host{display:block}', encapsulation: { type: 'shadow' } })
+export class XCardQ {
+  @Element() el!: HTMLElement;
+  render() {
+    const e = this.el;
+    const all = e.querySelectorAll('[slot]');
+    const first = e.querySelector('.hi');
+    return <ul>
+      <li>{String(all.length)}</li>
+      <li>{String(e.children.length)}</li>
+      <li>{String(e.querySelectorAll('p, b').length)}</li>
+      <li>{String(e.querySelectorAll('div.a.b').length)}/{String(e.querySelectorAll('.B').length)}/{String(e.querySelectorAll('#one').length)}/{String(e.querySelectorAll('#ONE').length)}</li>
+      <li>{String(e.querySelectorAll('span[data-k="v"]').length)}/{String(e.querySelectorAll('[data-k]:not([hidden])').length)}</li>
+      <li>{first ? first.tagName + first.getAttribute('id') + first.hasAttribute('nope') + String(first.getAttribute('nope')) : 'none'}</li>
+      <li>{String(e.hasAttribute('data-a'))}/{String(e.getAttribute('data-a'))}/{String(e.getAttribute('DATA-A'))}/{String(e.hasAttribute('data-z'))}/{String(e.querySelector('i') === e.querySelector('i'))}</li>
+      <li>{String(e.querySelector('div')!.children[0].localName)}/{String(e.querySelector('div')!.querySelectorAll('*[data-k]').length)}</li>
+    </ul>;
+  }
+}`,
+  'x-cardhook': `import { Component, Element, h } from '@stencil/core';
+@Component({ tag: 'x-cardhook', styles: ':host{display:block}', encapsulation: { type: 'shadow' } })
+export class XCardHook {
+  @Element() el!: HTMLElement;
+  n = 0;
+  componentWillLoad() { this.n = this.el.querySelectorAll('li').length + (this.el.hasAttribute('open') ? 10 : 0); }
+  render() {
+    return <p>{String(this.n)}</p>;
+  }
+}`,
+  'x-cardreflect': `import { Component, Element, Prop, h } from '@stencil/core';
+@Component({ tag: 'x-cardreflect', styles: ':host{display:block}', encapsulation: { type: 'shadow' } })
+export class XCardReflect {
+  @Element() el!: HTMLElement;
+  @Prop({ reflect: true }) mode = 'dark';
+  render() {
+    return <p>{String(this.el.getAttribute('mode'))}/{String(this.el.hasAttribute('open'))}</p>;
+  }
+}`,
+  'x-cardwrap': `import { Component, Element, h } from '@stencil/core';
+@Component({ tag: 'x-cardwrap', styles: ':host{display:block}', encapsulation: { type: 'shadow' } })
+export class XCardWrap {
+  @Element() el!: HTMLElement;
+  show = true;
+  render() {
+    return <x-card>{this.show && <footer slot="footer">f</footer>}<p>b</p></x-card>;
+  }
+}`,
+  'x-cardcomb': `import { Component, Element, h } from '@stencil/core';
+@Component({ tag: 'x-cardcomb', styles: ':host{display:block}', encapsulation: { type: 'shadow' } })
+export class XCardComb {
+  @Element() el!: HTMLElement;
+  render() {
+    return <p>{String(!!this.el.querySelector('div p'))}</p>;
+  }
+}`,
+  'x-cardpseudo': `import { Component, Element, h } from '@stencil/core';
+@Component({ tag: 'x-cardpseudo', styles: ':host{display:block}', encapsulation: { type: 'shadow' } })
+export class XCardPseudo {
+  @Element() el!: HTMLElement;
+  render() {
+    return <p>{String(!!this.el.querySelector('p:first-child'))}</p>;
+  }
+}`,
+  'x-cardtext': `import { Component, Element, h } from '@stencil/core';
+@Component({ tag: 'x-cardtext', styles: ':host{display:block}', encapsulation: { type: 'shadow' } })
+export class XCardText {
+  @Element() el!: HTMLElement;
+  render() {
+    return <p>{this.el.querySelector('p')!.textContent}</p>;
+  }
+}`,
+  'x-cardmut': `import { Component, Element, h } from '@stencil/core';
+@Component({ tag: 'x-cardmut', styles: ':host{display:block}', encapsulation: { type: 'shadow' } })
+export class XCardMut {
+  @Element() el!: HTMLElement;
+  render() {
+    this.el.querySelector('p')!.setAttribute('a', 'b');
+    return <p>m</p>;
+  }
+}`,
+  'x-cardnode': `import { Component, Element, h } from '@stencil/core';
+@Component({ tag: 'x-cardnode', styles: ':host{display:block}', encapsulation: { type: 'shadow' } })
+export class XCardNode {
+  @Element() el!: HTMLElement;
+  render() {
+    return <div>{this.el.querySelector('p') as any}</div>;
+  }
+}`,
+  'x-cardclass': `import { Component, Element, h } from '@stencil/core';
+@Component({ tag: 'x-cardclass', styles: ':host{display:block}', encapsulation: { type: 'shadow' } })
+export class XCardClass {
+  @Element() el!: HTMLElement;
+  render() {
+    return <p>{String(this.el.hasAttribute('class'))}</p>;
+  }
+}`,
+  'x-cardattrsel': `import { Component, Element, h } from '@stencil/core';
+@Component({ tag: 'x-cardattrsel', styles: ':host{display:block}', encapsulation: { type: 'shadow' } })
+export class XCardAttrSel {
+  @Element() el!: HTMLElement;
+  render() {
+    return <p>{String(!!this.el.querySelector('[lang=en]'))}</p>;
+  }
+}`,
+  'x-cardnull': `import { Component, Element, h } from '@stencil/core';
+@Component({ tag: 'x-cardnull', styles: ':host{display:block}', encapsulation: { type: 'shadow' } })
+export class XCardNull {
+  @Element() el!: HTMLElement;
+  render() {
+    return <p>{String(!!this.el.querySelector('.null'))}</p>;
+  }
+}`,
+  'x-cardscoped': `import { Component, Element, h } from '@stencil/core';
+@Component({ tag: 'x-cardscoped', styles: ':host{display:block}', encapsulation: { type: 'scoped' } })
+export class XCardScoped {
+  @Element() el!: HTMLElement;
+  render() {
+    return <p>{String(!!this.el.querySelector('p'))}</p>;
+  }
+}`,
+  'x-cardinit': `import { Component, Element, h } from '@stencil/core';
+@Component({ tag: 'x-cardinit', styles: ':host{display:block}', encapsulation: { type: 'shadow' } })
+export class XCardInit {
+  @Element() el!: HTMLElement;
+  found = !!this.el.querySelector('p');
+  render() {
+    return <p>{String(this.found)}</p>;
+  }
+}`,
 };
 
 /** Pages: [name, html, options?, fallbackReason?]. A reason (substring) means the string renderer must fall back. */
@@ -663,7 +802,30 @@ export const PAGES = [
   ['FALLBACK page markup the HTML parser restructures', '<table><tr><td>1</td></tr></table>', undefined, 'table'],
   ['FALLBACK a page <p> that a <div> closes', '<p>a<div>b</div></p>', undefined, '<p>'],
   ['FALLBACK an entity without a semicolon', 'a &copy 2020', undefined, 'entity'],
-  ['FALLBACK an unknown entity', 'a &acd; b', undefined, 'entity'],
+  ['FALLBACK an unknown entity', 'a &acd; b', undefined, 'entity'],  ['light children: a named slot that is filled', '<x-card><p>Body</p><div slot="footer">F</div></x-card>'],
+  ['light children: a named slot that is empty', '<x-card><p>Body</p></x-card>'],
+  ['light children: no children', '<x-card></x-card>'],
+  ['light children: a slot attribute on a nested child only', '<x-card><section><b slot="footer">x</b></section></x-card>'],
+  ['light children: queries, lists, attributes and identity', '<x-cardq data-a="1"><div class="a b" id="one"><b class="hi" id="i1">x</b></div><p slot="s">p</p><span data-k="v">s</span><span data-k="w" hidden>t</span><i>i</i></x-cardq>'],
+  ['light children: queries over an empty host', '<x-cardq><div><u></u></div></x-cardq>'],
+  ['light children: an unknown custom element among them', '<x-cardq><x-nothing slot="s" class="hi"><b>b</b></x-nothing><div><u></u></div></x-cardq>'],
+  ['light children: several hosts, one filled', '<x-card><div slot="footer">1</div></x-card><x-card><p>2</p></x-card>'],
+  ['light children in a hook', '<x-cardhook open><ul><li>a</li><li>b</li></ul></x-cardhook>'],
+  ['light children in a hook, no children', '<x-cardhook></x-cardhook>'],
+  ['host attributes: a reflected prop', '<x-cardreflect open></x-cardreflect>'],
+  ['FALLBACK light children that a template builds from parts', '<x-cardwrap></x-cardwrap>', undefined, 'parts'],
+  ['FALLBACK a light child component among the light children', '<x-cardq><x-attrs></x-attrs><div><u></u></div></x-cardq>', undefined, 'component'],
+  ['FALLBACK a shadow component among the light children', '<x-card><x-host></x-host></x-card>', undefined, 'component'],
+  ['FALLBACK a descendant selector on the light children', '<x-cardcomb><div><p>a</p></div></x-cardcomb>', undefined, 'selector'],
+  ['FALLBACK a pseudo-class on the light children', '<x-cardpseudo><p>a</p></x-cardpseudo>', undefined, 'selector'],
+  ['FALLBACK a caseless attribute selector', '<x-cardattrsel><p lang="EN">a</p></x-cardattrsel>', undefined, 'selector'],
+  ['FALLBACK the class named null', '<x-cardnull><p>a</p></x-cardnull>', undefined, 'selector'],
+  ['FALLBACK textContent of a light child', '<x-cardtext><p>a</p></x-cardtext>', undefined, 'textContent'],
+  ['FALLBACK a write to a light child', '<x-cardmut><p>a</p></x-cardmut>', undefined, 'setAttribute'],
+  ['FALLBACK a light child used as a value', '<x-cardnode><p>a</p></x-cardnode>', undefined, 'light child'],
+  ['FALLBACK the host class attribute', '<x-cardclass class="k"></x-cardclass>', undefined, 'class'],
+  ['FALLBACK a query in a light-DOM component', '<x-cardscoped></x-cardscoped>', undefined, 'light-DOM'],
+  ['FALLBACK a query before the light children are known', '<x-cardinit><p>a</p></x-cardinit>', undefined, 'before its light children'],
 ];
 
 /** The component sources: the SSR fixtures, then the extra ones. */
