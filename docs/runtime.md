@@ -322,6 +322,42 @@ also write `<outDir>/string/<entry>.js`, the same bundle importing `@popcorn245/
 `createRenderer` the entry's path or URL (the string variant is found next to it), or a `load({ renderer })`
 function that imports the one asked for. Without the option, `renderer: 'string'` throws a message naming it.
 
+### Express: `stencilEngine` on the string renderer
+
+`stencilEngine` (`@popcorn245/stencilrs/express`, [docs](https://popcorn245.github.io/StencilRS/guide/ssr#express)) renders views with Stencil's hydrate app on mock-doc
+by default. For an app built with this runtime it renders with the string renderer instead, with the same happy-dom fallback per page as above:
+
+```js
+// vite.config.ts: stencilrs({ runtime: 'stencilrs', stringRenderer: true }); then `vite build --ssr` writes dist/server/entry-server.js and dist/server/string/entry-server.js
+app.engine('html', stencilEngine({ hydrate: './dist/server/entry-server.js', workers: 'auto', renderCache: true }));
+```
+
+**Which runtime.** `runtime: 'auto' | 'stencil' | 'stencilrs'` (default `'auto'`), named as the Vite plugin's. `'auto'` looks at `hydrate`: a path or URL with a
+`string/<entry>` build next to it, which is what `stringRenderer: true` writes and nothing else does, is the stencilrs runtime's; anything else (a hydrate app of
+Stencil's `ssr` target or `buildHydrate`, a module object, a promise) is Stencil's and renders as before, Ionic included. `runtime: 'stencilrs'` states it (a missing
+string variant is then an error naming `stringRenderer: true`; the entry must be a path or URL), `runtime: 'stencil'` states the other.
+
+**What it does.** The string renderer renders a page's body markup, so a view that is a document (a doctype or `<html>`) is cut at its `<body>`: the head and what
+follows the body go through as written, the body is rendered with bare ids (`compactIds: true`, as `'auto'` picks for a whole document), and the `<style sty-id>`
+blocks of scoped components and the hydration chunk's `<link rel="modulepreload">` that the render starts with are put at the end of the `<head>`. A fragment view is
+rendered as it is (`compactIds: 'lists'`, its styles in front). The view's own `<script>` elements (the client bundle's `<script type="module">`, inline data) are set
+aside while the page renders and put back as they were, because a script in the markup would make the page fall back. Everything else of the engine works as it does for
+Stencil's runtime, on the string renderer's output: the inner engine and `locals`, `workers` (each thread loads the string bundle once), `renderCache`, `warmup`,
+`shadowStyleLinks` (each shadow root's `<style sty-id>` becomes the shared sheet, with `guard`, the `Link` header and `earlyHints`), `engine.stream`/`streamView` (a view
+without islands is one chunk) and `engine.renderFragment`.
+
+**Options.** The render options of the engine (`renderOptions`, and the `stencil` local of one `res.render`) are this runtime's: `resumable`, `lazyDefine`,
+`compactIds`, `hydrateChunk`, `nonce`, and `fullDocument` (inferred from the view). Stencil's (`serializeShadowRoot`, `prettyHtml`, `buildId`, ...) are ignored:
+encapsulation is each component's own. A page that falls back to happy-dom (which has to be installed) puts a `warn` diagnostic naming the reason through `onDiagnostic`,
+once per reason.
+
+**Not available.** `islands` (a TypeError at `stencilEngine(...)`): islands render the shell and each island as fragments with their own hydration id ranges
+(`idBase`), and this runtime numbers hosts per render, one state script for the page, so pieces rendered apart cannot be put together yet. `idBase` is an error.
+`serializeShadowRoot: 'scoped'` does not turn shadow components into scoped ones; give the component the encapsulation you want.
+
+**Speed.** `examples/express/bench/` (`node bench.mjs`) renders the same components both ways through the engine: a list of 50 items with a label, a badge and a toggle
+each (nested shadow components with slots), and the same list as scoped components. See the table in the pull request that added it, and rerun it on your machine.
+
 ### Resuming: components that wait for an event
 
 By default (`createRenderer(load, { resumable: true })`) the page also carries each component's
