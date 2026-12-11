@@ -299,7 +299,9 @@ falls back when it uses:
   (relocation of nodes is not modelled);
 - an async or promise-returning lifecycle hook, signals, an `h()` vnode (non-template render), a `<table>`, `<select>`
   or `<textarea>` in a template (the HTML parser restructures them), or markup the parser would change (a `<div>` in a
-  `<p>`, an entity without a semicolon or an unknown one, a style value the DOM rewrites);
+  `<p>`, an entity without a semicolon or an unknown one, a style value the DOM rewrites: a value that is
+  exactly `var(--name)` (and a one-token custom property) is written as is, but `var()` with a fallback, inside a longer
+  value, `!important`, or next to another declaration of its shorthand family still falls back);
 - state changed after the first render (in `componentDidLoad`, a timer, a continuation), a timer or microtask started
   in a render, `writeTask`/`readTask`;
 - any hook or render that touches a DOM global (`document`, `window`, `typeof window`, `HTMLElement`...), a ref
