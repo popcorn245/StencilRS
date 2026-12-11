@@ -74,7 +74,7 @@ test('a page with holes: the shell, each hole between two comments, the merged s
   assert.match(r.headers['content-type'], /text\/html/);
   assert.match(r.text, /^<!doctype html>/);
   assert.match(r.text, /<title>Widget - Shop<\/title>/);
-  assert.match(r.text, /<!--rs-h0--><style sty-id="stock-badge">[^<]*<\/style><stock-badge[^>]* s-rs="3"[^>]*>[\s\S]*<\/stock-badge><!--\/rs-h0-->/);
+  assert.match(r.text, /<!--rs-h0--><stock-badge[^>]* s-rs="3"[^>]*>[\s\S]*<\/stock-badge><style sty-id="stock-badge">[^<]*<\/style><!--\/rs-h0-->/);
   assert.match(strip(r.text.match(/<!--rs-h0-->[\s\S]*?<!--\/rs-h0-->/)[0]), /<button[^>]*>low:0<\/button>/);
   assert.match(r.text, /<!--rs-h1--><p class="cart"><i>1<\/i><i>2<\/i><cart-count[^>]* s-rs="1003"/);
   assert.ok(!/<rs-|rs-hole/.test(strip(r.text)), 'no wrapper element');
@@ -174,7 +174,7 @@ test('a hole slower than its timeout is a failure: the `error` markup in its pla
   assert.match(r.text, /<!--rs-h1--><i>wait<\/i><!--\/rs-h1-->/);
   const swap = r.text.indexOf('<div hidden id="rs-hc-1">');
   assert.ok(swap > r.text.indexOf('<p>after</p>') || r.text.indexOf('<p', 0) > 0, 'the content follows the shell');
-  assert.match(r.text, /<div hidden id="rs-hc-1">(<style[^>]*>[^<]*<\/style>)?<stock-badge[^>]* s-rs="\d+"[^>]*>[\s\S]*<\/stock-badge><\/div><script>\$RSH\(1\)<\/script>/);
+  assert.match(r.text, /<div hidden id="rs-hc-1"><stock-badge[^>]* s-rs="\d+"[^>]*>[\s\S]*<\/stock-badge>(<style[^>]*>[^<]*<\/style>)?<\/div><script>\$RSH\(1\)<\/script>/);
   assert.ok(r.text.indexOf('function $RSH') < swap, 'the swap function is defined before it is used');
   assert.ok(r.text.indexOf('<script type="rs/state"') > swap, 'the state comes after the last hole');
   const firstShell = r.chunks.findIndex((c) => c[1].toString().includes('<p>after</p>'));

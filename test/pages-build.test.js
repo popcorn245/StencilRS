@@ -117,6 +117,17 @@ test('a page route needs its params enumerated or fallback: blocking: a warning 
 });
 
 // Last: the page it defines stays registered in this process (the runtime keeps its components by tag).
+test('the styles of components a hole names go in the head of a light-DOM page (no <style> among the page\'s elements), and stay with the part in a shadow page', async () => {
+  const scoped = { ...PAGE_SOURCES, 'product-page': PAGE_SOURCES['product-page'].replace("encapsulation: { type: 'shadow' }", "encapsulation: { type: 'scoped' }") };
+  const a = await build(scoped);
+  const s = shellOf(a.out, 'products/_', { id: '1' });
+  assert.match(s.pre, /<style sty-id="stock-badge">/, 'hoisted into the head');
+  assert.ok(s.styleIds.includes('stock-badge'));
+  assert.doesNotMatch(s.segments.join(''), /<style/);
+  const b = await build();
+  assert.doesNotMatch(shellOf(b.out, 'products/_', { id: '1' }).pre, /sty-id="stock-badge"/, 'a shadow root is out of the head\'s reach');
+});
+
 test('two pages on one route is an error', async () => {
   const dup = { ...PAGE_SOURCES, 'home-two': PAGE_SOURCES['home-page'].replaceAll('home-page', 'home-two').replace('HomePage', 'HomeTwo') };
   await assert.rejects(build(dup), /the route \/ is on <home-page> and on <home-two>|the route \/ is on <home-two> and on <home-page>/);

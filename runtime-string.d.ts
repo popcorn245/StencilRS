@@ -104,6 +104,7 @@ export type StringRenderer = ((html: string, options?: StringRenderCallOptions) 
   /** The shell of a @Page: `<tag>` rendered with `props` set as properties, each `<Dynamic>` recorded instead of rendered. */
   page(tag: string, props: Record<string, unknown>, options?: StringRenderCallOptions): Promise<RenderedShell>;
   /** The `@Page` components of the bundle, by tag, with the options they were given. */
+  styleOf(tag: string): string;
   pages(): { tag: string; cls: any; options: any }[];
   /** The `<Dynamic>` markers of the page in the order `page` meets them, from `render()` of an instance with `props`, without writing anything. */
   holes(tag: string, props: Record<string, unknown>): DynamicMarker[];

@@ -652,6 +652,20 @@ impl<'s> JsxCompiler<'s> {
                 }
             }
         }
+        // A `<Dynamic>` lists the custom elements its markup names (`$tags`): the shell hoists their scoped styles into the head (pages-build.js).
+        if self.dynamic_name.as_deref() == Some(tag) {
+            let text = el.span.source_text(self.source);
+            let mut tags: Vec<String> = Vec::new();
+            for part in text.split('<').skip(1) {
+                let name: String = part.chars().take_while(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == '-').collect();
+                if name.contains('-') && name.chars().next().is_some_and(|c| c.is_ascii_lowercase()) && !tags.contains(&name) {
+                    tags.push(name);
+                }
+            }
+            if !tags.is_empty() {
+                props.push(format!("\"$tags\": [{}]", tags.iter().map(|t| json(t)).collect::<Vec<_>>().join(", ")));
+            }
+        }
         let mut kids = Vec::new();
         for c in &el.children {
             match c {

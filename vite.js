@@ -1246,8 +1246,9 @@ export function stencilrs(options = {}) {
     // `components.d.ts` is on disk now: check against it.
     async writeBundle() {
       if (stringBuild) {
-        await buildStringVariant(stringBuild);
-        if (pages) await prerenderBuild(this, stringBuild, pages);
+        const outer = stringBuild; // the variant's own build resolves its config through this plugin too, and clears `stringBuild`
+        await buildStringVariant(outer);
+        if (pages) await prerenderBuild(this, outer, pages);
       }
       if (!checker.enabled || checkDev || !deferCheck) return;
       try {

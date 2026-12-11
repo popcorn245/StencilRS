@@ -80,7 +80,7 @@ const STYLE_RE = /<style sty-id="([^"]+)">[\s\S]*?<\/style>/g;
 
 /** The swap of an out-of-order hole: `rs-hc-<k>` holds the content (a `<div hidden>`: declarative shadow DOM does not parse inside `<template>`); it replaces what is between the hole's comments. */
 const SWAP = (nonce) =>
-  `<script${nonce}>function $RSH(k){var c=document.getElementById("rs-hc-"+k),w=document.createTreeWalker(document,128),n,s=null,e=null;while(n=w.nextNode()){if(n.data==="rs-h"+k)s=n;else if(n.data==="/rs-h"+k){e=n;break}}if(s&&e){while(s.nextSibling!==e)s.parentNode.removeChild(s.nextSibling);while(c.firstChild)e.parentNode.insertBefore(c.firstChild,e)}c.remove();var j=document.currentScript;j&&j.remove()}document.currentScript.remove()</script>`;
+  `<script${nonce}>function $RSH(k){var c=document.getElementById("rs-hc-"+k),s=null,e=null;(function f(r){var w=document.createTreeWalker(r,129),n;while(!e&&(n=w.nextNode())){if(n.nodeType==8){if(n.data==="rs-h"+k)s=n;else if(n.data==="/rs-h"+k)e=n}else if(n.shadowRoot)f(n.shadowRoot)}})(document);if(s&&e){while(s.nextSibling!==e)s.parentNode.removeChild(s.nextSibling);while(c.firstChild)e.parentNode.insertBefore(c.firstChild,e)}c.remove();var j=document.currentScript;j&&j.remove()}document.currentScript.remove()</script>`;
 
 /**
  * @param {object} o
@@ -295,7 +295,7 @@ export async function createPages(o = {}) {
         const k = shell.order[i];
         const h = shell.holes[k];
         if (h.defer) {
-          chunk += holeOpen(k) + (h.fallback ? h.fallback.styles + h.fallback.html : '') + holeClose(k) + shell.segments[i + 1];
+          chunk += holeOpen(k) + (h.fallback ? h.fallback.html + h.fallback.styles : '') + holeClose(k) + shell.segments[i + 1];
           swap = true;
         } else {
           // In order: the hole is written when it is next in line, with the shell after it. What is ready goes out in one flush.
@@ -305,7 +305,7 @@ export async function createPages(o = {}) {
           }
           const r = await started[k];
           take(r);
-          chunk += holeOpen(k) + dedupe(r.styles) + r.html + holeClose(k) + shell.segments[i + 1];
+          chunk += holeOpen(k) + r.html + dedupe(r.styles) + holeClose(k) + shell.segments[i + 1];
         }
       }
       if (swap) chunk += SWAP(nonce);
@@ -319,7 +319,7 @@ export async function createPages(o = {}) {
         const [k, r] = await Promise.race(pending.values());
         pending.delete(k);
         take(r);
-        yield `<div hidden id="rs-hc-${k}">${dedupe(r.styles)}${r.html}</div><script${nonce}>$RSH(${k})</script>`;
+        yield `<div hidden id="rs-hc-${k}">${r.html}${dedupe(r.styles)}</div><script${nonce}>$RSH(${k})</script>`;
       }
       yield stateScript({ state: shell.state, appendix, types: [...types], seen: [...seen], eager: [...eager], ld: shell.ld, nonce }) + shell.post;
     }

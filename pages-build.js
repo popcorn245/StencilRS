@@ -53,7 +53,19 @@ export async function buildShell(env, page, params) {
   }
   const head = typeof cls.head === 'function' ? cls.head({ data, params }) : null;
   const { before, after } = splitTemplate(template);
-  const pre = before.replace(HEAD_MARK, headHtml(head) + shell.head);
+  // The styles of the scoped components a hole's markup names (the compiler lists them in `$tags`) go in the head with the shell's: written inside a hole, a `<style>` would be an element among the
+  // page's own (a `h1 + stock-badge` selector, `:first-child`). A shadow page keeps every part's styles with the part (the head does not reach into its root). A component the body reaches only through another one keeps its style after the hole's content.
+  const have = new Set([...shell.head.matchAll(/sty-id="([^"]+)"/g)].map((m) => m[1]));
+  let hoisted = '';
+  for (const d of cls.__meta?.shadow ? [] : shell.holes) {
+    for (const t of d.p.$tags ?? []) {
+      const css = render.styleOf(t);
+      const id = /sty-id="([^"]+)"/.exec(css)?.[1];
+      if (css && !have.has(id)) (have.add(id), (hoisted += css));
+    }
+  }
+  const headStyles = shell.head + hoisted;
+  const pre = before.replace(HEAD_MARK, headHtml(head) + headStyles);
   const defaultDefer = options.streaming === 'out-of-order';
   const holes = shell.holes.map((d, k) => {
     const idBase = shell.hosts + 1 + k * holeStride;
@@ -85,7 +97,7 @@ export async function buildShell(env, page, params) {
     eager: shell.eager,
     hosts: shell.hosts,
     ld: lazyDefineOf(render, lazyDefine),
-    styleIds: [...shell.head.matchAll(/sty-id="([^"]+)"/g)].map((m) => m[1]),
+    styleIds: [...headStyles.matchAll(/sty-id="([^"]+)"/g)].map((m) => m[1]),
   };
 }
 
@@ -102,7 +114,7 @@ export const staticHtml = (shell) => {
     const h = shell.holes[k];
     out += holeOpen(k);
     if (h.fallback) {
-      out += h.fallback.styles + h.fallback.html;
+      out += h.fallback.html + h.fallback.styles;
       Object.assign(appendix, h.fallback.state ?? {});
       h.fallback.types.forEach((t) => types.add(t));
       h.fallback.seen.forEach((t) => seen.add(t));

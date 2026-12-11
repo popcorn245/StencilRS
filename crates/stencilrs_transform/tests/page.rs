@@ -189,3 +189,14 @@ fn other_modules_and_other_decorators_are_untouched() {
     assert!(out.pages.is_empty());
     assert!(out.diagnostics.is_empty(), "{:?}", out.diagnostics);
 }
+
+#[test]
+fn a_dynamic_lists_the_custom_elements_its_markup_names() {
+    let out = transpile(PAGE, &opts(ComponentExport::Stencilrs, true));
+    assert!(out.code.contains("\"$tags\": [\"stock-badge\"]"), "{}", out.code);
+    // a plain element is not listed; a browser build has no hole to list them in
+    let out = transpile(&PAGE.replace("(s) => <stock-badge level={s.level} />", "(s) => <b>{s.level}</b>"), &opts(ComponentExport::Stencilrs, true));
+    assert!(!out.code.contains("$tags"), "{}", out.code);
+    let out = transpile(PAGE, &opts(ComponentExport::Stencilrs, false));
+    assert!(!out.code.contains("$tags"));
+}

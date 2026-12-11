@@ -1745,6 +1745,14 @@ export async function createStringRenderer(load, { resumable = true, url = 'http
     }
     return { head: r.head, segments, order, holes: ctx.holes, state: r.state, types: r.types, seen: r.seen, eager: r.eager, hosts: r.hosts };
   };
+  /** The `<style sty-id>` of a scoped (non-shadow) component: what a shell hoists into the head for the components a hole names. */
+  render.styleOf = (tag) => {
+    const meta = tags.get(tag)?.__meta;
+    if (!meta || meta.shadow) return '';
+    let style = meta.style;
+    if (style && typeof style === 'object' && !Array.isArray(style)) style = style.$;
+    return style ? `<style sty-id="${meta.tag}">${cssOf(style)}</style>` : '';
+  };
   /** The `@Page` components of the bundle: `{ tag, cls, options }` (`options` is what `@Page({...})` was given, as the compiler left it in `Class.__page`). */
   render.pages = () => [...tags.values()].filter((C) => C.__page !== undefined).map((cls) => ({ tag: cls.__meta.tag, cls, options: cls.__page }));
   /**
