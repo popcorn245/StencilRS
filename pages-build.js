@@ -3,7 +3,7 @@
 // with `routes.json` as the table the server reads (pages.js). `buildShell` is the one function that turns (page, params) into a shell: the build calls it for
 // each enumerated params set, and the server for a `fallback: 'blocking'` request and in dev.
 import { mkdirSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { brotliCompressSync, constants, gzipSync } from 'node:zlib';
 
@@ -185,7 +185,7 @@ export async function prerenderPages(o) {
       );
     }
   }
-  const routes = { v: SHELL_VERSION, holeStride, ld: lazyDefineOf(render, lazyDefine), routes: table };
+  const routes = { v: SHELL_VERSION, holeStride, ld: lazyDefineOf(render, lazyDefine), entry: relative(out, entry), template: template ?? null, hydrateChunk: hydrateChunk ?? null, routes: table };
   writeFileSync(join(out, 'routes.json'), JSON.stringify(routes));
   return { ...stats, routes: table.length, out };
 }
