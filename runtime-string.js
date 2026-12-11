@@ -11,7 +11,9 @@
 // Whatever it does not model throws `Fallback` (see `createRenderer(load, { renderer: 'string' })` in
 // runtime-server.js, which renders that page with happy-dom instead). It must never produce HTML that differs from
 // the happy-dom renderer's, so anything it cannot reproduce exactly is a fallback:
-//   - a `<slot>` outside shadow DOM (slot relocation), light children inside a light-DOM component,
+//   - slot relocation beyond one default `<slot>` right in a light-DOM component's render (named or several slots, a
+//     slot with fallback content, a conditional slot, a slot at the top of the template), and light children that are
+//     not text or plain elements (components, comments, parts, `slot` attributes) or that the component does not slot,
 //   - an async hook, a timer or microtask started by a hook, state or props changed after the first render,
 //   - signals, `h()` vnodes other than a static tag with plain attributes and text or vnode children (handlers, refs,
 //     functional or custom element tags, templates as children), dynamic tags, a `<table>` the parser would restructure
@@ -91,6 +93,9 @@ export class Base {
     this.__inner = null; // what renderComponent leaves for the host element's tag: the content, and its class list when that is all it changes
     this.__co = null;
     this.__sc = null;
+    this.__first = null; // the frame of its render's template: the only place a <slot> may be
+    this.__kids = null; // the light children the page wrote in its element (see `slotted`)
+    this.__took = 0; // the <slot>s it rendered
   }
   addEventListener(type, fn) {
     ((this.__ls ||= {})[type] ||= []).push(fn);
@@ -601,6 +606,31 @@ const attrStr = (attrs) => {
   return s;
 };
 
+/**
+ * The light children of a light-DOM component in a template, as the pieces its slot writes: strings, with the host's id between
+ * them (the host moves each child into its <slot> and marks it as its own: `<!--^t@id-->text`, `<b r:l="id">`). Only text and plain
+ * elements without markup of their own (no parts, comments, components or `slot` attributes) are written here.
+ */
+const slotted = (kids) => {
+  const segs = [''];
+  const plain = (nd) => {
+    if (nd.t === 't') return !nd.raw;
+    return nd.t === 'e' && !nd.svg && nd.m === undefined && nd.tag !== 'slot' && nd.tag !== 'style' && !tags.has(nd.tag) && PLAIN.has(nd.tag) && nd.kids.every(plain);
+  };
+  const rest = (nd) => `>${VOID.has(nd.tag) ? '' : `${nd.kids.map(html).join('')}</${nd.tag}>`}`;
+  const html = (nd) => (nd.t === 't' ? escText(nd.data) : `<${nd.tag}${attrStr(nd.attrs)}${rest(nd)}`);
+  for (const nd of kids) {
+    if (nd.t === 'e' && nd.attrs.some((a) => a[0] === 'slot')) fallback('a named <slot> (light children with a slot attribute)');
+    if (!(nd.t === 't' ? plain(nd) : nd.t === 'e' && plain(nd))) fallback('light children of a light-DOM component that are not plain text or elements (slot relocation)');
+    if (nd.t === 't') segs[segs.length - 1] += '<!--^t@', segs.push(`-->${escText(nd.data)}`);
+    else {
+      segs[segs.length - 1] += `<${nd.tag}${attrStr(nd.attrs)} r:l="`;
+      segs.push(`"${rest(nd)}`);
+    }
+  }
+  return segs;
+};
+
 /** html -> tree of { t: 'e' | 't' | 'c', ... }. The compiler's output is well formed; whatever is not is a fallback. */
 const parse = (html, tables = false) => {
   const root = [];
@@ -715,7 +745,7 @@ const parse = (html, tables = false) => {
 const OPEN = 1, PART = 2, MARK = 3, TEXT = 4, CTXIN = 5, CTXOUT = 6;
 
 const compile = (tmpl, page) => {
-  for (const [, type] of tmpl.parts) if (type === 7) fallback('<slot> outside shadow DOM (slot relocation)');
+  if (tmpl.svg && tmpl.parts.some((p) => p[1] === 7)) fallback('<slot> in an svg template');
   // A template made of svg's children is parsed inside an <svg>, as the runtime does.
   const tree = tmpl.svg ? parse(`<svg>${tmpl.html}</svg>`)[0].kids : parse(tmpl.html, true);
   // A table row, cell or section at the top level of a template needs a parent to match (`TABLE_NEEDS`); nothing else may be there.
@@ -765,7 +795,11 @@ const compile = (tmpl, page) => {
         flush();
         for (const pi of partOf.get(nd.m) || []) {
           pSvg[pi] = par === null ? null : par.svg;
-          prog.push({ k: PART, i: pi });
+          // A `<slot>` outside shadow DOM: where the host's light children go (see `slotted`). Directly under the host it would also
+          // give the host a `-s` class.
+          if (tmpl.parts[pi][1] === 7 && ti >= 0) fallback('<slot> at the top level of a template (slot relocation)');
+          if (tmpl.parts[pi][1] === 7 && par !== null && TABLE_STRUCT.has(par.tag)) fallback('<slot> in a table row or section (slot relocation)');
+          prog.push(tmpl.parts[pi][1] === 7 ? { k: PART, i: pi, slot: tmpl.parts[pi][2] } : { k: PART, i: pi });
           partTop[pi] = ti >= 0;
         }
         prog.push({ k: MARK, m: nd.m, top: ti });
@@ -786,14 +820,20 @@ const compile = (tmpl, page) => {
         buf += `<${nd.tag}${attrStr(nd.attrs)}>`;
       } else {
         flush();
-        if (cmp && nd.kids.length && !tags.get(nd.tag).__meta.shadow) fallback('light children inside a light-DOM component (slot relocation)');
+        // The light children of a light-DOM component move into its <slot>: written where the slot is (see `emitFrame`).
+        const light = cmp && nd.kids.length > 0 && !tags.get(nd.tag).__meta.shadow;
+        const kids = light ? slotted(nd.kids) : undefined;
         let ci = -1;
         if (cmp) {
           ci = cmps.length;
           cmps.push({ tag: nd.tag, attrs: nd.attrs, kids: nd.kids, dyn: nd.m !== undefined, lt: undefined });
           if (nd.m !== undefined) cmpOfM[nd.m] = ci;
         }
-        prog.push({ k: OPEN, tag: nd.tag, attrs: nd.attrs, m: nd.m === undefined ? -1 : nd.m, top: ti, ci, str: `<${nd.tag}${attrStr(nd.attrs)}`, co: null, cstr: '' });
+        prog.push({ k: OPEN, tag: nd.tag, attrs: nd.attrs, m: nd.m === undefined ? -1 : nd.m, top: ti, ci, str: `<${nd.tag}${attrStr(nd.attrs)}`, co: null, cstr: '', kids });
+        if (light) {
+          buf += `</${nd.tag}>`;
+          return;
+        }
       }
       const kidsCtx = cmp && nd.kids.length > 0;
       if (kidsCtx) (flush(), prog.push({ k: CTXIN, ci: cmps.length - 1 }));
@@ -1124,6 +1164,7 @@ const build = (tmpl, vals, H, offset, ctx = '') => {
   const parts = tmpl.parts;
   const base = H ? H.__seq : 0;
   const f = new Frame(s, H, base);
+  if (H !== null && H.__first === null) H.__first = f;
   if (H) {
     H.__seq += s.T + s.M;
     if (s.live) H.__live++;
@@ -1215,6 +1256,12 @@ const build = (tmpl, vals, H, offset, ctx = '') => {
         break;
       case 6:
         setSpread(opsOf(f, m), s.tagOfM[m], inst, s.svgOfM[m], v, H);
+        break;
+      case 7:
+        // A `<slot>` outside shadow DOM: the light children go before its marker (see `emitFrame`). Its own fallback content is not modelled.
+        if (v !== null && v !== undefined) fallback('<slot> with fallback content (slot relocation)');
+        f.ph[i] = '';
+        f.pc[i] = 0;
         break;
       default:
         fallback(`part type ${type}`);
@@ -1381,6 +1428,8 @@ const M_HOST = 1, M_LISTSTART = 2, M_LISTEND = 3, M_DOT = 4, M_COLON = 5;
 // (the text as the server writes it for a list that is not regular); the numbering pass writes that text back, and blanks it
 // when the list is kept as the server left it (`~`).
 const M_EO = 7;
+// The id of the component (a host's light children are marked `@id`, see `slotted`).
+const M_ID = 6;
 const mark = (kind, val) => val * 16 + kind;
 
 /** One or two claim numbers of a node, as `marks` writes them: bare for the component the node is written in, else with its id. Pushes what is complete to `w`, returns the rest. */
@@ -1633,7 +1682,9 @@ const emitFrame = (f, w) => {
         let res = null;
         if (op.ci >= 0) {
           res = f.insts[op.ci];
+          if (op.kids !== undefined) res.__kids = op.kids;
           renderComponent(res);
+          if (op.kids !== undefined && res.__took === 0) fallback('light children in a component that renders no <slot> for them (slot relocation)');
         }
         // Two writers of `style` (the parent's part or attribute, and <Host>) merge their declarations in the DOM.
         if (res && (ops || op.attrs.length) && res.__ops.some((o) => o[0] === 'a' && o[1] === 'style') && ((ops && ops.some((o) => o[0] === 'a' && o[1] === 'style')) || op.attrs.some((a) => a[0] === 'style'))) fallback('style set by a parent and by <Host>');
@@ -1658,6 +1709,7 @@ const emitFrame = (f, w) => {
           buf = '';
         }
         if (op.m >= 0 && f.rse && f.rse[op.m]) buf = claims(w, buf + ' r:e="', H, f.rse[op.m], undefined, M_COLON) + '"';
+        if (op.kids !== undefined) buf += ' r:s';
         buf += '>';
         if (res) {
           const inner = res.__inner;
@@ -1671,6 +1723,22 @@ const emitFrame = (f, w) => {
         break;
       }
       case PART: {
+        if (op.slot !== undefined) {
+          // The host's light children move here, before the marker; each is marked as the host's own.
+          if (H.__first !== f || ++H.__took > 1) fallback(H.__first !== f ? '<slot> not directly in the render of its component (slot relocation)' : 'more than one <slot> (slot relocation)');
+          const kids = H.__kids;
+          if (kids !== null) {
+            if (op.slot !== '') fallback('a named <slot> (slot relocation)');
+            const id = mark(M_ID, H.__idx);
+            put(w, buf + kids[0]);
+            buf = '';
+            for (let k = 1; k < kids.length; k++) {
+              w.push(id);
+              put(w, kids[k]);
+            }
+          }
+          break;
+        }
         const v = f.ph[op.i];
         if (typeof v === 'string') {
           // A text (see `build`: its claim is above 3 in `pc`), written after a `<!--^t<n>-->` mark.
@@ -2152,6 +2220,9 @@ const number = (w, page, resume, ld, cid, nonce = '', preload = '') => {
           break;
         case M_DOT:
           OUT.push(`${ids[val]}.`);
+          break;
+        case M_ID:
+          OUT.push(`${ids[val]}`);
           break;
         default:
           OUT.push(`${ids[val]}:`);
