@@ -45,6 +45,7 @@ import { intlCacheOption, rewriteIntl } from './vite-intl.js';
 import { allFeatures, applyRuntimeFeatures, autoRuntimeFeatures, FeatureScan, lightOffError, resolveRuntimeFeatures } from './runtime-features.js';
 import { applyClientRuntimePatches } from './client-patches.js';
 import { buildStringVariant, isStringVariant, resolveStringRuntime } from './vite-string.js';
+import { devPagesMiddleware } from './pages-dev.js';
 import { prerenderBuild } from './vite-pages.js';
 import { STYLE_FILE_RE, createFallback, mentionsVirtualGlobalImport, scanStyleFiles, scanStyleFilesAsync, virtualGlobalAlias } from './vite-fallback.js';
 
@@ -79,6 +80,7 @@ const LAZY_CLIENT_FILE = fileURLToPath(new URL('./lazy-client.js', import.meta.u
 const INTL_CACHE_FILE = fileURLToPath(new URL('./intl-cache.js', import.meta.url)).replaceAll('\\', '/');
 const SCRIPT_RE = /\.[cm]?[jt]sx?$/;
 const SIDE_EFFECT_IMPORT_RE = /^[ \t]*import\s*(["'])([^"'\n]+)\1\s*;?[ \t]*$/gm;
+const RUNTIME_STRING_FILE = fileURLToPath(new URL('./runtime-string.js', import.meta.url));
 const RUNTIME_HOT_FILE = fileURLToPath(new URL('./runtime-hot.js', import.meta.url));
 // The runtime's own files: what a module imports from them is not a use of the runtime (`runtimeFeatures`).
 // Forward slashes: Vite's module ids use them on Windows too, and `fileURLToPath` gives backslashes there. A backslash entry never
@@ -398,8 +400,8 @@ export function stencilrs(options = {}) {
   if (pages) {
     if (runtime !== 'stencilrs') throw new Error(`[stencilrs] RS_PAGE_RUNTIME: pages needs runtime: 'stencilrs' (@Page renders with the stencilrs runtime's string renderer)`);
     if (!stringRenderer) throw new Error(`[stencilrs] pages needs stringRenderer: true: shells are rendered by the string renderer`);
-    const unknown = Object.keys(pages).filter((k) => !['template', 'out', 'onError', 'strict', 'hydrateChunk', 'holeStride', 'concurrency', 'compress'].includes(k));
-    if (unknown.length) throw new Error(`[stencilrs] pages: unknown option ${unknown.map((k) => JSON.stringify(k)).join(', ')} (template, out, onError, strict, hydrateChunk, holeStride, concurrency, compress)`);
+    const unknown = Object.keys(pages).filter((k) => !['template', 'out', 'onError', 'strict', 'hydrateChunk', 'holeStride', 'concurrency', 'compress', 'entry', 'lazyDefine'].includes(k));
+    if (unknown.length) throw new Error(`[stencilrs] pages: unknown option ${unknown.map((k) => JSON.stringify(k)).join(', ')} (template, out, onError, strict, hydrateChunk, holeStride, concurrency, compress, entry, lazyDefine)`);
   }
   // `stringRenderer`: this plugin is the one of the second build, which writes the string variant (vite-string.js).
   let stringVariant = false;
@@ -815,6 +817,8 @@ export function stencilrs(options = {}) {
       });
       server.watcher.on('change', (file) => void (STYLE_FILE_RE.test(file) && noteStyle(file, 'update')));
       server.watcher.on('unlink', (file) => void (STYLE_FILE_RE.test(file) && noteStyle(file, 'delete')));
+      // `pages` in dev: after Vite's own middleware (assets, modules, HMR), before its index.html fallback.
+      if (pages) return () => void server.middlewares.use(devPagesMiddleware(server, pages, server.config.root, RUNTIME_STRING_FILE));
     },
 
     // A watch rebuild: a stylesheet that changed is looked at again; the rest of the project is not.
@@ -1025,7 +1029,7 @@ export function stencilrs(options = {}) {
         }
         // Hot reload: the module accepts itself; `define` moves the new class onto the registered one.
         // Dev only: the runtime's hot-reload half, which also turns on its hydration warnings.
-        return { code: isDev ? `import ${JSON.stringify(slash(RUNTIME_HOT_FILE))};\n${fine.code}\nif (import.meta.hot) import.meta.hot.accept();\n` : fine.code, map: null };
+        return { code: isDev && !transformOpts?.ssr ? `import ${JSON.stringify(slash(RUNTIME_HOT_FILE))};\n${fine.code}\nif (import.meta.hot) import.meta.hot.accept();\n` : fine.code, map: null };
       }
       const result = await (foldActive ? foldScanner.compile(file, code, 'build') : transpileAsync(code, transpileOptionsOf(code, file)));
 
@@ -1084,11 +1088,14 @@ export function stencilrs(options = {}) {
     // An import of a file an ancestor lives in gets its base-class compilation instead
     // (@stencil/unplugin's `\0stencil-base:` modules). Components are compiled before their
     // imports resolve, so the set is filled in time.
-    async resolveId(id, importer) {
+    async resolveId(id, importer, options) {
       if (stringVariant) {
         const res = resolveStringRuntime(id, importer);
         if (res) return res;
       }
+      // `pages` in dev: components load for `ssrLoadModule` against the string renderer's runtime. Vite runs a linked package inline, so the dev middleware takes its
+      // renderer from this same module (pages-dev.js loads it with `ssrLoadModule` too): one copy, which reloads with the components.
+      if (pages && isDev && options?.ssr && importer && (id === '@stencil/core' || id === '@popcorn245/stencilrs/runtime')) return RUNTIME_STRING_FILE;
       // Resolved at once: the flags are what this module's `load` waits for, so the modules that import it are not held up by the scan.
       if (id === APP_DATA_ID && foldActive) return FOLDED_APP_DATA_ID;
       if (collectionSource.size) {

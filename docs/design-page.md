@@ -1,6 +1,6 @@
 # Design: `@Page`, build-time prerender with per-request dynamic parts (#340)
 
-Status: decided by the owner (Popcorn245), being implemented. See "Decisions" below; where a later section differs from it, the decisions win. Part of the "own SSR path" quest. Builds on #339 (the Express engine renders
+Status: implemented (#340); the user documentation is [pages.md](pages.md), this is the design record and where the implementation differs it says so in section 0. See "Decisions" below; where a later section differs from it, the decisions win. Part of the "own SSR path" quest. Builds on #339 (the Express engine renders
 `runtime: 'stencilrs'` apps through the string renderer), which this document assumes has landed.
 
 ## 0. Decisions (owner, on the first draft)

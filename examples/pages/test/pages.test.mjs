@@ -157,3 +157,36 @@ test('the baseline and the page agree on the markup of what they share', async (
   const b = body((await get('/baseline/1')).text);
   assert.equal(a, b);
 });
+
+describe('the dev server', async () => {
+  const found = await findChromium();
+  const skip = !found.path && 'no Chromium (set STENCILRS_CHROMIUM)';
+  test('the same page, built per request: streams, resumes in the browser and answers after an edit', { skip }, async () => {
+    const { createServer } = await import('vite');
+    const { default: stencilrs } = await import('@popcorn245/stencilrs/vite');
+    const dev = await createServer({ root, configFile: false, logLevel: 'error', plugins: [stencilrs({ runtime: 'stencilrs', stringRenderer: true, pages: true })], optimizeDeps: { noDiscovery: true }, server: { port: 0, host: '127.0.0.1' } });
+    await dev.listen();
+    const url = `http://127.0.0.1:${dev.httpServer.address().port}`;
+    const { chromium } = await import('playwright');
+    const browser = await chromium.launch({ executablePath: found.path, args: ['--no-sandbox'] });
+    try {
+      const page = await browser.newPage();
+      const errors = [];
+      page.on('pageerror', (e) => errors.push(e.message));
+      page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+      await page.goto(`${url}/products/2`, { waitUntil: 'load' });
+      await page.waitForSelector('stock-badge button');
+      assert.equal(await page.evaluate(() => document.querySelector('h1').textContent), 'Field Notebook');
+      assert.equal(await page.evaluate(() => !!document.querySelector('main > h1 + stock-badge')), true);
+      await page.click('add-to-cart button');
+      await page.waitForFunction(() => document.querySelector('add-to-cart button').textContent.includes('(1)'));
+      await page.click('stock-badge button');
+      await page.waitForFunction(() => document.querySelector('stock-badge button').textContent.includes('(watching)'));
+      assert.deepEqual(errors, []);
+      assert.equal((await fetch(`${url}/products/99`)).status, 404);
+    } finally {
+      await browser.close();
+      await dev.close();
+    }
+  });
+});

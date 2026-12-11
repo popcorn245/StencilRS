@@ -153,6 +153,7 @@ export default defineConfig({
             { text: 'Testing', link: '/guide/testing' },
             { text: 'Server-side rendering', link: '/guide/ssr' },
             { text: 'Islands and directives', link: '/guide/islands' },
+            { text: 'Prerendered pages', link: '/guide/pages' },
             { text: 'Migrating to Stencil v5', link: '/guide/migrating' },
           ],
         },

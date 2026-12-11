@@ -92,11 +92,12 @@ const SWAP = (nonce) =>
  * @param {(err: unknown, info: { route: string, hole?: number, phase: string }) => void} [o.onError]
  * @param {(rq) => string | undefined | Promise<string | undefined>} [o.nonce] a CSP nonce per request
  * @param {boolean} [o.compress] gzip or brotli the response (default: not here; compress in front of it, or pass true)
+ * @param {object} [o.table] the route table in place of `dir`'s routes.json (the dev server's: every route `fallback: 'blocking'`, no shells on disk)
  * @param {object} [o.renderer] an existing string renderer (tests, a host that has one); default: created from `entry`
  */
 export async function createPages(o = {}) {
   const dir = resolve(o.dir ?? 'dist/pages');
-  const table = JSON.parse(await readFile(join(dir, 'routes.json'), 'utf8').catch((e) => {
+  const table = o.table ?? JSON.parse(await readFile(join(dir, 'routes.json'), 'utf8').catch((e) => {
     throw new Error(`stencilrs: createPages: no routes.json in ${dir} (build with the \`pages\` option of the Vite plugin): ${e.message}`);
   }));
   if (table.v !== SHELL_VERSION) throw new Error(`stencilrs: createPages: ${dir} was written by another version of the build (v${table.v}, this is v${SHELL_VERSION}); build again`);

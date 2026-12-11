@@ -60,3 +60,12 @@ test('diagnostics come through the binding with their codes, and a build that us
   const stencil = transpile(PRODUCT_PAGE, { file: 'product.tsx', componentExport: 'customelement' });
   assert.ok(stencil.diagnostics.some((d) => d.message.startsWith('RS_PAGE_RUNTIME')), JSON.stringify(stencil.diagnostics));
 });
+
+test('the pages option of the Vite plugin: stencilrs runtime and the string renderer are required, unknown keys are refused', async () => {
+  const { default: stencilrs } = await import('../vite.js');
+  assert.throws(() => stencilrs({ pages: true }), /RS_PAGE_RUNTIME/);
+  assert.throws(() => stencilrs({ runtime: 'stencilrs', pages: true }), /stringRenderer: true/);
+  assert.throws(() => stencilrs({ runtime: 'stencilrs', stringRenderer: true, pages: { tmplate: 'x' } }), /unknown option "tmplate"/);
+  assert.doesNotThrow(() => stencilrs({ runtime: 'stencilrs', stringRenderer: true, pages: true }));
+  assert.doesNotThrow(() => stencilrs({ runtime: 'stencilrs', stringRenderer: true, pages: { entry: '/src/e.ts', template: 'index.html' } }));
+});
