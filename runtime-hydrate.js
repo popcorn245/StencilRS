@@ -298,8 +298,11 @@ const replay = (q) => {
     }
   }
 };
-const stateOf = (id) => {
+const stateOf = (id, explicit) => {
   if (pageState === undefined) pageState = stateEl ? JSON.parse(stateEl.textContent) : null;
+  // A page of bare ids (an array) with parts rendered apart (`@Page`'s dynamic parts): their hosts have explicit ids, and their state is the
+  // appendix, the last element (the script says so with `x`).
+  if (explicit && Array.isArray(pageState)) return pageState[pageState.length - 1][id];
   return pageState && pageState[id];
 };
 const canWait = new WeakMap();
@@ -498,7 +501,10 @@ const canResume = (el, id) => {
   // A page's ids are all bare (its state is an array) or all written out (an object). A host of the other kind (a fragment
   // rendered on its own and stitched in) would read another host's state by its number, so it takes none: it hydrates over its
   // markup and renders again if that does not match.
-  if (!hasState() || (el.__sid !== undefined) !== (stateEl.textContent.charCodeAt(0) === 91)) return false;
+  // The one mixed case is a page of bare ids (an array) that has an appendix for the hosts of its dynamic parts, whose ids are written out.
+  if (!hasState()) return false;
+  const array = stateEl.textContent.charCodeAt(0) === 91;
+  if ((el.__sid !== undefined) !== array && !(array && stateEl.hasAttribute('x'))) return false;
   const wait = !el.hasAttribute('s-rh') && classCanWait(el.constructor);
   el.__ps = id;
   if (!wait) loadStateOf(el);
@@ -515,7 +521,7 @@ const parkEl = (el, id) => {
 function loadStateOf(el) {
   const id = el.__ps;
   el.__ps = undefined;
-  const s = stateOf(id);
+  const s = stateOf(id, el.__sid === undefined);
   if (s) for (const k in s) el.__v.set(k, s[k]);
 }
 

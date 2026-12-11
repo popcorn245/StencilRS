@@ -45,6 +45,13 @@ nested build of the same entries, importing `@popcorn245/stencilrs/runtime/strin
 page by page (`docs/runtime.md`), or with `stencilEngine({ hydrate: '<outDir>/entry-server.js' })` from `@popcorn245/stencilrs/express`, which detects the string
 variant (`docs/runtime.md`, "Express"). The default output is unchanged.
 
+## Prerendered pages (`pages`)
+
+`stencilrs({ runtime: 'stencilrs', stringRenderer: true, pages: true })` (default `false`): after the SSR build and its string variant, every `@Page` component is rendered into shells under
+`dist/pages`, and `vite dev` serves the same pages (built on request). `pages` is `true` or `{ template, out, onError, strict, hydrateChunk, holeStride, concurrency, compress, entry, lazyDefine }`;
+it throws without `runtime: 'stencilrs'` (`RS_PAGE_RUNTIME`) or `stringRenderer`, and refuses an unknown key. In a browser build the plugin removes the server-only parts of a page (`load`, `head`, `guard`, the loaders
+and bodies of `<Dynamic>`). See [pages.md](pages.md).
+
 ## A client that hydrates server-rendered html (`hydrateClient`)
 
 `renderToString` / `hydrateDocument` of the hydrate app (`buildHydrate`, `@popcorn245/stencilrs/ssr`) write html the browser can show before any

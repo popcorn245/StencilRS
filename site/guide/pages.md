@@ -1,0 +1,140 @@
+---
+title: "Prerendered pages with streamed parts"
+description: "@Page renders everything that does not depend on the request at build time and streams the rest: no wrapper elements, lean ids, early hints, precompressed files."
+---
+
+# Prerendered pages with streamed parts
+
+`@Page` marks a component as a page of a route. Everything in it that does not depend on the request (the product, its reviews, the head) is rendered **at build time** into a *shell*. The parts that do
+depend on the request are wrapped in `<Dynamic>`: the server writes the shell right away (head, early hints, the HTML up to the first part) and streams each part as its data arrives. A page with no
+`<Dynamic>` is a file: it is served with an ETag, `304`, and precompressed `.br`/`.gz` copies.
+
+`runtime: 'stencilrs'` only. `@Page` with `runtime: 'stencil'` is a build error (`RS_PAGE_RUNTIME`).
+
+```tsx
+import { Component, Prop, h } from '@stencil/core';
+import { Dynamic, Page, notFound } from '@popcorn245/stencilrs/page';
+
+@Page({ route: '/products/:id', prerender: () => ids.map((id) => ({ id })) })
+@Component({ tag: 'product-page', encapsulation: { type: 'scoped' } })
+export class ProductPage {
+  @Prop() data: any;
+  @Prop() params: any;
+  static load({ params }) { return db.product(params.id) ?? notFound(); } // build time
+  static head({ data }) { return { title: `${data.name} | Shop` }; }
+  render() {
+    const p = this.data;
+    return (
+      <main>
+        <h1>{p.name}</h1>
+        <Dynamic load={(rq) => stockFor(p.id, rq.cookies.get('region'))} fallback={<span>Checking stock</span>}>
+          {(s) => <stock-badge level={s.level} units={s.units} />}
+        </Dynamic>
+        <p>{p.blurb}</p>
+      </main>
+    );
+  }
+}
+```
+
+A complete app is in `examples/pages` (a product page, a stock badge, a delivery estimate that streams out of order, an Express server, a benchmark).
+
+## Setup
+
+```js
+// vite.config.js (a server build: `vite build --ssr`)
+stencilrs({ runtime: 'stencilrs', stringRenderer: true, pages: true })
+```
+
+`pages` is `true` or `{ template, out, onError, strict, hydrateChunk, holeStride, concurrency, compress, entry, lazyDefine }`. After the SSR build and its string variant, every `@Page` is prerendered into
+`dist/pages` (`routes.json`, a `.json` shell and a `.html` per path, `.br` and `.gz`). The document is the browser build's `index.html` (`dist/client/index.html`, or `pages.template`); put
+`<!--rs-head-->` where the page's head goes and `<!--rs-page-->` where the page goes (without them the head is injected before `</head>` and the page before `</body>`). With `lazyHydration` the
+hydration chunk is preloaded, as for any server-rendered page.
+
+```js
+import { createPages } from '@popcorn245/stencilrs/pages';
+const pages = await createPages({ dir: 'dist/pages' });
+app.use(pages.middleware());                       // Express
+http.createServer((req, res) => pages.handle(req, res, () => { res.statusCode = 404; res.end(); }));  // Node
+const response = await pages.fetch(request);       // fetch hosts (null: not a page)
+const r = await pages.stream(requestContext({ url, headers }));  // the core all three sit on: { status, headers, body }
+```
+
+## The options of `@Page`
+
+| option | |
+|---|---|
+| `route` | `/a/:id`, `/a/:id?`, `/docs/*rest`, `/`. A string literal (the compiler reads it). |
+| `prerender` | `() => params[]` (may be async), or `true`. A route with no params is prerendered once; one with params and no `prerender` is not (a warning says so). |
+| `fallback` | `'404'` (default: `next()`), or `'blocking'`: the shell of an unlisted path is built on its first request and kept in memory. |
+| `streaming` | `'in-order'` (default) or `'out-of-order'` for every hole (`<Dynamic defer>` chooses per hole). |
+| `resumeData` | `false` keeps `data` and `params` out of the resumable state: a smaller page, for a page whose own markup has no handler. |
+
+Static methods of the class: `load({ params })` (build time; `notFound()` skips a path; a throw fails the build naming the route and params, or is skipped with `onError: 'skip'`),
+`head({ data, params })` (title, `meta`, `link`), `guard(rq, { params })` (per request, before the first byte: `redirect('/login')`, or `{ status, body }`), and `dynamicHead(rq, { data })` for a
+per-request head tag.
+
+## `<Dynamic>`
+
+| prop | |
+|---|---|
+| `load(rq)` | the request context: `url`, `method`, `headers`, `cookies.get(name)`, `signal` (aborts when the client goes away), `locals` (`res.locals` under Express), `params`. May be async. |
+| children | `(data) => markup`, rendered by the server with `load`'s result. |
+| `fallback` | markup written between the comments before the data is there (and what a static host shows). |
+| `error` | markup when `load` throws or times out (then `fallback`, then nothing). |
+| `timeout` | ms (default 2000). |
+| `defer` | stream this one out of order (see below). |
+| `cache` | `{ ttl, key(rq), max }`: the rendered part is kept by `shell|hole|key`; loaders in flight with the same key are one. |
+
+Rules, checked by the compiler (`RS_PAGE_*`) or at render:
+
+- A hole is a statement of the page's own `render()`, not in a list. Its body can use components (they resume in the browser) and plain elements, but **no event handlers, refs or spreads on plain elements**.
+- The static part cannot read the request: `this.data`/`this.params` only; `rq`, `req`, `cookies()` and `process.env` inside `load()`/`render()` of the page are `RS_PAGE_STATIC_REQUEST`.
+- `this` inside a hole is a fresh instance with `data` and `params` only (`RS_PAGE_THIS`).
+- Server-only code (`load`, `head`, `guard`, a hole's loader, body and fallback) is **removed from the browser build**; the hole is an empty marker there.
+- `render()` of a page must give the same holes for the same data: the server runs it once per shell to take the hole closures (`render.holes`), cached per shell.
+
+## What goes on the wire
+
+```html
+<main><h1>Trail Lantern</h1><!--rs-h0--><stock-badge ... s-rs="15">...</stock-badge><!--/rs-h0--><p>...</p></main>
+<script type="rs/state" e="click" x lt="...">[0,{...},{...},{"15":{"level":"low"}}]</script>
+```
+
+- **No element is added around a hole.** It is delimited by two comments, and its body renders with no host: `main > h1 + stock-badge`, `:first-child`, `:empty` and the rest behave as if the markup had been written inline.
+  A hole's scoped styles are hoisted into the head when the compiler can see the component in the hole's markup; otherwise they follow the hole's content.
+- **Ids stay lean.** The shell keeps bare `s-rs` and a positional state array; each hole's components get explicit ids (`idBase = hosts + 1 + k * holeStride`, default stride 1000), and their state is an *appendix*, the last array element, flagged `x`. The
+  client reads both. On the example page the cost against `compactIds: 'lists'` is none (see the numbers below).
+- **In order** (default): loaders all start before the first byte; each hole is written when it is next in line, and the document waits for the slowest one.
+- **Out of order** (`defer`): the shell goes out with the hole's `fallback` between its comments; the content follows in a hidden container and a small `$RSH(k)` script moves it in (it looks into shadow roots too),
+  then removes the container and itself. No extra element remains in the DOM.
+- Clicks made before the client has loaded are queued and replayed (the same capture script the string renderer writes for any page).
+
+## Dev server
+
+`pages: true` also serves pages in `vite dev`: nothing is prerendered; every route behaves as `fallback: 'blocking'`, a shell is built on the first request from the current modules, and a change to a file of the
+graph throws the shells away and reloads the browser. The dev entry is `/src/entry-server.ts` (`pages.entry`). See `examples/pages/dev.mjs`.
+
+## Numbers (`examples/pages`, `node bench/bench.mjs`)
+
+A product page (12 reviews, a stock badge, a delivery estimate): `@Page` (shell from disk, holes streamed) against the same page rendered whole by the string renderer per request, in one Express process,
+6 interleaved rounds of 3 s, 32 connections, medians, on the container this was written in (one machine, no isolation; read it as a ratio, not as absolute numbers):
+
+| scenario | route | req/s | TTFB p50 | TTFB p99 |
+|---|---|---|---|---|
+| cpu (loaders answer at once) | whole page | 5608 | 5.08 ms | 12.7 ms |
+| | `@Page` | 5905 | 4.86 ms | 11.5 ms |
+| io (stock 20 ms, delivery 60 ms) | whole page | 517 | 61.9 ms | 73.5 ms |
+| | `@Page` | 523 | 0.64 ms | 7.1 ms |
+
+With nothing to wait for the two are within noise (+5 % req/s); the gain is when data is slow: the first byte no longer waits for it (about 97x lower TTFB), and total time is the same as the
+slowest loader. The page is 10.9 KB with the hole markup against 9.6 KB whole (comments, the state appendix, the swap script). Ids: on this page `compactIds: true` is 1259 B gzip against 1329 B for `'lists'`
+(5.6 % smaller); the penalty is page dependent, and the dense benchmark page of the first draft measured +45 %.
+
+## Limits
+
+- A server build with a `<Dynamic>` whose body names a component only through another component keeps that style after the hole (not hoisted).
+- The client does not rebuild a page host from scratch: if hydration found a mismatch and re-rendered the page host, content between hole comments would be lost (the hole's nodes are left alone only while resuming).
+- `shadowStyleLinks` is not applied by the prerender; a shadow page keeps its parts' styles with each part.
+- `fallback: 'blocking'` shells are kept in memory and not written back to `dist`.
+- The browser build is not checked for imports of server-only modules; only the code of `load`, `head`, `guard` and the holes is removed, and an import left unused is dropped by the bundler.

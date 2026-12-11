@@ -1,0 +1,19 @@
+{
+  "name": "stencilrs-pages-example",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "description": "A product page with @Page: static data prerendered at build time, a stock badge streamed per request",
+  "scripts": {
+    "build": "node build.mjs",
+    "start": "node server.mjs",
+    "dev": "node dev.mjs",
+    "bench": "node bench/bench.mjs",
+    "test": "node --test \"test/**/*.test.mjs\""
+  },
+  "devDependencies": {
+    "@popcorn245/stencilrs": "file:../..",
+    "express": "^5.1.0",
+    "playwright": "1.64.1"
+  }
+}

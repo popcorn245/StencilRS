@@ -76,7 +76,7 @@ export const analyze = (source, fileName, options = {}) =>
  * `compilerMeta` has each component's `static get COMPILER_META()` member text (one analysis, one generation; `complexTypes` stays as given).
  * `style: null` leaves styles out (Stencil's option; the default `'static'` keeps them).
  * @param {string} source module source (TS/TSX)
- * @param {{ file: string, componentExport?: 'customelement' | 'module' | 'lazy' | 'ssr' | null, componentMetadata?: 'compilerstatic' | 'result' | null, style?: 'static' | null, coreImportPath?: string, jsx?: 'classic' | 'automatic', jsxImportSource?: string, resolveImports?: boolean, complexTypes?: boolean, sourceMap?: boolean, transformAsBaseClass?: boolean, useDefineForClassFields?: boolean }} options
+ * @param {{ file: string, componentExport?: 'customelement' | 'module' | 'lazy' | 'ssr' | null, componentMetadata?: 'compilerstatic' | 'result' | null, style?: 'static' | null, coreImportPath?: string, jsx?: 'classic' | 'automatic', jsxImportSource?: string, resolveImports?: boolean, complexTypes?: boolean, sourceMap?: boolean, transformAsBaseClass?: boolean, useDefineForClassFields?: boolean, pageServer?: boolean }} options
  * @returns {{ code: string, map: string | null, compilerMeta: string[], components: object[], diagnostics: object[], baseClasses: string[] }}
  */
 export const transpile = (source, options) => JSON.parse(native.transpile(source, nativeOptions(options)));
