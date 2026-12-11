@@ -13,7 +13,7 @@
 // the happy-dom renderer's, so anything it cannot reproduce exactly is a fallback:
 //   - a `<slot>` outside shadow DOM (slot relocation), light children inside a light-DOM component,
 //   - an async hook, a timer or microtask started by a hook, state or props changed after the first render,
-//   - signals, `h()` vnodes, dynamic tags, `<table>`, `<select>`, `<textarea>`, `<template>`, `<math>`, and
+//   - signals, `h()` vnodes, dynamic tags, `<table>` in a template (a page's own table is fine when its markup is already in the shape the parser keeps), `<select>`, `<textarea>`, `<template>`, `<math>`, and
 //     elements and properties whose DOM behaviour is not reproduced (`runtime-string-dom.js` lists the DOM),
 //   - a hook that touches the DOM, however it does so: while a page renders, every DOM global (`window`,
 //     `document`, `HTMLElement`, ...) is an accessor that falls back, and so is any element member read from a
@@ -301,6 +301,15 @@ const VOID = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input'
 const PLAIN = new Set('a abbr address area article aside audio b bdi bdo blockquote br button canvas cite code data dd del details dfn dialog div dl dt em embed fieldset figcaption figure footer form h1 h2 h3 h4 h5 h6 header hgroup hr i img input ins kbd label legend li main map mark menu meter nav ol output p picture progress q rp rt ruby s samp section slot small source span strong style sub summary sup time track u ul var video wbr'.split(' '));
 // Opening one of these closes an open <p>.
 const CLOSES_P = new Set('address article aside blockquote details dialog div dl fieldset figcaption figure footer form h1 h2 h3 h4 h5 h6 header hgroup hr main menu nav ol p pre section table ul'.split(' '));
+// The table elements a page's markup may use, and the one parent each is kept under: a <table> anywhere a plain element
+// goes, sections in a table, rows in a section, cells in a row. Anything else the parser would foster-parent or imply.
+const TABLE_PARTS = new Set(['table', 'thead', 'tbody', 'tfoot', 'tr', 'td', 'th']);
+const tableShapeOk = (tag, parent) => {
+  if (tag === 'table') return !TABLE_PARTS.has(parent) || parent === 'td' || parent === 'th';
+  if (tag === 'tr') return parent === 'thead' || parent === 'tbody' || parent === 'tfoot';
+  if (tag === 'td' || tag === 'th') return parent === 'tr';
+  return parent === 'table';
+};
 const decode = (s) => {
   if (s.indexOf('&') < 0) return s;
   const r = s.replace(/&(#x[0-9a-fA-F]+|#\d+|[a-zA-Z][a-zA-Z0-9]*);/g, (_, e) => {
@@ -330,7 +339,7 @@ const attrStr = (attrs) => {
 };
 
 /** html -> tree of { t: 'e' | 't' | 'c', ... }. The compiler's output is well formed; whatever is not is a fallback. */
-const parse = (html) => {
+const parse = (html, page = false) => {
   const root = [];
   const stack = [{ kids: root }];
   const top = () => stack[stack.length - 1];
@@ -343,6 +352,7 @@ const parse = (html) => {
       let j = html.indexOf('<', i);
       if (j < 0) j = n;
       const raw = html.slice(i, j);
+      if (page && stack.length > 1 && TABLE_PARTS.has(top().tag) && top().tag !== 'td' && top().tag !== 'th' && /\S/.test(raw)) fallback(`text directly in <${top().tag}>`);
       top().kids.push({ t: 't', data: decode(raw) });
       i = j;
     } else if (html.startsWith('<!--', i)) {
@@ -408,6 +418,11 @@ const parse = (html) => {
       const inSvg = svg > 0 || tag === 'svg';
       if (inSvg) {
         if (tag === 'foreignObject' || tag === 'title' || tag === 'desc' || tag === 'script' || tag === 'style') fallback(`<${tag}> in svg`);
+      } else if (page && TABLE_PARTS.has(tag)) {
+        // A table in the page's own markup, in the shape the HTML parser keeps as written (a template's is not: see PLAIN).
+        if (!tableShapeOk(tag, stack.length > 1 ? top().tag : '')) fallback(`<${tag}> where the HTML parser restructures a table`);
+      } else if (stack.length > 1 && TABLE_PARTS.has(top().tag) && top().tag !== 'td' && top().tag !== 'th') {
+        fallback(`<${tag}> directly inside <${top().tag}> (foster parenting)`);
       } else if (!PLAIN.has(tag) && !tag.includes('-') && tag !== 'svg') fallback(`<${tag}> in a template`);
       if (!inSvg && stack.some((e) => e.tag === 'p') && CLOSES_P.has(tag)) fallback(`<${tag}> inside <p>`);
       if (!inSvg && tag === 'a' && stack.some((e) => e.tag === 'a')) fallback('<a> inside <a>');
@@ -438,7 +453,7 @@ const OPEN = 1, PART = 2, MARK = 3, TEXT = 4, CTXIN = 5, CTXOUT = 6;
 const compile = (tmpl, page) => {
   for (const [, type] of tmpl.parts) if (type === 7) fallback('<slot> outside shadow DOM (slot relocation)');
   // A template made of svg's children is parsed inside an <svg>, as the runtime does.
-  const tree = tmpl.svg ? parse(`<svg>${tmpl.html}</svg>`)[0].kids : parse(tmpl.html);
+  const tree = tmpl.svg ? parse(`<svg>${tmpl.html}</svg>`)[0].kids : parse(tmpl.html, page);
   // Marked nodes in document order (elements and comments, as the runtime's TreeWalker 129).
   let M = 0;
   const number = (nodes) => {
