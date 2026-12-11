@@ -297,7 +297,7 @@ falls back when it uses:
 
 - slots of light-DOM (`encapsulation: 'none'`) components, scoped slots, or light children of a component in the page
   (relocation of nodes is not modelled);
-- an async or promise-returning lifecycle hook, signals, an `h()` vnode (non-template render), a `<table>`, `<select>`
+- an async or promise-returning lifecycle hook, signals, an `h()` vnode (non-template render), a `<table>` in a template (a page's own table, already in the shape the parser keeps, is fine), `<select>`
   or `<textarea>` in a template (the HTML parser restructures them), or markup the parser would change (a `<div>` in a
   `<p>`, an entity without a semicolon or an unknown one, a style value the DOM rewrites: a value that is
   exactly `var(--name)` (and a one-token custom property) is written as is, but `var()` with a fallback, inside a longer
