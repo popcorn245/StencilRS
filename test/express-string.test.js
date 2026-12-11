@@ -155,6 +155,16 @@ test('a page the string renderer cannot do is rendered by happy-dom, with a diag
   assert.equal(seen.length, 1);
 });
 
+test('a view with CRLF line endings renders on the string path (no fallback) and keeps its CRs', async () => {
+  const seen = [];
+  const e = make({ onDiagnostic: (d) => seen.push(d.messageText) });
+  const file = view('crlf.html', doc(`<div>\n  ${BADGE}\n</div>`).replace(/\n/g, '\r\n'));
+  const html = await ok(e, file);
+  assert.match(html, /<div>\r\n  <ssr-badge/);
+  assert.match(html, /<\/ssr-badge>\r\n<\/div>\r\n/);
+  assert.deepEqual(seen.filter((m) => /fell back/.test(m)), []);
+});
+
 test('workers render the same bytes as in-process, fallback included, and concurrent renders all succeed', async () => {
   const seen = [];
   const local = make({ hydrate: writeApp() }); // its own copy of the components: a bundle's components are defined in the window of the first happy-dom renderer that loads it
