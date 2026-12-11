@@ -1,0 +1,17 @@
+{
+  "name": "stencilrs-native-spike-web",
+  "private": true,
+  "type": "module",
+  "description": "The WebView side of the native spike: the demo components on the stencilrs runtime, built into the Android app's assets",
+  "scripts": {
+    "build": "vite build",
+    "dev": "vite"
+  },
+  "devDependencies": {
+    "@popcorn245/stencilrs": "file:../..",
+    "@stencil/core": "5.0.0-rc.21",
+    "@stencil/unplugin": "5.0.0-rc.21",
+    "typescript": "6.0.3",
+    "vite": "8.4.0"
+  }
+}
