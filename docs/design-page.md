@@ -1,7 +1,24 @@
 # Design: `@Page`, build-time prerender with per-request dynamic parts (#340)
 
-Status: proposal, for review. Part of the "own SSR path" quest. Builds on #339 (the Express engine renders
+Status: decided by the owner (Popcorn245), being implemented. See "Decisions" below; where a later section differs from it, the decisions win. Part of the "own SSR path" quest. Builds on #339 (the Express engine renders
 `runtime: 'stencilrs'` apps through the string renderer), which this document assumes has landed.
+
+## 0. Decisions (owner, on the first draft)
+
+1. **No wrapper element for a dynamic part.** The first draft lifted a hole into a synthetic `<rs-hole-*>` component with a `display: contents` host. That adds an element to the
+   DOM and can break child and sibling selectors (`main > h1 + stock-badge`, `:first-child`, `:empty`). A hole is now delimited by **comments**, `<!--rs-h0-->` before and `<!--/rs-h0-->` after
+   its content, and its body is rendered with **no host at all** (a tagless part: no `s-rs`, no claim marks of its own; only the components inside it are hosts). The client leaves
+   the nodes between the comments alone (section 3.4, section 7).
+2. **A page with holes keeps full `compactIds`.** The first draft fell back to `compactIds: 'lists'` for the whole page (+45 % gzip on the dense benchmark page). The shell keeps bare
+   `s-rs` and the positional state array (`true`); each hole renders with an `idBase` and writes explicit ids for its hosts; the state script carries the holes' entries in an
+   **appendix** (last array element, flagged `x`), and the client reads both (section 7).
+3. Accepted defaults: the `<Dynamic>` JSX boundary; `in-order` streaming by default, `out-of-order` per hole with `defer`; stencilrs runtime only (`runtime: 'stencil'` with `@Page` is a build error).
+
+One more change from the first draft, found while implementing it: **a hole is not lifted out of `render()`**. Lifting `load` and the body to module level cannot keep a local such as
+`const p = this.data.product` that `render()` computes first (the sample in 3.1 does exactly that). Instead the server runs the page's own `render()` once per shell on an instance
+with the shell's `data` and `params` (no HTML is produced, no hooks run; it costs the call of `render()`), and takes the `<Dynamic>` closures from the result. The closures are therefore exactly
+what the author wrote. The table is cached per shell (an LRU). `this` inside a hole is the page instance; it can read `data` and `params`, which is all that exists.
+
 
 ## 1. Goals and non-goals
 
@@ -121,32 +138,31 @@ It exists **only** as the argument of `guard`, `dynamicHead` and a `<Dynamic loa
 
 **Recommendation: A.** B falls out as a by-product (a hole's body is a synthetic component, 3.4) and can be offered later as sugar.
 
-### 3.4 What `<Dynamic>` compiles to
+### 3.4 What `<Dynamic>` is, and what the compiler does with it
 
-The body `(s) => <stock-badge .../>` and `load` are lifted out of `render()` to module level, because at request time no page instance exists (the shell was rendered at build time):
+`<Dynamic>` is a functional component (the transform already compiles those to `fc(Dynamic, props, children)`); it returns a marker value, `{ $d: 1, p: props, c: children }`, that the renderers
+know. The transform recognises it by its import binding from `@popcorn245/stencilrs/page` (as `Host` is) and
 
-```js
-// emitted, simplified
-const __rs_hole_0 = {
-  tag: 'rs-hole-ProductPage-0',                                                     // synthetic component, no encapsulation
-  load: (data, params, rq) => stock(data.product.id, rq.cookies.get('region')),     // `this.data` became `data`
-  cache: { ttl: 30, key: (rq) => rq.cookies.get('region') ?? '-' },
-};
-// the synthetic component renders the body template from its `value` (the load result) and `data` props
-@Component({ tag: 'rs-hole-ProductPage-0' })
-class __RsHole0 { @Prop() value; @Prop() data; render() { return <stock-badge level={this.value.level} eta={this.value.eta} />; } }
-// ProductPage.render() now has <rs-hole-ProductPage-0>{fallback}</rs-hole-ProductPage-0> where the boundary was
-```
+- checks its use: `RS_PAGE_DYNAMIC_PLACEMENT` (inside a list or a function, where a hole's identity would depend on the data), `RS_PAGE_DYNAMIC_LIVE` (an event handler, `ref` or spread on a plain element
+  of the body: put it in a component, because a tagless part has no host to wake), `RS_PAGE_THIS` (`this.<member>` other than `data` and `params` in a hole),
+- in a **browser build** (`serverOnly: false`), drops `load`, `cache`, `error`, `timeout` and the body, so server-only imports (`db`, secrets) leave the client bundle with them. The page's JSON-plain output is not affected.
+
+**Where the table comes from.** At build the page renders once with the markers *recorded* instead of rendered (section 4). At request time the server runs the page's `render()` on an instance of the class with the shell's
+`data` and `params` (properties set, no hook run, no HTML written) and walks the result for markers, in the same order the build met them (`k = 0, 1, ...`). The closures come out exactly as the author wrote them,
+including anything `render()` computed first. The result is cached per shell. `<Dynamic>` is only allowed in the page's own `render()` (not in a component the page uses).
+
+**What a hole renders.** `load(rq)` gives a value; the body, `(value) => <stock-badge ... />`, gives a template value; `render.part(value, { idBase })` of the string renderer renders it **with no owner host**: no `s-rs`,
+no claim marks for the part itself (an element in it carries no `r:n`), only the components in it are hosts, with explicit ids from `idBase`. The output is `<!--rs-h0-->` + html + `<!--/rs-h0-->`.
 
 Consequences, all deliberate:
 
-1. A hole is a real component, so resumability, the state script, `lazyDefine`, events, scoped styles and hydration in place work unchanged.
-   Its host is `display: contents`; light DOM with no slots, so the string renderer does not fall back.
-2. In `load` and in the body, `this` may read only `this.data` and `this.params` (page props present in the shell metadata and JSON-plain).
-   Anything else (`this.someState`, `this.el`, methods) is `RS_PAGE_THIS`, with the span. Closed-over module constants and imports are fine.
-3. `load` is dropped from the browser bundle (the plugin replaces it with `null` in client builds), so server-only imports in a loader (`db`, secrets) do not reach the browser.
-   The plugin checks the client graph after the replacement and names a server-only import that survived.
-4. `value` must be JSON-plain (the `plain()` rule of resumable state in `runtime-server.js`). A non-plain value makes that hole's host `s-rh` (hydrates on load) and warns once, as a component with non-JSON state does today.
+1. **No element is added.** `main > h1 + stock-badge`, `:first-child` and `querySelectorAll` see the author's elements and nothing else; the two comments are not elements and do not take part in selectors.
+2. **A hole's interactivity is its components'.** Events are handled by the components in the body (they have their own host, id and state); a plain element in the body may bind attributes, properties,
+   classes and text, not handlers or refs (`RS_PAGE_DYNAMIC_LIVE`). Everything resumes as before: a click on `<stock-badge>` wakes it.
+3. **`load` is server-only** (dropped from browser builds, above).
+4. **Values need not be JSON-plain**: the loader's result is never sent to the client, only the state of the components the body renders is (their own `plain()` rule applies, as everywhere).
+5. **The client does not render a hole.** `<Dynamic>` is an empty node part there; the nodes between the comments stay as the server wrote them, and when the page component hydrates (an event in its shell) its
+   render finds the hole as it left it. No client revalidation of a hole in v1; an app that wants one fetches itself.
 
 ### 3.5 Head and title
 
@@ -169,7 +185,7 @@ for each page (route table from the compiler metadata; no entry file to maintain
 write dist/pages/routes.json                                  # the table the server loads at startup
 ```
 
-**What renders in the shell pass.** The page component is rendered by the string renderer in a mode where each `<rs-hole-*>` is recorded instead of rendered: its position among the output pieces is noted and its
+**What renders in the shell pass.** The page component is rendered by the string renderer in a mode where each `<Dynamic>` marker is recorded instead of rendered: its position among the output pieces is noted (it becomes a pair of comments, 3.4) and its
 `fallback` markup kept. A hole's `load` never runs at build time.
 
 **Output: a static shell with holes.** `<params-hash>.json` is what the server reads; `.html` is the same page as a plain file (fallbacks in place) for static hosts and debugging:
@@ -187,8 +203,8 @@ write dist/pages/routes.json                                  # the table the se
     "...</product-page><script>/* event catcher, e=click,input */</script>"
   ],
   "holes": [
-    { "tag": "rs-hole-ProductPage-0", "idBase": 41,   "fallback": "<span class=\"skeleton\">...</span>", "defer": false },
-    { "tag": "rs-hole-ProductPage-1", "idBase": 1041, "fallback": "", "defer": false }
+    { "k": 0, "idBase": 41,   "fallback": "<span class=\"skeleton\">...</span>", "defer": false },
+    { "k": 1, "idBase": 1041, "fallback": "", "defer": false }
   ],
   "state": "{\"1\":{\"data\":{...}},\"2\":{...}}",       // the shell's resumable state, a JSON object string
   "stateAttrs": { "e": "click,input", "lt": ["product-gallery"] },
@@ -281,12 +297,20 @@ is completion order, and the trailer waits for all of them.
 ## 7. Hydration and resumability interplay
 
 - **State.** One merged `rs/state` script (5.8). The shell's `data` prop is in it, because the page component's state differs from a fresh instance. That repeats content already in the markup; see open question 6.
-- **`compactIds`.** A page with holes must use explicit ids (`'lists'`): ids by document order (`'ids'`/`true`) break when holes render separately. The cost is the one measured in docs/runtime.md: the 500-card page is
-  10,072 B gzip with `'lists'` against 6,907 B with `true`. **A page with zero holes is one complete document, so `'auto'` still gives it `true`.** Typical pages have far fewer hosts than the benchmark, so the absolute
-  difference is small. A later optimisation (hole ids appended after the shell's, with `ids` mode and a client change that reads an appendix array) is noted, not designed.
+- **`compactIds`: the lean scheme.** The shell is rendered like a complete document: bare `s-rs` and the positional state array (`true`, bare ids numbered in document order by the client, lists compacted). A hole is rendered
+  apart with `render.part(value, { idBase })`: its hosts take **explicit** ids `idBase, idBase + 1, ...` (`s-rs="1041"`), its lists are compacted, and its state entries go to an **appendix**.
+  Hole `k` has `idBase = N + 1 + k * holeStride` (default 1000; a hole that needs more fails with its name), `N` the shell's host count, so ids never collide and a hole rendered for one request is the same
+  bytes for the next (cacheable, 5.2). The state script:
+
+  ```html
+  <script type="rs/state" e="click" x ld="wake" lt="...">[0,{"data":{}},0,{...},{"1041":{"level":"low"},"1042":{}}]</script>
+  ```
+
+  `x` says the last element is the appendix, an object by explicit id. Without holes' entries there is no `x` and the script is what it was. The client changes (runtime-hydrate.js): `stateOf` reads the appendix for
+  an explicit id on a page whose state is an array, and `canResume` accepts that one mixed case (a bare page with an appendix) where it refused any mix before. Bare hosts are numbered over `[s-rs]` elements whose
+  attribute is empty, so explicit hosts do not take a number: the shell's numbering is the build's, whatever a request puts between the comments. Measured: section 11.
 - **`lazyDefine`.** `lt` is the union (5.8). A hole's tag is defined on first need like any other; a hole host with nothing to run on load waits (resumes) like a card.
-- **The client page component.** On the client `<Dynamic>` compiles to its synthetic host with `value` restored from state; `load` does not exist there. A client re-render of the page keeps the hole's content
-  because the host and its props are unchanged. No client revalidation of a hole in v1; an app that wants one fetches itself.
+- **The client page component.** `<Dynamic>` is an empty node part on the client; a re-render of the page leaves the nodes between the hole's comments alone (3.4).
 - **Islands.** Not used. `<Dynamic>` is the server-side half of the island idea (a part that renders separately and is stitched in); the client half is resumability, which needs no directive.
 - **Hydration chunk and `nonce`.** The `hydrateChunk` modulepreload is baked into the shell (`stencilrs-hydrate.json` is a build output). `nonce` is the one per-request value in static output: the shell's inline scripts carry a
   placeholder that the writer replaces in the first segment only (the catcher is in the shell; the swap script and trailer are written per request). Pages without a CSP skip the replace.
@@ -336,10 +360,10 @@ Inputs from the repo: the string renderer renders the 500-card, 177 KB page in a
 | No holes | pick the file or buffer, write, optionally precompressed | bound by Node's http stack; no render, no allocation proportional to page size |
 | Shell + 2 small holes, uncached | 2 loaders (I/O), 2 `part` renders (about 20-60 us each), a state concat | `max(loader latency)` plus under 0.2 ms CPU; TTFB is the head flush, independent of loaders |
 | Same, hole `cache` hit | key function, LRU lookup, write | tens of microseconds |
-| Mostly dynamic page (most of it is `<Dynamic>`) | renders what it renders | no better than the #339 path and slightly worse (merged state, `'lists'` ids); that page should not use holes |
+| Mostly dynamic page (most of it is `<Dynamic>`) | renders what it renders | no better than the #339 path and slightly worse (merged state, explicit ids in the holes); that page should not use holes |
 
 To measure: CPU per request against hole count and size; TTFB with a 200 ms loader (equal to the no-loader TTFB in `in-order` with the hole last, and the full-page time with it first); response bytes against the same page rendered
-through #339 (the `'lists'` penalty). The benchmark goes in `examples/starter/bench` next to the 500-card page, run plain and with 8 workers.
+through #339 (the cost of the appendix and of explicit hole ids; the draft's `'lists'` penalty is gone). The benchmark goes in `examples/starter/bench` next to the 500-card page, run plain and with 8 workers.
 
 ## 12. Phased plan (target: about one week on top of #339)
 
@@ -371,10 +395,10 @@ Sources: [Astro server islands vs React frameworks (The New Stack)](https://then
 2. **Is the page a component?** The design stacks `@Page` on `@Component` (a host element wraps the page; shadow styles apply). The alternative, a tagless page whose `render()` is the body, avoids the wrapper but needs a root-less render path.
 3. **Default streaming mode**: `in-order` (no JS, no shift; a slow hole blocks what follows) or `out-of-order` (fast shell; needs the swap script; layout shift unless the fallback is sized). Recommended: in-order, `defer` per hole.
 4. **`fallback: 'blocking'` with write-back to disk in v1**, or only prerendered paths plus `'404'` and per-request pages?
-5. **The synthetic `<rs-hole-*>` wrapper element** (`display: contents`) in the DOM: acceptable? It affects `:first-child`-style selectors and `querySelector` results next to a hole.
+5. ~~The synthetic `<rs-hole-*>` wrapper element~~ **Decided: no element** (section 0): comment delimiters.
 6. **State size.** `data` is in the resumable state (the page's prop); for big loads that doubles the weight. Add `@Prop({ resumable: false })`, or let `load` return `{ data, client }`?
 7. **Hole render fallbacks.** Holes run only on the string renderer; a component it cannot reproduce (light-DOM slots, signals, async hooks) makes that hole an error. Accept for v1, or implement `part` in the happy-dom renderer too (about +1 d)?
-8. **HTML weight of `'lists'` on pages with holes** (+45 % gzip on the dense benchmark page): accept, or plan the `ids`-with-appendix client change?
+8. ~~HTML weight of `'lists'`~~ **Decided: the lean scheme** (bare shell ids, explicit hole ids, state appendix; section 7).
 9. **Request context outside Express.** Own minimal `RequestCtx` (cookie parser, `locals`) for the Node/fetch adapters, or take a parser as an option?
 10. **Names**: `@popcorn245/stencilrs/page` (decorator, `<Dynamic>`, types), `/pages` (server `createPages`), the `pages` plugin option, `RS_PAGE_*` codes.
 11. **Scope check.** This path is stencilrs-runtime only by design; confirm that is where new SSR investment goes, with Ionic staying on the Stencil path.
