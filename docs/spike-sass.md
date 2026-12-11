@@ -12,7 +12,7 @@ meaningful; absolute walls drift upward within the run. Byte-for-byte output has
 ## Finding zero: lever A already exists
 
 `vite-css.js` has a `css.cache` option (default `true`): an in-memory memo (always, for watch rebuilds) **and a disk
-cache** at `node_modules/.cache/stencilrs/sass/<key>.json` for the Sass step (since #88/#96/#122): key =
+cache** at `node_modules/.cache/stencilrs/sass/index.json` (one file for all entries, written once per build; one `<key>.json` each before #328) for the Sass step (since #88/#96/#122): key =
 sha1(sass version, options, file path, stylesheet text), value = `{css, deps, depHashes}` where `depHashes` are the
 content hashes of every file Sass loaded (`loadedUrls`); a hit is used only while all dependency hashes still match.
 The harness's global `css/` files have their own disk cache (`vite.config.ts`, `ionic-global-css`). It is skipped when the

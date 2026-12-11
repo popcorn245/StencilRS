@@ -75,7 +75,7 @@ test('client: elements from another module take the host scope', { skip: !chromi
     const client = compile('/runtime.js');
     await page.route('http://rs.test/**', async (route) => {
       const name = new URL(route.request().url()).pathname.slice(1).replace(/\.m?js$/, '');
-      if (name === 'runtime') return route.fulfill({ contentType: 'text/javascript', body: (await import('node:fs')).readFileSync(new URL('../runtime.js', import.meta.url), 'utf8') });
+      if (name === 'runtime' || name === 'runtime-hydrate') return route.fulfill({ contentType: 'text/javascript', body: (await import('node:fs')).readFileSync(new URL(`../${name}.js`, import.meta.url), 'utf8') });
       if (name === '') return route.fulfill({ contentType: 'text/html', body: '<sc-host></sc-host><sh-host></sh-host><script type="module" src="/sc-host.mjs"></script><script type="module" src="/sh-host.mjs"></script>' });
       route.fulfill({ contentType: 'text/javascript', body: client[name] });
     });

@@ -140,4 +140,11 @@ export const scopeCss = (css, scopeId, commentOriginalSelector = false) => nativ
  */
 export const foldBuildFlags = (code, fileName, flags) => native.foldBuildFlags(code, fileName, flags);
 
-export { generateTypes } from './vite-types.js';
+/**
+ * `components.d.ts` text for components, without Vite (vite-types.js, loaded on the first call: the 38 KB are not parsed by a build that
+ * does not write declarations).
+ * @param {{ file: string, source: string, components?: object[] }[]} modules
+ * @param {{ outFile?: string, standalone?: boolean, readFile?: (file: string) => string | null }} [options]
+ * @returns {{ code: string, components: string[], diagnostics: { file: string, message: string }[] }}
+ */
+export const generateTypes = (modules, options) => require('./vite-types.js').generateTypes(modules, options);

@@ -310,3 +310,74 @@ list mark, `*500` turned into `*500.7`, that the client verifies on the entries'
   components, the `compactIds` numbering recurses into shadow roots (covered by the fixture test with shadow badges, not by a big page).
 * Firefox/WebKit untested; Chromium only. Streaming pages untested. Throttled-network load time not measured (only bytes).
 * Brotli sizes use a 4 MB window; a CDN's default window may be smaller, which shrinks the dedupe of the state against the content.
+
+## 6. Default: `compactIds: 'lists'` (issue #325)
+
+Section 4 left regular lists opt-in because of the render-time cost and the ids' document-order assumption. The two are separable: the list
+elision does not use bare ids (the claim numbers stay explicit, the state stays keyed by id), so `compactIds` now has a `'lists'` value and it is
+the **default** of `createRenderer`, `createStringRenderer` and the per-render option. `false` gives the previous full-marks format, `'ids'` and `true`
+are as before. `'ids'` stays opt-in (document order of stitched or streamed pages).
+
+Bytes, 500-card page (gzip level 9 / brotli q11, window 4 MB; deterministic, `bench/load/spike-lists.mjs`):
+
+| Page | Raw B | Gzip B | Brotli B | Gzip over Lit (el.) / Lit (tpl) / Solid / Astro |
+|---|---:|---:|---:|---|
+| before (`false`, the old default) | 178,481 | 15,944 | 6,834 | 3.51x / 4.53x / 3.44x / 4.91x |
+| **after (`'lists'`, the new default)** | 159,111 | **10,072** | **4,636** | **2.21x / 2.86x / 2.17x / 3.10x** |
+| `'ids'` (opt-in) | 172,693 | 12,976 | 6,046 | 2.85x / 3.68x / 2.80x / 4.00x |
+| `true` (opt-in) | 153,323 | 6,907 | 3,582 | 1.52x / 1.96x / 1.49x / 2.13x |
+
+The excess over each competitor (gzip bytes above Lit el. 4,548, Lit tpl 3,522, Solid 4,633, Astro 3,244) went from 11.4 / 12.4 / 11.3 / 12.7 KB to
+5.5 / 6.5 / 5.4 / 6.8 KB: halved on all four.
+
+Render time. The elided marks used to be wrapped in two markers each (4 per entry); now one marker per piece indexes the text in a side array
+(`RC.elv`, comment starts as bare numbers), and the pass writes the text back only for lists that are not kept as the server left them. Interleaved
+A/B, `render.sync`, 300 pairs, median per-pair ratio: `'lists'` / `false` 1.05 to 1.06 (was 1.14 to 1.25 with the wrapped markers; `cpu-prof`:
+2,196 ms against 2,265 ms for 600 renders, +3%). `'ids'` / `false` 1.01. The box ran other agents, so absolute ms moved between runs (2.7 to 3.7 ms).
+
+## 7. Default: `compactIds: 'auto'` (issue #325)
+
+Bare ids (`true`) are 6.9 KB against 10.1 KB for `'lists'` on the 500-card page, and were left opt-in because they rest on document order. The
+default is now `'auto'`: the renderer picks per render, `true` when it knows it wrote the whole page and `'lists'` otherwise. Explicit `false`,
+`'lists'`, `'ids'` and `true` mean what they did.
+
+What the renderer can know. It sees one thing, the markup it is given. It resolves to `true` when that markup is a complete document: it opens
+(after a BOM, whitespace and comments) with `<!doctype` or `<html` and ends with `</html>` (`compact-ids.js`). Everything else, a fragment, an island,
+a body part for a shell, a cut-off document, is `'lists'`. The decision is made once per render, from the input, before either renderer runs, so the
+string renderer, the happy-dom renderer and the hybrid one's fallback agree (each page is byte-identical between them for every mode). It cannot see
+how the output is sent: a document that is streamed out of order or stitched after the render needs `compactIds: 'lists'`.
+
+Per path:
+
+| Path | Resolves to | Why |
+|---|---|---|
+| `render('<app/>')`, a fragment or body part (the bench page, any page inserted into a shell) | `'lists'` | a part that is stitched into another page; order is not the renderer's to promise |
+| `render('<!doctype html><html>...</html>')`, one call | `true` | the whole page, in one piece, in document order. The string renderer does not take a document, so the hybrid one hands it to happy-dom (as it did before); the output is the head's and the body's content |
+| `resumable: false` | no ids written | nothing to compact |
+| Express engine, islands, streaming (`stencilEngine`, `express-islands.js`, `express-stream.js`) | not applicable | they render through Stencil's hydrate app, which has no `compactIds` (grep); ids are `s-id` with an `idBase` per island, unchanged |
+| explicit `false`, `'lists'`, `'ids'`, `true` | as given | |
+
+Mixing. The client already told the encodings apart per host (`s-rs` bare or `s-rs="n"`) and per page (the state is an array or an object). What it
+did not do is stop a host of one kind from reading the state of a page of the other kind: a bare page that gets a fragment rendered with `'lists'`
+stitched in (host `s-rs="1"`) would have read the first host's state by its number (test: the heading of the stitched card came back as the page's
+first card's). `connectedCallback` now takes state from the page only when the host's kind matches the page's (`__sid` set, and the state script's
+first character is `[`); a host of the other kind hydrates over its markup, takes no state, and renders again if the markup does not match. This is
+safety, not support: two resumable renders in one page still have one state script, and the client reads the first.
+
+Bytes (500-card page, gzip 9 / brotli 11, `bench/load/spike-lists.mjs`; `LAZY_DEFINE=null` for `spike-check.mjs`):
+
+| Input | Raw B | Gzip B | Brotli B |
+|---|---:|---:|---:|
+| fragment, before (`'lists'`) and after (`'auto'`) | 159,111 | 10,072 | 4,636 |
+| document, before (`'lists'`) | 159,111 | 10,072 | 4,636 |
+| **document, after (`'auto'`)** | **153,323** | **6,907** | **3,582** |
+
+The 500-card bench renders a fragment (`<load-app>` inserted into `index.html`), so its default stays at 10.1 KB; a caller that renders the whole
+document gets 6.9 KB (1.52x Lit el., 1.96x Lit tpl, 1.49x Solid, 2.13x Astro in gzip).
+
+Render time (`bench/load/spike-server-time.mjs 300`): `'lists'` against `'auto'` on a fragment, median per-pair ratio 0.99 (the check is a regex that
+fails on the first character); string renderer 2.8 ms for both. A document is rendered by happy-dom, about 110 ms on this page, as it was.
+
+Chromium (`check.mjs`, `spike-check.mjs`): the fragment and the document page pass, as do all variants; a page served in 12 chunks with the module script
+in `<head>` (`async`) resumes for the fragment page, the document page and every explicit mode (500 cards, names, clicks, no errors). That check
+did not break bare ids either: the runtime numbers on first need and the state script comes last, so it is no proof for out-of-order streams.

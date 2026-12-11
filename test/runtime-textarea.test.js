@@ -69,7 +69,7 @@ async function open(body, { mode }) {
   const page = await browser.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
-  const files = { '/runtime.js': readFileSync(new URL('../runtime.js', import.meta.url), 'utf8'), '/ta-demo.js': compile(SRC, '/runtime.js') };
+  const files = { '/runtime.js': readFileSync(new URL('../runtime.js', import.meta.url), 'utf8'), '/runtime-hydrate.js': readFileSync(new URL('../runtime-hydrate.js', import.meta.url), 'utf8'), '/ta-demo.js': compile(SRC, '/runtime.js') };
   await page.route('http://rs.test/**', (route) => {
     const path = new URL(route.request().url()).pathname;
     if (path === '/') return route.fulfill({ contentType: 'text/html', body: `<!doctype html><html><head></head><body>${body}</body></html>` });
@@ -122,7 +122,7 @@ test('client: a dirty textarea keeps what the user typed when the rendered text 
   await page.route('http://rs.test/**', (route) => {
     const path = new URL(route.request().url()).pathname;
     if (path === '/') return route.fulfill({ contentType: 'text/html', body: '<!doctype html><ta-demo></ta-demo>' });
-    return route.fulfill({ contentType: 'text/javascript', body: path === '/runtime.js' ? readFileSync(new URL('../runtime.js', import.meta.url), 'utf8') : code });
+    return route.fulfill({ contentType: 'text/javascript', body: path === '/runtime.js' || path === '/runtime-hydrate.js' ? readFileSync(new URL(`..${path}`, import.meta.url), 'utf8') : code });
   });
   await page.goto('http://rs.test/');
   await page.evaluate(() => import('/ta-demo.js'));

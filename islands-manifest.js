@@ -59,7 +59,10 @@ const closure = (components, files) => {
 /** The module files boot loads at once (init, the shell, `load` islands) and the chunks they import, as hrefs: what `bootTag` preloads, and what early hints send. */
 export const preloadHrefs = (config, { components }) => {
   const eager = [...(config.init ?? []), ...config.shell, ...config.islands.filter((i) => i.client === 'load').flatMap((i) => i.files)];
-  return [...closure(components, eager)].map((f) => config.base + f);
+  const hrefs = [...closure(components, eager)].map((f) => config.base + f);
+  // What loads at once hydrates the page's server-rendered hosts, which takes the runtime's hydration chunk (runtime-hydrate.js): fetched with them.
+  if (eager.length && components.hydrate) hrefs.push(config.base + components.hydrate);
+  return hrefs;
 };
 
 /** The markup that starts the client for a page: preloads of what boot loads at once (init, the shell, `load` islands), the manifest as JSON, the boot script. */

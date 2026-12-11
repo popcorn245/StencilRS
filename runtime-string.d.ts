@@ -25,16 +25,28 @@ export interface StringRenderOptions {
    */
   lazyDefine?: 'wake' | 'idle' | null | false;
   /**
-   * Opt-in, off by default: a resumable page writes each host's `s-rs` bare and the state script as an array by host
-   * id, instead of numbering every host and keying the state. The client numbers the hosts in document order itself.
-   * 500-card page: 15.9 to 13.0 KB gzip (-19%). Needs the whole page to be one render, in document order (not for
-   * fragments the client sees out of order, or pages that are split and stitched). See docs/spike-html-weight.md.
+   * Which marks and ids of a resumable page are left out. Default `'auto'`.
    *
-   * `true` also leaves out the marks of a regular list's entries after the first (a list whose entries are each one element, with
-   * claim numbers that are arithmetic; the client computes them when the list changes): 13.0 to about 8 KB gzip on the 500-card page.
-   * `'ids'` is the ids and the state only. A list that is not regular keeps all its marks.
+   * - `'auto'` (the default): `true` when the markup passed to the render is a complete document (it opens with a doctype or
+   *   `<html>` and ends with `</html>`, so the renderer wrote the whole page in one call), `'lists'` for anything else
+   *   (a fragment, an island, a part to stitch into another page). A document streamed out of order or stitched after the
+   *   render needs `compactIds: 'lists'`. 500-card page: 15.9 to 6.9 KB gzip.
+   * - `'lists'`: a regular list (two or more entries, each one element of the same host, claim numbers that are
+   *   arithmetic) keeps the marks of its first entry only, and the list mark carries the count. 15.9 to 10.1 KB gzip (-37%).
+   * - `false`: every mark of every list.
+   * - `'ids'`: each host's `s-rs` is written bare and the state script is an array by host id; the client numbers the hosts
+   *   in document order itself. Needs the whole page to be one render, in document order. 15.9 to 13.0 KB gzip.
+   * - `true`: `'ids'` and `'lists'` together: 6.9 KB gzip.
+   *
+   * See docs/spike-html-weight.md.
    */
-  compactIds?: boolean | 'ids';
+  compactIds?: boolean | 'ids' | 'lists' | 'auto';
+  /**
+   * The URL of the client build's hydration chunk (`hydrateChunkHref`; only a build with the Vite plugin's `lazyHydration: true` has one): a page with server-rendered components starts with
+   * `<link rel="modulepreload" href="...">` for it, so the browser fetches it with the runtime instead of after it. Without it the
+   * chunk still loads, one round trip later. A fragment with no components writes no link. Also a per-render option. See docs/runtime.md, "Hydration chunk".
+   */
+  hydrateChunk?: string | null | false;
 }
 
 /** Per-render only options of a resumable page. */

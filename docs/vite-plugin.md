@@ -186,6 +186,18 @@ stencilrs({ runtime: 'stencilrs', runtimeFeatures: { vnode: false } }); // by ha
 Production builds of `runtime: 'stencilrs'` only (not the dev server, Vitest, SSR builds, `mode: 'spec-page'`). A `'client'` build that meets a page rendered by `runtime-server.js` logs once in the console that it has no hydration. The default is one constant,
 `DEFAULT_RUNTIME_FEATURES` in `runtime-features.js`.
 
+## Loading hydration on demand (`lazyHydration`)
+
+`lazyHydration: true` (default `false`; `runtime: 'stencilrs'`, production browser builds) makes hydration and resuming a chunk of their own that only a page with
+server-rendered hosts loads (an `s-rs` element or the `rs/state` script). A client-only page is 22 % smaller (reference app: 8.8 to 6.8 KB gzip); a server-rendered one
+downloads about 1.8 KB more in total (a second request, the hooks left in the runtime, Vite's preload helper), and its tags are defined once the chunk has loaded. Off, the build is as it was
+without the option. The build writes `stencilrs-hydrate.json` (`{ "file": ... }`) for the server's `hydrateChunk` preload, and `components.json` of a `hydrateClient` build lists it as `hydrate`.
+It does nothing with `runtimeFeatures: 'client'` or `hydrate: false`, and not in the dev server, Vitest or SSR builds. Trade-offs, preloading and tests: [runtime.md](https://github.com/popcorn245/StencilRS/blob/main/docs/runtime.md#hydration-chunk-lazyhydration-opt-in).
+
+```ts
+stencilrs({ runtime: 'stencilrs', lazyHydration: true });
+```
+
 ## Smaller production bundles (`foldRuntimeFlags`)
 
 Stencil's client runtime reads about 80 `BUILD` feature flags in some 330 places (`if (BUILD.slotRelocation) ...`). `stencil build` computes the flags

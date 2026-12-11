@@ -42,7 +42,7 @@ test('client: class maps, shared adopted sheet, properties set before the upgrad
     const page = await browser.newPage();
     const errors = [];
     page.on('pageerror', (e) => errors.push(e.message));
-    const files = { '/runtime.js': readFileSync(new URL('../runtime.js', import.meta.url), 'utf8'), '/cls.js': compile(CLS, 'cls-el.tsx'), '/sc.js': compile(SC, 'sc2-el.tsx') };
+    const files = { '/runtime.js': readFileSync(new URL('../runtime.js', import.meta.url), 'utf8'), '/runtime-hydrate.js': readFileSync(new URL('../runtime-hydrate.js', import.meta.url), 'utf8'), '/cls.js': compile(CLS, 'cls-el.tsx'), '/sc.js': compile(SC, 'sc2-el.tsx') };
     await page.route('http://rs.test/**', (route) => {
       const path = new URL(route.request().url()).pathname;
       if (path === '/') return route.fulfill({ contentType: 'text/html', body: '<!doctype html><body><cls-el id="a"></cls-el><cls-el id="b"></cls-el><sc2-el id="s"></sc2-el></body>' });

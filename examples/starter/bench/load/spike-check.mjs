@@ -1,4 +1,4 @@
-// Spike check of the three variants of spike-lists.mjs: 500 cards wait; the parent wakes twice (header counter) and keeps every server node; cards 1, 4,
+// Spike check of the variants of spike-lists.mjs: 500 cards wait; the parent wakes twice (header counter) and keeps every server node; cards 1, 4,
 // 251 and 500 wake only on their own click (card 500 twice), keep their nodes, and keep their names; no console errors.
 //   node bench/load/spike-check.mjs
 import { createServer } from 'node:http';
@@ -8,11 +8,12 @@ import { chromium } from 'playwright';
 
 const types = { '.html': 'text/html', '.js': 'text/javascript' };
 let bad = 0;
-for (const v of ['default', 'ids', 'lists']) {
+for (const v of ['default', 'ids', 'lists', 'listsonly', 'autofragment', 'autodocument']) {
   const dir = join(import.meta.dirname, `../dist-load-v-${v}`);
   const server = createServer((req, res) => {
     try {
-      res.writeHead(200, { 'content-type': types[extname(req.url === '/' ? '/index.html' : req.url)] ?? 'text/plain' }).end(readFileSync(join(dir, req.url === '/' ? 'index.html' : req.url.split('?')[0])));
+      const body = readFileSync(join(dir, req.url === '/' ? 'index.html' : req.url.split('?')[0]));
+      res.writeHead(200, { 'content-type': types[extname(req.url === '/' ? '/index.html' : req.url)] ?? 'text/plain' }).end(body);
     } catch {
       res.writeHead(404).end();
     }

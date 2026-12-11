@@ -43,6 +43,20 @@ test('string renderer: every fixture page is byte-identical to happy-dom, or fal
   assert.ok(identical > 40 && fell > 25, `${identical} identical, ${fell} fell back`);
 });
 
+test('string renderer: hydrateChunk starts a page that has components with the modulepreload of the hydration chunk (per renderer, per render), and nothing else changes', async () => {
+  const [, html] = PAGES.find(([, h]) => h.includes('<'));
+  const plain = await strRender(html);
+  assert.match(plain, /s-rs/, 'sanity: the page has hosts');
+  const link = '<link rel="modulepreload" href="/assets/runtime-hydrate-x.js">';
+  assert.equal(await strRender(html, { hydrateChunk: '/assets/runtime-hydrate-x.js' }), link + plain);
+  assert.equal(strRender.sync(html, { hydrateChunk: '/assets/runtime-hydrate-x.js' }), link + plain);
+  const bound = await createStringRenderer(strBundle.load, { lazyDefine: null, hydrateChunk: '/assets/runtime-hydrate-x.js' });
+  assert.equal(await bound(html), link + plain);
+  assert.equal(await bound(html, { hydrateChunk: null }), plain, 'off per render');
+  assert.equal(await strRender('<p>no components</p>', { hydrateChunk: '/h.js' }), await strRender('<p>no components</p>'), 'nothing to hydrate: no link');
+  assert.match(await strRender(html, { hydrateChunk: '/a"b<c.js' }), /^<link rel="modulepreload" href="\/a&quot;b&lt;c\.js">/);
+});
+
 test('string renderer: a page renders the same after a fallback', async () => {
   const html = '<x-attrs></x-attrs><x-lightplain n="2"></x-lightplain>';
   const a = await strRender(html);
@@ -97,6 +111,35 @@ test('hybrid: window and document never exist on globalThis outside a happy-dom 
   assert.deepEqual(present(), []);
   await render('<x-text></x-text>');
   assert.deepEqual(present(), []);
+});
+
+test('string renderer: the DOM-global traps leave globalThis as it was, however a render ends, and also trap a global the host has', async () => {
+  const proto = Object.getPrototypeOf(globalThis);
+  const own = () => Object.getOwnPropertyNames(globalThis).length;
+  const nav = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  const before = own();
+  await strRender('<x-text></x-text>');
+  await assert.rejects(strRender('<x-dom></x-dom>'), { name: 'Fallback' });
+  await assert.rejects(strRender('<x-typeof></x-typeof>'), { name: 'Fallback' });
+  assert.equal(Object.getPrototypeOf(globalThis), proto);
+  assert.equal(own(), before);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(globalThis, 'navigator'), nav);
+  assert.equal(typeof document, 'undefined');
+  // A DOM the host has defined (another renderer's, here a stub) is shadowed by the traps for the render and put back.
+  globalThis.document = { host: true };
+  globalThis.window = { host: true };
+  try {
+    await assert.rejects(strRender('<x-typeof></x-typeof>'), { name: 'Fallback' });
+    assert.deepEqual(globalThis.document, { host: true });
+    assert.deepEqual(globalThis.window, { host: true });
+    assert.equal(Object.getPrototypeOf(globalThis), proto);
+    await strRender('<x-text></x-text>');
+    assert.deepEqual(globalThis.document, { host: true });
+  } finally {
+    delete globalThis.document;
+    delete globalThis.window;
+  }
+  assert.equal(own(), before);
 });
 
 test('hybrid: renders interleaved with a slow load and fallbacks do not mix', async () => {
@@ -177,7 +220,13 @@ test('string renderer: compactIds is byte-identical to happy-dom, and only chang
     const ids = await strRender(html, { ...opts, compactIds: 'ids' });
     const wantIds = oracle[2 * PAGES.length + i];
     if (ids !== wantIds) assert.equal(ids.replace(/\d+/g, '#'), wantIds.replace(/\d+/g, '#'), `${name} (ids)`);
-    const plain = await strRender(html, opts);
+    // `false` is every mark (the format before lists became the default); `'lists'` is the default, spelled out.
+    const plain = await strRender(html, { ...opts, compactIds: false });
+    const wantPlain = oracle[3 * PAGES.length + i];
+    if (plain !== wantPlain) assert.equal(plain.replace(/\d+/g, '#'), wantPlain.replace(/\d+/g, '#'), `${name} (false)`);
+    const lists = await strRender(html, { ...opts, compactIds: 'lists' });
+    const wantLists = oracle[4 * PAGES.length + i];
+    if (lists !== wantLists) assert.equal(lists.replace(/\d+/g, '#'), wantLists.replace(/\d+/g, '#'), `${name} (lists)`);
     out = ids;
     const norm = (h) => h.replace(/ s-rs(="\d+")?/g, ' s-rs').replace(/<script type="rs\/state"([^>]*)>.*?<\/script>/, '<script type="rs/state"$1></script>');
     if (norm(out) !== norm(plain)) assert.equal(norm(out).replace(/\d+/g, '#'), norm(plain).replace(/\d+/g, '#'), name);
@@ -185,6 +234,47 @@ test('string renderer: compactIds is byte-identical to happy-dom, and only chang
     n++;
   }
   assert.ok(n > 10, `only ${n} pages rendered`);
+});
+
+test("compactIds 'auto' (the default): a fragment is 'lists'; a complete document is bare ids through the hybrid renderer (happy-dom renders it; runtime-ssr.test.js covers that renderer alone)", async () => {
+  const doc = (body) => `<!doctype html><html><head></head><body>${body}</body></html>`;
+  const norm = (h) => h.replace(/\d+/g, '#');
+  const seen = [];
+  // Its own copy of the happy-dom bundle: a bundle's components are defined in the window of the first renderer that loads it.
+  const fresh = writeBundle(RUNTIME_URL);
+  const hy = await createRenderer(({ renderer }) => (renderer === 'string' ? strBundle : fresh).load(), { renderer: 'string', lazyDefine: null, onFallback: (reason) => seen.push(reason) });
+  let n = 0;
+  for (const [i, [, html, opts, reason]] of PAGES.entries()) {
+    if (reason || opts?.resumable === false) continue;
+    // A fragment: the same as 'lists' (and as the explicit 'auto'), in the string renderer and through the hybrid one.
+    const lists = await strRender(html, { ...opts, compactIds: 'lists' });
+    assert.equal(norm(await strRender(html, opts)), norm(lists));
+    assert.equal(norm(await strRender(html, { ...opts, compactIds: 'auto' })), norm(lists));
+    assert.equal(norm(strRender.sync(html, opts)), norm(lists));
+    assert.equal(norm(await hy(html, opts)), norm(lists));
+    // A complete document: the same as `true` for the markup inside it (the string renderer hands a document to happy-dom).
+    const bare = oracle[PAGES.length + i]; // happy-dom with compactIds: true
+    await assert.rejects(strRender(doc(html), opts), { name: 'Fallback' });
+    assert.equal(norm(await hy(doc(html), opts)), norm(bare), html.slice(0, 80) + JSON.stringify(opts));
+    // Explicit values win over the document.
+    assert.equal(norm(await hy(doc(html), { ...opts, compactIds: 'lists' })), norm(lists));
+    assert.equal(norm(await hy(doc(html), { ...opts, compactIds: false })), norm(await strRender(html, { ...opts, compactIds: false })));
+    assert.equal(norm(await hy(doc(html), { ...opts, compactIds: 'auto' })), norm(bare));
+    n++;
+    if (n === 12) break;
+  }
+  assert.equal(n, 12);
+  assert.equal(seen.length, 4 * n, 'each document fell back to happy-dom');
+  // A renderer-wide setting is the default for a render; the string renderer with 'lists' or false keeps it for any markup.
+  const sLists = await createStringRenderer(strBundle.load, { lazyDefine: null, compactIds: 'lists' });
+  assert.equal(await sLists('<x-click></x-click>'), await strRender('<x-click></x-click>', { compactIds: 'lists' }));
+  assert.equal(await sLists('<x-click></x-click>', { compactIds: true }), await strRender('<x-click></x-click>', { compactIds: true }));
+  // A document is bare ids with its state as an array; its fragment is not.
+  const page = '<x-click></x-click><x-click></x-click>';
+  assert.match(await hy(doc(page)), /<x-click[^>]* s-rs[ >]/);
+  assert.match(await hy(doc(page)), /<script type="rs\/state"[^>]*>\[0,/);
+  assert.match(await hy(page), /<x-click[^>]* s-rs="1"/);
+  assert.match(await hy(page), /<script type="rs\/state"[^>]*>\{/);
 });
 
 test('string renderer: lazyDefine writes ld/lt (byte-identical to happy-dom: see the fixture pages), null leaves the eager output alone, and warns once about :defined', async () => {
@@ -224,7 +314,7 @@ test('client: the string output hydrates keeping every server node, resumes, and
     const page = await browser.newPage();
     const errors = [];
     page.on('pageerror', (e) => errors.push(e.message));
-    const files = { '/runtime.js': readFileSync(join(root, 'runtime.js'), 'utf8') };
+    const files = { '/runtime.js': readFileSync(join(root, 'runtime.js'), 'utf8'), '/runtime-hydrate.js': readFileSync(join(root, 'runtime-hydrate.js'), 'utf8') };
     for (const [tag, code] of Object.entries(sources())) files[`/${tag}.js`] = code.replaceAll('"@popcorn245/stencilrs/runtime"', '"/runtime.js"');
     await page.route('http://rs.test/**', (route) => {
       const path = new URL(route.request().url()).pathname;

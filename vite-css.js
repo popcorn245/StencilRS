@@ -12,13 +12,14 @@
 // does the work. Global stylesheets (`globalStyle`, `stencil-component-globals`) and `docs`
 // are not component styles: they stay with @stencil/unplugin.
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { availableParallelism } from 'node:os';
 import { dirname, extname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { scopeCss } from './index.js';
+import { createStore } from './vite-css-store.js';
 
 const STENCIL_CSS_RE = /\.(?:css|scss|sass|less|styl)\?[^/]*\btag=/;
 export const STENCIL_CSS_PREFIX = '\0stencil-css:';
@@ -160,26 +161,36 @@ const sha = (...parts) => {
 // once, not once per stylesheet per rebuild. A file stamped (mtime, size) as when it was hashed is not read again, unless
 // it was modified within the last 2 s (git's "racy" case: a later edit of the same size could keep the mtime).
 const hashByStamp = new Map();
-const hashNow = (f) => {
+// `stamps` (the disk store of stamps, keyed by `rel`) carries the same across processes: a file whose (mtime, size) are as when it was
+// hashed in an earlier build, and was already 2 s old then, is not read again. A dependency that changed has another stamp and is hashed.
+const hashNow = (f, stamps, rel) => {
   const st = statSync(f, { bigint: true, throwIfNoEntry: false });
   if (!st?.isFile()) return 'missing'; // a dependency that vanished: differs from any recorded hash, so the stylesheet recompiles (and reports it)
   const stamp = `${st.mtimeNs}:${st.size}`;
   const known = hashByStamp.get(f);
   if (known?.stamp === stamp) return known.hash;
+  const persisted = stamps?.get(rel);
+  if (persisted?.[0] === stamp) {
+    hashByStamp.set(f, { stamp, hash: persisted[1] });
+    return persisted[1];
+  }
   let hash;
   try {
     hash = createHash('sha1').update(readFileSync(f)).digest('hex');
   } catch {
     return 'missing';
   }
-  if (Date.now() - Number(st.mtimeNs / 1000000n) > 2000) hashByStamp.set(f, { stamp, hash });
-  else hashByStamp.delete(f);
+  if (Date.now() - Number(st.mtimeNs / 1000000n) > 2000) {
+    hashByStamp.set(f, { stamp, hash });
+    stamps?.set(rel, [stamp, hash]);
+  } else hashByStamp.delete(f);
   return hash;
 };
 
-// A stylesheet's text, by its stat: read again only when (mtime, size) changed or it was modified within the last 2 s.
+// A stylesheet's text, by its stat: read again only when (mtime, size) changed or it was modified within the last 2 s. The project's
+// stylesheet scan (vite-fallback.js) reads through this too, so the build's `load` of the same file does not read it a second time.
 const sourceByStamp = new Map();
-const readSource = (f) => {
+export const readSource = (f) => {
   const st = statSync(f, { bigint: true, throwIfNoEntry: false });
   if (!st?.isFile()) return readFileSync(f, 'utf-8');
   const stamp = `${st.mtimeNs}:${st.size}`;
@@ -245,10 +256,13 @@ export function createCssPipeline(options = {}) {
   const diskCache = cacheOption === true && sassOptionsKey !== null ? diskCacheDir() : null;
   // Within one build a file is looked at once (`newBuild`); null until the plugin says a build starts (a dev server never does).
   let hashesOfBuild = null;
+  const stamps = diskCache && createStore(join(diskCache, '..', 'stamps'));
+  const sassStore = diskCache && createStore(diskCache);
+  const hashFile = (f) => hashNow(f, stamps, toRel(f));
   const fileHash = (f) => {
-    if (!hashesOfBuild) return hashNow(f);
+    if (!hashesOfBuild) return hashFile(f);
     let hash = hashesOfBuild.get(f);
-    if (hash === undefined) hashesOfBuild.set(f, (hash = hashNow(f)));
+    if (hash === undefined) hashesOfBuild.set(f, (hash = hashFile(f)));
     return hash;
   };
   const depsCurrent = (depHashes) => depHashes.every(([f, h]) => fileHash(fromRel(f)) === h); // paths root-relative
@@ -359,12 +373,7 @@ export function createCssPipeline(options = {}) {
     // The key: the file, its content, the syntax, Sass' version and options. The entry also holds the hash of each file Sass loaded.
     const key = sha('sass', sassVersion, sassOptionsKey, indented, toRel(filePath), source);
     let hit = sassMemo.get(key);
-    const diskFile = diskCache && join(diskCache, `${key}.json`);
-    if (!hit && diskFile) {
-      try {
-        hit = JSON.parse(readFileSync(diskFile, 'utf8'));
-      } catch {}
-    }
+    if (!hit && sassStore) hit = sassStore.get(key);
     if (hit && depsCurrent(hit.depHashes)) {
       sassMemo.set(key, hit);
       return { css: hit.css, deps: hit.deps.map(fromRel), key: sha(key, ...hit.depHashes.flat()) };
@@ -372,14 +381,7 @@ export function createCssPipeline(options = {}) {
     const { css, deps } = await compileSassUncached(source, filePath, indented);
     const entry = { css, deps: deps.map(toRel), depHashes: deps.map((d) => [toRel(d), fileHash(d)]) };
     sassMemo.set(key, entry);
-    if (diskFile) {
-      try {
-        mkdirSync(diskCache, { recursive: true });
-        const tmp = `${diskFile}.${process.pid}.tmp`;
-        writeFileSync(tmp, JSON.stringify(entry));
-        renameSync(tmp, diskFile);
-      } catch {}
-    }
+    sassStore?.set(key, entry);
     return { css, deps, key: sha(key, ...entry.depHashes.flat()) };
   };
   const compileLess = async (source, filePath) => {
@@ -406,12 +408,12 @@ export function createCssPipeline(options = {}) {
    * @stencil/unplugin's `loadStencilCss`, without the final-output cache.
    * @returns `{ code, deps }`, or null to leave the stylesheet to @stencil/unplugin
    */
-  const loadUncached = async (id, isDev) => {
+  const loadUncached = async (id, isDev, known = null) => {
     const { file, tag, encapsulation, mode } = parseStencilCssId(id);
     if (!existsSync(file)) return { code: 'export default () => ""', deps: [] };
     const ext = extname(file).slice(1);
     if (!(await need(ext))) return null;
-    let css = readSource(file);
+    let css = known ?? readSource(file); // `known`: what `load` just read
     let deps = [];
     let sassKey = null;
     if (has.sass && (ext === 'scss' || ext === 'sass')) ({ css, deps, key: sassKey } = await compileSass(css, file, ext === 'sass'));
@@ -491,7 +493,7 @@ export function createCssPipeline(options = {}) {
   // stylesheet hits imports neither Sass nor lightningcss nor browserslist.
   // Not cached: a `transform` function or Sass functions / importers / logger (not hashable), PostCSS (its config is code),
   // a package whose version is unknown.
-  const finalDir = diskCache && join(diskCache, '..', 'css');
+  const finalStore = diskCache && createStore(join(diskCache, '..', 'css'));
   const finalMemo = new Map(); // key -> { out: { code, deps (absolute) }, depHashes (root-relative) }
   let versionsKey;
   const chainVersions = () => {
@@ -531,40 +533,24 @@ export function createCssPipeline(options = {}) {
     const minify = minifyOption ?? (isDev ? false : 'whitespace');
     return sha('css', OWN_KEY(), versions, ext, toRel(file), source, tag, encapsulation, mode, isDev, minify, JSON.stringify(targetsOption), ext === 'scss' || ext === 'sass' ? sassOptionsKey : '');
   };
-  let madeDir = null;
   const load = async function load(id, isDev) {
     const { file } = parseStencilCssId(id);
     const source = existsSync(file) ? readSource(file) : null;
     const key = source === null ? null : finalKey(id, isDev, file, source);
     if (key) {
       let hit = finalMemo.get(key);
-      if (!hit && finalDir) {
-        try {
-          const disk = JSON.parse(readFileSync(join(finalDir, `${key}.json`), 'utf8'));
-          hit = { out: { code: disk.code, deps: disk.deps.map(fromRel) }, depHashes: disk.depHashes };
-        } catch {}
-      }
+      const disk = !hit && finalStore?.get(key);
+      if (disk) hit = { out: { code: disk.code, deps: disk.deps.map(fromRel) }, depHashes: disk.depHashes };
       if (hit && depsCurrent(hit.depHashes)) {
         finalMemo.set(key, hit);
         return hit.out;
       }
     }
-    const out = await loadUncached(id, isDev);
+    const out = await loadUncached(id, isDev, source);
     if (key && out) {
       const depHashes = out.deps.map((d) => [toRel(d), fileHash(d)]);
       finalMemo.set(key, { out, depHashes });
-      if (finalDir) {
-        try {
-          // Once per cache folder, not once per sheet written.
-          if (madeDir !== finalDir) {
-            mkdirSync(finalDir, { recursive: true });
-            madeDir = finalDir;
-          }
-          const tmp = join(finalDir, `${key}.${process.pid}.tmp`);
-          writeFileSync(tmp, JSON.stringify({ code: out.code, deps: out.deps.map(toRel), depHashes }));
-          renameSync(tmp, join(finalDir, `${key}.json`));
-        } catch {}
-      }
+      finalStore?.set(key, { code: out.code, deps: out.deps.map(toRel), depHashes });
     }
     return out;
   };
@@ -581,9 +567,15 @@ export function createCssPipeline(options = {}) {
     // Not when the disk cache already holds stylesheets: a build that hits every one never loads Sass, and one that misses
     // starts the import at its first miss (`need`).
     try {
-      if (finalDir && readdirSync(finalDir).length) return;
+      if (finalStore?.populated) return;
     } catch {}
     if (has.sass) loadSassModule().catch(() => {}); // a failure surfaces in `need`, as without the preload
+  };
+  /** Writes the cache entries made since the last call (one file per cache); also done when the process exits. */
+  load.flush = () => {
+    sassStore?.flush();
+    finalStore?.flush();
+    stamps?.flush();
   };
   /** A build starts: what a file hashed to is remembered until the next one. */
   load.newBuild = () => {

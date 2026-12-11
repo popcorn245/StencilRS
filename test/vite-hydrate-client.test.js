@@ -77,6 +77,20 @@ test('hydrateClient: the flag, a module per component, and the manifest', async 
   assert.match(out.get('out.js'), /components\/x-counter\.js/);
 });
 
+test('runtime: stencilrs: the hydration chunk is opt-in (lazyHydration); its file is written for the server (stencilrs-hydrate.json)', async () => {
+  const none = await bundle({ runtime: 'stencilrs', hydrateClient: true, foldRuntimeFlags: false });
+  assert.equal(none.has('stencilrs-hydrate.json'), false, 'off by default');
+  assert.equal([...none.keys()].some((f) => f.includes('runtime-hydrate')), false);
+  const out = await bundle({ runtime: 'stencilrs', lazyHydration: true, hydrateClient: true, foldRuntimeFlags: false });
+  const { file } = JSON.parse(out.get('stencilrs-hydrate.json'));
+  assert.match(file, /^runtime-hydrate-.*\.js$/);
+  assert.ok(out.has(file), 'a chunk of this build');
+  const client = await bundle({ runtime: 'stencilrs', lazyHydration: true, runtimeFeatures: 'client' });
+  assert.equal(client.has('stencilrs-hydrate.json'), false);
+  assert.equal([...client.keys()].some((f) => f.includes('runtime-hydrate')), false);
+  assert.equal((await bundle({ lazyHydration: true, hydrateClient: true, foldRuntimeFlags: false })).has('stencilrs-hydrate.json'), false, "Stencil's own runtime has none");
+});
+
 test('hydrateClient: { split: false } is the flag alone, { manifest: false } and { dir } name the output', async () => {
   const flagOnly = await bundle({ hydrateClient: { split: false }, foldRuntimeFlags: false });
   assert.equal([...flagOnly.keys()].some((f) => f.startsWith('components')), false);

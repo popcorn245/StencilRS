@@ -13,7 +13,7 @@ import { build } from 'vite';
 
 import { stencilEngine } from '../express.js';
 import { stripAnnotations } from '../express-islands.js';
-import { bootConfig, bootTag, insertBeforeBodyEnd, normalizeClient } from '../islands-manifest.js';
+import { bootConfig, bootTag, insertBeforeBodyEnd, normalizeClient, preloadHrefs } from '../islands-manifest.js';
 import stencilrs from '../vite.js';
 import { buildFixture } from './fixtures/islands/setup.mjs';
 import { root } from './fixtures/islands/build.mjs';
@@ -51,6 +51,17 @@ test('bootTag: preloads the eager modules and what they import, the manifest as 
   assert.equal(JSON.parse(json).islands[0].name, '</script><b>&');
   assert.match(tag, /<script type="module" src="\/c\/islands\.js"><\/script>$/);
   assert.doesNotMatch(bootTag(config, { ...client, preload: false, script: false }), /modulepreload|type="module"/);
+});
+
+test('preloadHrefs: the runtime\'s hydration chunk (components.hydrate) is fetched with the modules that load at once, not for an island that loads later', () => {
+  const withChunk = { ...client, components: { ...client.components, hydrate: 'runtime-hydrate-ab12.js' } };
+  const eager = bootConfig({ shell: ['x-a'], islands: [] }, withChunk);
+  assert.deepEqual(preloadHrefs(eager, withChunk).slice(-1), ['/c/runtime-hydrate-ab12.js']);
+  assert.ok(bootTag(eager, withChunk).includes('<link rel="modulepreload" href="/c/runtime-hydrate-ab12.js">'));
+  const noInit = normalizeClient({ base: '/c', manifest: withChunk.components });
+  const lazy = bootConfig({ shell: [], islands: [{ name: 'v', client: 'visible', tags: ['x-c'] }] }, noInit);
+  assert.deepEqual(preloadHrefs(lazy, noInit), []);
+  assert.equal(preloadHrefs(eager, client).includes('/c/runtime-hydrate-ab12.js'), false, 'a manifest without it');
 });
 
 test('insertBeforeBodyEnd, and the options islands.client refuses', () => {

@@ -59,7 +59,7 @@ test('client: members are properties, "false" is true, slotless children stay, s
     const errors = [];
     page.on('pageerror', (e) => errors.push(e.message));
     const files = {
-      '/runtime.js': readFileSync(new URL('../runtime.js', import.meta.url), 'utf8'),
+      '/runtime.js': readFileSync(new URL('../runtime.js', import.meta.url), 'utf8'), '/runtime-hydrate.js': readFileSync(new URL('../runtime-hydrate.js', import.meta.url), 'utf8'),
     };
     const mods = [HOST, BARE, SCOPED, BAR, KID, ITEM].map((s, i) => compile(s, ['host-el', 'bare-el', 'sc-el', 'bar-el', 'kid-el', 'item-el'][i] + '.tsx'));
     // Definition order: host-el, bare-el, sc-el, bar-el, then kid-el, item-el.
