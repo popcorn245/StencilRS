@@ -299,7 +299,7 @@ falls back when it uses:
   (relocation of nodes is not modelled);
 - an async or promise-returning lifecycle hook, signals, an `h()` vnode (non-template render), a `<table>`, `<select>`
   or `<textarea>` in a template (the HTML parser restructures them), or markup the parser would change (a `<div>` in a
-  `<p>`, an entity without a semicolon or an unknown one, a style value the DOM rewrites);
+  `<p>`, an unknown entity or a semicolon-less one the string renderer cannot prove (`&copy 2020`, `&amp chips`, `&#38` and a bare `&b=2` are fine; `&foo`, `&page=2`, `&ampx` fall back), a style value the DOM rewrites);
 - state changed after the first render (in `componentDidLoad`, a timer, a continuation), a timer or microtask started
   in a render, `writeTask`/`readTask`;
 - any hook or render that touches a DOM global (`document`, `window`, `typeof window`, `HTMLElement`...), a ref

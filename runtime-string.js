@@ -301,18 +301,27 @@ const VOID = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input'
 const PLAIN = new Set('a abbr address area article aside audio b bdi bdo blockquote br button canvas cite code data dd del details dfn dialog div dl dt em embed fieldset figcaption figure footer form h1 h2 h3 h4 h5 h6 header hgroup hr i img input ins kbd label legend li main map mark menu meter nav ol output p picture progress q rp rt ruby s samp section slot small source span strong style sub summary sup time track u ul var video wbr'.split(' '));
 // Opening one of these closes an open <p>.
 const CLOSES_P = new Set('address article aside blockquote details dialog div dl fieldset figcaption figure footer form h1 h2 h3 h4 h5 h6 header hgroup hr main menu nav ol p pre section table ul'.split(' '));
-const decode = (s) => {
+// Entities without a semicolon. happy-dom decodes them with the `entities` package, which follows the HTML spec for
+// the legacy names, but whose name table has quirks for other `&name` text (`&xiB`, `&eta=` decode to garbage). Only
+// what was verified against it is reproduced: a numeric reference, one of the legacy names (the spec's table, minus
+// the upper-case ones ENTITIES does not have), and a `&` + name whose first two characters start no HTML5 character
+// reference name (NAME_START below), which stays literal. Everything else is a fallback.
+const LEGACY = new Set('nbsp iexcl cent pound curren yen brvbar sect uml copy ordf laquo not shy reg macr deg plusmn sup2 sup3 acute micro para middot cedil sup1 ordm raquo frac14 frac12 frac34 iquest Agrave Aacute Acirc Atilde Auml Aring AElig Ccedil Egrave Eacute Ecirc Euml Igrave Iacute Icirc Iuml ETH Ntilde Ograve Oacute Ocirc Otilde Ouml times Oslash Ugrave Uacute Ucirc Uuml Yacute THORN szlig agrave aacute acirc atilde auml aring aelig ccedil egrave eacute ecirc euml igrave iacute icirc iuml eth ntilde ograve oacute ocirc otilde ouml divide oslash ugrave uacute ucirc uuml yacute thorn yuml quot amp lt gt'.split(' '));
+const NAME_START = new Set('AE AM Aa Ab Ac Af Ag Al Am An Ao Ap Ar As At Au Ba Bc Be Bf Bo Br Bs Bu CH CO Ca Cc Cd Ce Cf Ch Ci Cl Co Cr Cs Cu DD DJ DS DZ Da Dc De Df Di Do Ds EN ET Ea Ec Ed Ef Eg El Em Eo Ep Eq Es Et Eu Ex Fc Ff Fi Fo Fs GJ GT Ga Gb Gc Gd Gf Gg Go Gr Gs Gt HA Ha Hc Hf Hi Ho Hs Hu IE IJ IO Ia Ic Id If Ig Im In Io Is It Iu Jc Jf Jo Js Ju KH KJ Ka Kc Kf Ko Ks LJ LT La Lc Le Lf Ll Lm Lo Ls Lt Ma Mc Me Mf Mi Mo Ms Mu NJ Na Nc Ne Nf No Ns Nt Nu OE Oa Oc Od Of Og Om Oo Op Or Os Ot Ou Ov Pa Pc Pf Ph Pi Pl Po Pr Ps QU Qf Qo Qs RB RE Ra Rc Re Rf Rh Ri Ro Rr Rs Ru SH SO Sa Sc Sf Sh Si Sm So Sq Ss St Su TH TR TS Ta Tc Tf Th Ti To Tr Ts Ua Ub Uc Ud Uf Ug Um Un Uo Up Ur Us Ut Uu VD Vb Vc Vd Ve Vf Vo Vs Vv Wc We Wf Wo Ws Xf Xi Xo Xs YA YI YU Ya Yc Yf Yo Ys Yu ZH Za Zc Zd Ze Zf Zo Zs aa ab ac ae af ag al am an ao ap ar as at au aw bN ba bb bc bd be bf bi bk bl bn bo bp br bs bu ca cc cd ce cf ch ci cl co cr cs ct cu cw cy dA dH da db dc dd de df dh di dj dl do dr ds dt du dw dz eD ea ec ed ee ef eg el em en eo ep eq er es et eu ex fa fc fe ff fi fj fl fn fo fp fr fs gE ga gb gc gd ge gf gg gi gj gl gn go gr gs gt gv hA ha hb hc he hf hk ho hs hy ia ic ie if ig ii ij im in io ip iq is it iu jc jf jm jo js ju ka kc kf kg kh kj ko ks lA lB lE lH la lb lc ld le lf lg lh lj ll lm ln lo lp lr ls lt lu lv mD ma mc md me mf mh mi ml mn mo mp ms mu nG nL nR nV na nb nc nd ne nf ng nh ni nj nl nm no np nr ns nt nu nv nw oS oa oc od oe of og oh oi ol om oo op or os ot ou ov pa pc pe pf ph pi pl pm po pr ps pu qf qi qo qp qs qu rA rB rH ra rb rc rd re rf rh ri rl rm rn ro rp rr rs rt ru rx sa sb sc sd se sf sh si sl sm so sp sq sr ss st su sw sz ta tb tc td te tf th ti to tp tr ts tw uA uH ua ub uc ud uf ug uh ul um uo up ur us ut uu uw vA vB vD va vc vd ve vf vl vn vo vp vr vs vz wc we wf wo wp wr ws xc xd xf xh xi xl xm xn xo xr xs xu xv xw ya yc ye yf yi yo ys yu za zc zd ze zf zh zi zo zs zw'.split(' '));
+const decode = (s, attr) => {
   if (s.indexOf('&') < 0) return s;
-  const r = s.replace(/&(#x[0-9a-fA-F]+|#\d+|[a-zA-Z][a-zA-Z0-9]*);/g, (_, e) => {
+  return s.replace(/&(#x[0-9a-fA-F]+|#\d+|[a-zA-Z][a-zA-Z0-9]*|#)(;?)/g, (m, e, semi, at) => {
+    if (e === '#') return fallback(`character reference ${m}`);
     if (e[0] === '#') {
       const cp = e[1] === 'x' ? parseInt(e.slice(2), 16) : +e.slice(1);
-      if (!(cp > 31 && cp < 0x10ffff) || (cp >= 0xd800 && cp <= 0xdfff) || (cp >= 0x7f && cp <= 0x9f)) fallback(`character reference ${_}`);
+      if (!(cp > 31 && cp < 0x10ffff) || (cp >= 0xd800 && cp <= 0xdfff) || (cp >= 0x7f && cp <= 0x9f)) fallback(`character reference ${m}`);
       return String.fromCodePoint(cp);
     }
-    return ENTITIES[e] ?? fallback(`html entity &${e};`);
+    if (semi) return ENTITIES[e] ?? fallback(`html entity &${e};`);
+    if (LEGACY.has(e)) return attr && s[at + m.length] === '=' ? m : ENTITIES[e];
+    if (e.length === 1 || !NAME_START.has(e.slice(0, 2))) return m;
+    return fallback(`html entity &${e} without a semicolon`);
   });
-  if (/&[a-zA-Z#]/.test(r)) fallback('html entity without a semicolon');
-  return r;
 };
 // The renderer's placeholder characters (U+0001..U+0008) cannot be in data.
 const CTL = /[&<>\u0000-\u0008\r]/;
@@ -343,7 +352,7 @@ const parse = (html) => {
       let j = html.indexOf('<', i);
       if (j < 0) j = n;
       const raw = html.slice(i, j);
-      top().kids.push({ t: 't', data: decode(raw) });
+      top().kids.push({ t: 't', data: decode(raw, false) });
       i = j;
     } else if (html.startsWith('<!--', i)) {
       const j = html.indexOf('-->', i + 4);
@@ -403,7 +412,7 @@ const parse = (html) => {
         if (aname === 'rs') rs = true;
         else if (attrs.some((a) => a[0] === aname)) fallback('a repeated attribute');
         else if (!/^[a-zA-Z_:][-a-zA-Z0-9_:.]*$/.test(aname)) fallback(`attribute name ${JSON.stringify(aname)}`);
-        else attrs.push([aname, decode(value)]);
+        else attrs.push([aname, decode(value, true)]);
       }
       const inSvg = svg > 0 || tag === 'svg';
       if (inSvg) {
