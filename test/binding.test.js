@@ -14,12 +14,13 @@ test('bindingName ignores musl off Linux', () => {
   assert.equal(bindingName('darwin', 'arm64', true), 'darwin-arm64');
   assert.equal(bindingName('darwin', 'x64'), 'darwin-x64');
   assert.equal(bindingName('win32', 'x64', true), 'win32-x64-msvc');
+  assert.equal(bindingName('win32', 'arm64'), 'win32-arm64-msvc');
 });
 
 test('bindingName is undefined where no binary ships', () => {
   assert.equal(bindingName('linux', 'ia32', false), undefined);
   assert.equal(bindingName('linux', 'riscv64', true), undefined);
-  assert.equal(bindingName('win32', 'arm64', false), undefined);
+  assert.equal(bindingName('win32', 'ia32', false), undefined);
   assert.equal(bindingName('freebsd', 'x64', false), undefined);
 });
 

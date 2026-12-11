@@ -11,13 +11,18 @@
 // Whatever it does not model throws `Fallback` (see `createRenderer(load, { renderer: 'string' })` in
 // runtime-server.js, which renders that page with happy-dom instead). It must never produce HTML that differs from
 // the happy-dom renderer's, so anything it cannot reproduce exactly is a fallback:
-//   - a `<slot>` outside shadow DOM (slot relocation), light children inside a light-DOM component,
+//   - slot relocation beyond one default `<slot>` right in a light-DOM component's render (named or several slots, a
+//     slot with fallback content, a conditional slot, a slot at the top of the template), and light children that are
+//     not text or plain elements (components, comments, parts, `slot` attributes) or that the component does not slot,
 //   - an async hook, a timer or microtask started by a hook, state or props changed after the first render,
-//   - signals, `h()` vnodes, dynamic tags, `<table>`, `<select>`, `<textarea>`, `<template>`, `<math>`, and
+//   - signals, `h()` vnodes other than a static tag with plain attributes and text or vnode children (handlers, refs,
+//     functional or custom element tags, templates as children), dynamic tags, a `<table>` the parser would restructure
+//     (see `tableShape`), `<select>`, `<textarea>`, `<template>`, `<math>`, and
 //     elements and properties whose DOM behaviour is not reproduced (`runtime-string-dom.js` lists the DOM),
 //   - a hook that touches the DOM, however it does so: while a page renders, every DOM global (`window`,
 //     `document`, `HTMLElement`, ...) is an accessor that falls back, and so is any element member read from a
-//     component (`this.el.classList`),
+//     component (`this.el.classList`); except a shadow component's light children, which `this.el.querySelector`,
+//     `querySelectorAll`, `children`, `hasAttribute` and `getAttribute` answer (see "The host's light children"),
 //   - an event that bubbles to a listener other than the emitting element's own.
 //
 // The data this file needs about the DOM (event names, which attributes are properties) is generated from
@@ -88,6 +93,9 @@ export class Base {
     this.__inner = null; // what renderComponent leaves for the host element's tag: the content, and its class list when that is all it changes
     this.__co = null;
     this.__sc = null;
+    this.__first = null; // the frame of its render's template: the only place a <slot> may be
+    this.__kids = null; // the light children the page wrote in its element (see `slotted`)
+    this.__took = 0; // the <slot>s it rendered
   }
   addEventListener(type, fn) {
     ((this.__ls ||= {})[type] ||= []).push(fn);
@@ -104,6 +112,233 @@ export class Base {
     return Promise.resolve(this);
   }
 }
+// ---------------------------------------------------------------------------------------------
+// The host's light children: `this.el.querySelector(...)` and the rest of a small read-only set
+//
+// A shadow component's light children are the ones its element has in the page or template (nothing is relocated, and
+// the DOM renderer runs a component's whole first load when it connects). They are
+// answered when they are known now: static markup (no parts among them), no svg, no component among them. The selectors are the ones the
+// `simpleSelectors` patch (ssr-patches.js) answers itself, plus `.class` and `#id`; anything else is a fallback, and so
+// is any member of a result outside the set below (a result is a read-only view: `textContent`, `setAttribute`... fall back).
+const LIGHT_SELECTORS = new Map();
+// Attributes whose value HTML compares case-insensitively in a selector: left to the DOM (as in `simpleSelectors`).
+const CASELESS = new Set('accept accept-charset align alink axis bgcolor charset checked clear codetype color compact declare defer dir direction disabled enctype face frame hreflang http-equiv lang language link media method multiple nohref noresize noshade nowrap readonly rel rev rules scope scrolling selected shape target text type valign valuetype vlink'.split(' '));
+const COMPOUND = /^(?:([a-z][a-z0-9-]*)|\*)?((?:\[[a-z][a-z0-9-]*(?:=(?:"[^"'\\,]*"|[\w-]+))?\]|\.[a-zA-Z_][\w-]*|#[a-zA-Z_][\w-]*)*)((?::not\(\[[a-z][a-z0-9-]*\]\))*)$/;
+const COMPOUND_PART = /\[([a-z][a-z0-9-]*)(?:=(?:"([^"'\\,]*)"|([\w-]+)))?\]|\.([a-zA-Z_][\w-]*)|#([a-zA-Z_][\w-]*)/g;
+const attrOf = (nd, name) => {
+  for (const a of nd.attrs) if (a[0] === name) return a[1];
+  return null;
+};
+/** A predicate over a parsed element for one compound, or null for a selector that is not one the DOM answers the same way. */
+const lightCompound = (selector) => {
+  const m = selector.length > 0 ? COMPOUND.exec(selector) : null;
+  if (m === null) return null;
+  const tag = m[1] ?? null;
+  const tests = []; // [kind, name, value]: 0 attribute present, 1 attribute equals, 2 class, 3 id
+  COMPOUND_PART.lastIndex = 0;
+  let part;
+  while ((part = COMPOUND_PART.exec(m[2])) !== null) {
+    if (part[1] !== undefined) {
+      const value = part[2] ?? part[3] ?? null;
+      // `class`, `id` and `style` have rules of their own, and some values compare case-insensitively.
+      if (part[1] === 'class' || part[1] === 'id' || part[1] === 'style') return null;
+      if (value !== null && (value === '' || CASELESS.has(part[1]))) return null;
+      tests.push(value === null ? 0 : 1, part[1], value);
+    } else if (part[4] !== undefined) {
+      if (part[4] === 'null') return null; // nwsapi tests the class attribute's text, which is "null" when it is missing
+      tests.push(2, part[4], null);
+    } else {
+      if (part[5] === 'null') return null;
+      tests.push(3, part[5], null);
+    }
+  }
+  const absent = [];
+  for (const not of m[3].matchAll(/:not\(\[([a-z][a-z0-9-]*)\]\)/g)) {
+    if (not[1] === 'class' || not[1] === 'id' || not[1] === 'style') return null;
+    absent.push(not[1]);
+  }
+  if (tag === null && m[2] === '' && absent.length === 0) return null;
+  return (nd) => {
+    if (tag !== null && nd.tag !== tag) return false;
+    for (let i = 0; i < tests.length; i += 3) {
+      const k = tests[i];
+      const v = attrOf(nd, k === 2 ? 'class' : k === 3 ? 'id' : tests[i + 1]);
+      if (v === null) return false;
+      if (k === 1 && v !== tests[i + 2]) return false;
+      if (k === 2 && !v.split(/\s+/).includes(tests[i + 1])) return false;
+      if (k === 3 && v !== tests[i + 1]) return false;
+    }
+    for (let i = 0; i < absent.length; i++) if (attrOf(nd, absent[i]) !== null) return false;
+    return true;
+  };
+};
+const lightSelector = (selector, what) => {
+  if (typeof selector !== 'string') return fallback(`the element's ${what} with a selector that is not a string`);
+  let test = LIGHT_SELECTORS.get(selector);
+  if (test === undefined) {
+    const tests = [];
+    for (const one of selector.includes(',') ? selector.split(',') : [selector]) {
+      const t = lightCompound(selector.includes(',') ? one.trim() : one);
+      if (t === null) {
+        tests.length = 0;
+        break;
+      }
+      tests.push(t);
+    }
+    test = tests.length === 0 ? null : tests.length === 1 ? tests[0] : (nd) => tests.some((t) => t(nd));
+    if (LIGHT_SELECTORS.size >= 1024) LIGHT_SELECTORS.clear();
+    LIGHT_SELECTORS.set(selector, test);
+  }
+  if (test === null) return fallback(`the element's ${what} with the selector ${JSON.stringify(selector)} (only tag, #id, .class and [attr] compounds are answered)`);
+  return test;
+};
+/** The descendant elements of `kids` that pass `test`, in document order: the first one, or all of them. */
+const lightFind = (kids, test, all) => {
+  for (const nd of kids) {
+    if (nd.t !== 'e') continue;
+    if (test(nd)) {
+      if (!all) return nd;
+      all.push(nd);
+    }
+    const hit = lightFind(nd.kids, test, all);
+    if (hit !== null && !all) return hit;
+  }
+  return null;
+};
+/** A reason the light children are not plain markup known now, or null. */
+const lightStatic = (kids) => {
+  for (const nd of kids) {
+    if (nd.m !== undefined) return 'parts among them';
+    if (nd.t === 'e') {
+      if (nd.svg) return 'svg among them';
+      // A component below has rendered (or connected) by the time the host's hooks run, in the DOM renderer: it is not the markup that was parsed.
+      if (tags.has(nd.tag)) return `a component (<${nd.tag}>) among them`;
+      const why = lightStatic(nd.kids);
+      if (why !== null) return why;
+    }
+  }
+  return null;
+};
+// What a result is: a view of a parsed element. Any member outside this set falls back (and so does any write).
+const view = (nd) => {
+  let v = nd.w;
+  if (v === undefined) {
+    v = nd.w = new Proxy(nd, {
+      get(_, key) {
+        switch (key) {
+          case 'hasAttribute':
+            return (name) => lightAttr(nd.attrs, name, 'hasAttribute') !== null;
+          case 'getAttribute':
+            return (name) => lightAttr(nd.attrs, name, 'getAttribute');
+          case 'querySelector':
+            return (selector) => {
+              const hit = lightFind(nd.kids, lightSelector(selector, 'querySelector'), null);
+              return hit === null ? null : view(hit);
+            };
+          case 'querySelectorAll':
+            return (selector) => nodeList(nd.kids, selector);
+          case 'children':
+            return elementList(nd.kids, false);
+          case 'tagName':
+          case 'nodeName':
+            return nd.tag.toUpperCase();
+          case 'localName':
+            return nd.tag;
+        }
+        return fallback(`the element's ${String(key)} on a light child`);
+      },
+      set: (_, key) => fallback(`setting ${String(key)} on a light child`),
+      defineProperty: (_, key) => fallback(`defining ${String(key)} on a light child`),
+      deleteProperty: (_, key) => fallback(`deleting ${String(key)} on a light child`),
+    });
+  }
+  return v;
+};
+const lightAttr = (attrs, name, what) => {
+  if (typeof name !== 'string') return fallback(`the element's ${what} with a name that is not a string`);
+  const n = name.toLowerCase();
+  for (const a of attrs) if (a[0] === n) return a[1];
+  return null;
+};
+/** A NodeList / HTMLCollection: its length, entries, `item`, iteration (and `forEach` for a NodeList). */
+const collection = (nodes, nodeList) =>
+  new Proxy(nodes, {
+    get(_, key) {
+      if (typeof key === 'string' && /^(?:0|[1-9]\d*)$/.test(key)) return key < nodes.length ? view(nodes[key]) : undefined;
+      if (key === 'length') return nodes.length;
+      if (key === 'item') return (i) => (i >= 0 && i < nodes.length ? view(nodes[i | 0]) : null);
+      if (key === Symbol.iterator) return () => nodes.map(view)[Symbol.iterator]();
+      if (key === 'forEach' && nodeList) return (fn, thisArg) => nodes.forEach((nd, i) => fn.call(thisArg, view(nd), i, nodes));
+      return fallback(`the ${nodeList ? 'NodeList' : 'HTMLCollection'}'s ${String(key)}`);
+    },
+    set: (_, key) => fallback(`setting ${String(key)} on a node list`),
+    defineProperty: (_, key) => fallback(`defining ${String(key)} on a node list`),
+    deleteProperty: (_, key) => fallback(`deleting ${String(key)} on a node list`),
+  });
+const elementList = (kids, nodeList) => collection(kids.filter((nd) => nd.t === 'e'), nodeList);
+const nodeList = (kids, selector) => {
+  const all = [];
+  lightFind(kids, lightSelector(selector, 'querySelectorAll'), all);
+  return collection(all, true);
+};
+/** The light children of a host, when they are known (see above): its component's entry in the template. */
+const lightOf = (host, what) => {
+  const c = host.__lt;
+  if (c === null) return fallback(`the element's ${what} before its light children are known`);
+  if (!host.constructor.__meta.shadow) return fallback(`the element's ${what} in a light-DOM component`);
+  if (c.lt === undefined) c.lt = lightStatic(c.kids);
+  if (c.lt !== null) return fallback(`the element's ${what} with light children that have ${c.lt}`);
+  return c;
+};
+// The host's own attributes: what the page wrote and what the component has changed so far (`class` is not modelled).
+const hostAttr = (host, name, what) => {
+  const c = lightOf(host, what);
+  if (c.dyn || host.__ops === null) return fallback(`the element's ${what} on a host with attribute parts`);
+  if (typeof name === 'string' && name.toLowerCase() === 'class') return fallback(`the element's ${what}('class')`);
+  return lightAttr(applyOps(c.attrs, host.__ops), name, what);
+};
+Object.defineProperties(Base.prototype, {
+  querySelector: {
+    configurable: true,
+    writable: true,
+    value(selector) {
+      const c = lightOf(this, 'querySelector');
+      const hit = lightFind(c.kids, lightSelector(selector, 'querySelector'), null);
+      return hit === null ? null : view(hit);
+    },
+  },
+  querySelectorAll: {
+    configurable: true,
+    writable: true,
+    value(selector) {
+      return nodeList(lightOf(this, 'querySelectorAll').kids, selector);
+    },
+  },
+  hasAttribute: {
+    configurable: true,
+    writable: true,
+    value(name) {
+      return hostAttr(this, name, 'hasAttribute') !== null;
+    },
+  },
+  getAttribute: {
+    configurable: true,
+    writable: true,
+    value(name) {
+      return hostAttr(this, name, 'getAttribute');
+    },
+  },
+  children: {
+    configurable: true,
+    get() {
+      return elementList(lightOf(this, 'children').kids, false);
+    },
+    set() {
+      fallback("the element's children");
+    },
+  },
+  __lt: { configurable: true, writable: true, value: null },
+});
 // The element API: reading it (or setting an accessor) falls back. A method name can be assigned over, as on an element.
 for (const name of ELEMENT_PROPS) {
   if (name in Base.prototype) continue;
@@ -121,7 +356,13 @@ for (const name of ELEMENT_PROPS) {
 
 export const Host = { __host: true };
 export const Fragment = (_props, children) => children;
-export const h = () => fallback('h() vnode');
+// A vnode is the runtime's own (`h` in runtime.js); what it renders to is decided by `buildH`.
+export const h = (tag, props, ...children) => {
+  children = children.flat(Infinity);
+  if (typeof tag === 'function' && tag !== Fragment) return fc(tag, props || {}, children);
+  if (tag === Host) fallback('h(Host)');
+  return { $h: 1, tag, props: props || {}, children, k: props?.key };
+};
 const fcUtils = { forEach: () => fallback('functional component utilities'), map: () => fallback('functional component utilities') };
 export const fc = (fn, props, children) => (typeof fn === 'string' ? fallback('dynamic tag') : fn(props, children, fcUtils));
 export const Env = {};
@@ -301,27 +542,63 @@ const VOID = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input'
 const PLAIN = new Set('a abbr address area article aside audio b bdi bdo blockquote br button canvas cite code data dd del details dfn dialog div dl dt em embed fieldset figcaption figure footer form h1 h2 h3 h4 h5 h6 header hgroup hr i img input ins kbd label legend li main map mark menu meter nav ol output p picture progress q rp rt ruby s samp section slot small source span strong style sub summary sup time track u ul var video wbr'.split(' '));
 // Opening one of these closes an open <p>.
 const CLOSES_P = new Set('address article aside blockquote details dialog div dl fieldset figcaption figure footer form h1 h2 h3 h4 h5 h6 header hgroup hr main menu nav ol p pre section table ul'.split(' '));
-const decode = (s) => {
+// Entities without a semicolon. happy-dom decodes them with the `entities` package, which follows the HTML spec for
+// the legacy names, but whose name table has quirks for other `&name` text (`&xiB`, `&eta=` decode to garbage). Only
+// what was verified against it is reproduced: a numeric reference, one of the legacy names (the spec's table, minus
+// the upper-case ones ENTITIES does not have), and a `&` + name whose first two characters start no HTML5 character
+// reference name (NAME_START below), which stays literal. Everything else is a fallback.
+const LEGACY = new Set('nbsp iexcl cent pound curren yen brvbar sect uml copy ordf laquo not shy reg macr deg plusmn sup2 sup3 acute micro para middot cedil sup1 ordm raquo frac14 frac12 frac34 iquest Agrave Aacute Acirc Atilde Auml Aring AElig Ccedil Egrave Eacute Ecirc Euml Igrave Iacute Icirc Iuml ETH Ntilde Ograve Oacute Ocirc Otilde Ouml times Oslash Ugrave Uacute Ucirc Uuml Yacute THORN szlig agrave aacute acirc atilde auml aring aelig ccedil egrave eacute ecirc euml igrave iacute icirc iuml eth ntilde ograve oacute ocirc otilde ouml divide oslash ugrave uacute ucirc uuml yacute thorn yuml quot amp lt gt'.split(' '));
+const NAME_START = new Set('AE AM Aa Ab Ac Af Ag Al Am An Ao Ap Ar As At Au Ba Bc Be Bf Bo Br Bs Bu CH CO Ca Cc Cd Ce Cf Ch Ci Cl Co Cr Cs Cu DD DJ DS DZ Da Dc De Df Di Do Ds EN ET Ea Ec Ed Ef Eg El Em Eo Ep Eq Es Et Eu Ex Fc Ff Fi Fo Fs GJ GT Ga Gb Gc Gd Gf Gg Go Gr Gs Gt HA Ha Hc Hf Hi Ho Hs Hu IE IJ IO Ia Ic Id If Ig Im In Io Is It Iu Jc Jf Jo Js Ju KH KJ Ka Kc Kf Ko Ks LJ LT La Lc Le Lf Ll Lm Lo Ls Lt Ma Mc Me Mf Mi Mo Ms Mu NJ Na Nc Ne Nf No Ns Nt Nu OE Oa Oc Od Of Og Om Oo Op Or Os Ot Ou Ov Pa Pc Pf Ph Pi Pl Po Pr Ps QU Qf Qo Qs RB RE Ra Rc Re Rf Rh Ri Ro Rr Rs Ru SH SO Sa Sc Sf Sh Si Sm So Sq Ss St Su TH TR TS Ta Tc Tf Th Ti To Tr Ts Ua Ub Uc Ud Uf Ug Um Un Uo Up Ur Us Ut Uu VD Vb Vc Vd Ve Vf Vo Vs Vv Wc We Wf Wo Ws Xf Xi Xo Xs YA YI YU Ya Yc Yf Yo Ys Yu ZH Za Zc Zd Ze Zf Zo Zs aa ab ac ae af ag al am an ao ap ar as at au aw bN ba bb bc bd be bf bi bk bl bn bo bp br bs bu ca cc cd ce cf ch ci cl co cr cs ct cu cw cy dA dH da db dc dd de df dh di dj dl do dr ds dt du dw dz eD ea ec ed ee ef eg el em en eo ep eq er es et eu ex fa fc fe ff fi fj fl fn fo fp fr fs gE ga gb gc gd ge gf gg gi gj gl gn go gr gs gt gv hA ha hb hc he hf hk ho hs hy ia ic ie if ig ii ij im in io ip iq is it iu jc jf jm jo js ju ka kc kf kg kh kj ko ks lA lB lE lH la lb lc ld le lf lg lh lj ll lm ln lo lp lr ls lt lu lv mD ma mc md me mf mh mi ml mn mo mp ms mu nG nL nR nV na nb nc nd ne nf ng nh ni nj nl nm no np nr ns nt nu nv nw oS oa oc od oe of og oh oi ol om oo op or os ot ou ov pa pc pe pf ph pi pl pm po pr ps pu qf qi qo qp qs qu rA rB rH ra rb rc rd re rf rh ri rl rm rn ro rp rr rs rt ru rx sa sb sc sd se sf sh si sl sm so sp sq sr ss st su sw sz ta tb tc td te tf th ti to tp tr ts tw uA uH ua ub uc ud uf ug uh ul um uo up ur us ut uu uw vA vB vD va vc vd ve vf vl vn vo vp vr vs vz wc we wf wo wp wr ws xc xd xf xh xi xl xm xn xo xr xs xu xv xw ya yc ye yf yi yo ys yu za zc zd ze zf zh zi zo zs zw'.split(' '));
+const decode = (s, attr) => {
   if (s.indexOf('&') < 0) return s;
-  const r = s.replace(/&(#x[0-9a-fA-F]+|#\d+|[a-zA-Z][a-zA-Z0-9]*);/g, (_, e) => {
+  return s.replace(/&(#x[0-9a-fA-F]+|#\d+|[a-zA-Z][a-zA-Z0-9]*|#)(;?)/g, (m, e, semi, at) => {
+    if (e === '#') return fallback(`character reference ${m}`);
     if (e[0] === '#') {
       const cp = e[1] === 'x' ? parseInt(e.slice(2), 16) : +e.slice(1);
-      if (!(cp > 31 && cp < 0x10ffff) || (cp >= 0xd800 && cp <= 0xdfff) || (cp >= 0x7f && cp <= 0x9f)) fallback(`character reference ${_}`);
+      if (!(cp > 31 && cp < 0x10ffff) || (cp >= 0xd800 && cp <= 0xdfff) || (cp >= 0x7f && cp <= 0x9f)) fallback(`character reference ${m}`);
       return String.fromCodePoint(cp);
     }
-    return ENTITIES[e] ?? fallback(`html entity &${e};`);
+    if (semi) return ENTITIES[e] ?? fallback(`html entity &${e};`);
+    if (LEGACY.has(e)) return attr && s[at + m.length] === '=' ? m : ENTITIES[e];
+    if (e.length === 1 || !NAME_START.has(e.slice(0, 2))) return m;
+    return fallback(`html entity &${e} without a semicolon`);
   });
-  if (/&[a-zA-Z#]/.test(r)) fallback('html entity without a semicolon');
-  return r;
 };
 // The renderer's placeholder characters (U+0001..U+0008) cannot be in data.
-const CTL = /[&<>\u0000-\u0008\r]/;
+const CTL = /[&<>\u0000-\u0008]/;
 const escText = (s) => (CTL.test(s) ? esc(s, false) : s);
-const escAttr = (s) => (/[&"\u0000-\u0008\r]/.test(s) ? esc(s, true) : s);
+const escAttr = (s) => (/[&"\u0000-\u0008]/.test(s) ? esc(s, true) : s);
 const esc = (s, attr) => {
-  if (/[\u0000-\u0008\r]/.test(s)) fallback('a control character in text');
+  if (/[\u0000-\u0008]/.test(s)) fallback('a control character in text');
   s = s.replace(/&/g, '&amp;');
   return attr ? s.replace(/"/g, '&quot;') : s.replace(/</g, '&lt;').replace(/>/g, '&gt;');
+};
+// Tables. The HTML parser keeps a table as written only when it is already in the shape it would build itself; a
+// template in that shape is the plain case, any other (a row outside a section, text or another element in a table, a
+// cell outside a row) is restructured or foster-parented, and falls back. `tableShape` is the check on a start tag; a
+// part inside a section or a row is checked when its value is built (`hc`, `tt`, `build`). The parts of a template
+// with a row, cell or section at its top level (an item of a list in a `<tbody>`) are checked against where it goes.
+const TABLE_TAGS = new Set('table caption colgroup col thead tbody tfoot tr td th'.split(' '));
+const TABLE_STRUCT = new Set('table colgroup thead tbody tfoot tr'.split(' '));
+// The parent a top-level table tag needs, as the context name of its hole: 'table', 'colgroup', 'tbody' (any section), 'tr'.
+const TABLE_NEEDS = { caption: 'table', colgroup: 'table', thead: 'table', tbody: 'table', tfoot: 'table', col: 'colgroup', tr: 'tbody', td: 'tr', th: 'tr' };
+// The context a hole in `tag` has: what a value built there must be (see `build`).
+const HOLE_CTX = { thead: 'tbody', tbody: 'tbody', tfoot: 'tbody', tr: 'tr' };
+const isBlank = (nodes) => nodes.every((k) => k.t === 'c' || (k.t === 't' && k.data.trim() === ''));
+/** Checks that an element `tag` opened in `parent` (a stack entry, `{ kids }` at the top) keeps its place in the parser. */
+const tableShape = (tag, parent) => {
+  const pt = parent.tag;
+  if (TABLE_TAGS.has(tag)) {
+    let ok;
+    if (tag === 'table') ok = !TABLE_STRUCT.has(pt);
+    else if (tag === 'caption') ok = pt === undefined || (pt === 'table' && parent.kids.every((k) => k.t !== 'e'));
+    else if (tag === 'colgroup') ok = pt === undefined || (pt === 'table' && parent.kids.every((k) => k.t !== 'e' || k.tag === 'caption' || k.tag === 'colgroup'));
+    else if (tag === 'col') ok = pt === undefined || pt === 'colgroup';
+    else if (tag === 'tr') ok = pt === undefined || pt === 'thead' || pt === 'tbody' || pt === 'tfoot';
+    else if (tag === 'td' || tag === 'th') ok = pt === undefined || pt === 'tr';
+    else ok = pt === undefined || pt === 'table'; // thead, tbody, tfoot
+    if (!ok) fallback(`<${tag}> in ${pt === undefined ? 'the page' : `<${pt}>`} (the parser restructures it)`);
+  } else if (TABLE_STRUCT.has(pt)) fallback(`<${tag}> in <${pt}> (the parser moves it out of the table)`);
 };
 const attrStr = (attrs) => {
   let s = '';
@@ -329,26 +606,55 @@ const attrStr = (attrs) => {
   return s;
 };
 
+/**
+ * The light children of a light-DOM component in a template, as the pieces its slot writes: strings, with the host's id between
+ * them (the host moves each child into its <slot> and marks it as its own: `<!--^t@id-->text`, `<b r:l="id">`). Only text and plain
+ * elements without markup of their own (no parts, comments, components or `slot` attributes) are written here.
+ */
+const slotted = (kids) => {
+  const segs = [''];
+  const plain = (nd) => {
+    if (nd.t === 't') return !nd.raw;
+    return nd.t === 'e' && !nd.svg && nd.m === undefined && nd.tag !== 'slot' && nd.tag !== 'style' && !tags.has(nd.tag) && PLAIN.has(nd.tag) && nd.kids.every(plain);
+  };
+  const rest = (nd) => `>${VOID.has(nd.tag) ? '' : `${nd.kids.map(html).join('')}</${nd.tag}>`}`;
+  const html = (nd) => (nd.t === 't' ? escText(nd.data) : `<${nd.tag}${attrStr(nd.attrs)}${rest(nd)}`);
+  for (const nd of kids) {
+    if (nd.t === 'e' && nd.attrs.some((a) => a[0] === 'slot')) fallback('a named <slot> (light children with a slot attribute)');
+    if (!(nd.t === 't' ? plain(nd) : nd.t === 'e' && plain(nd))) fallback('light children of a light-DOM component that are not plain text or elements (slot relocation)');
+    if (nd.t === 't') segs[segs.length - 1] += '<!--^t@', segs.push(`-->${escText(nd.data)}`);
+    else {
+      segs[segs.length - 1] += `<${nd.tag}${attrStr(nd.attrs)} r:l="`;
+      segs.push(`"${rest(nd)}`);
+    }
+  }
+  return segs;
+};
+
 /** html -> tree of { t: 'e' | 't' | 'c', ... }. The compiler's output is well formed; whatever is not is a fallback. */
-const parse = (html) => {
+const parse = (html, tables = false) => {
   const root = [];
   const stack = [{ kids: root }];
   const top = () => stack[stack.length - 1];
   const n = html.length;
   let i = 0;
   let svg = 0; // depth inside <svg>
-  if (/[\u0000-\u0008\r]/.test(html)) fallback('a control character or CR in a template');
+  if (/[\u0000-\u0008]/.test(html)) fallback('a control character in a template');
   while (i < n) {
     if (html.charCodeAt(i) !== 60) {
       let j = html.indexOf('<', i);
       if (j < 0) j = n;
       const raw = html.slice(i, j);
-      top().kids.push({ t: 't', data: decode(raw) });
+      if (TABLE_STRUCT.has(top().tag) && raw.trim() !== '') fallback('text in a table (the parser moves it out)');
+      top().kids.push({ t: 't', data: decode(raw, false) });
       i = j;
     } else if (html.startsWith('<!--', i)) {
       const j = html.indexOf('-->', i + 4);
       if (j < 0) fallback('an unclosed comment');
-      top().kids.push({ t: 'c', data: html.slice(i + 4, j) });
+      const data = html.slice(i + 4, j);
+      const par = top().tag;
+      if (data === 'rs' && (par === 'table' || par === 'colgroup')) fallback(`a part directly in <${par}>`);
+      top().kids.push({ t: 'c', data, par: HOLE_CTX[par] });
       i = j + 3;
     } else if (html.charCodeAt(i + 1) === 47) {
       const j = html.indexOf('>', i);
@@ -403,12 +709,15 @@ const parse = (html) => {
         if (aname === 'rs') rs = true;
         else if (attrs.some((a) => a[0] === aname)) fallback('a repeated attribute');
         else if (!/^[a-zA-Z_:][-a-zA-Z0-9_:.]*$/.test(aname)) fallback(`attribute name ${JSON.stringify(aname)}`);
-        else attrs.push([aname, decode(value)]);
+        else attrs.push([aname, decode(value, true)]);
       }
       const inSvg = svg > 0 || tag === 'svg';
+      if (tables && tag === 'svg' && !svg && TABLE_STRUCT.has(top().tag)) tableShape(tag, top());
       if (inSvg) {
         if (tag === 'foreignObject' || tag === 'title' || tag === 'desc' || tag === 'script' || tag === 'style') fallback(`<${tag}> in svg`);
-      } else if (!PLAIN.has(tag) && !tag.includes('-') && tag !== 'svg') fallback(`<${tag}> in a template`);
+      } else if (tables && TABLE_TAGS.has(tag)) tableShape(tag, top());
+      else if (!PLAIN.has(tag) && !tag.includes('-') && tag !== 'svg') fallback(`<${tag}> in a template`);
+      else if (tables && TABLE_STRUCT.has(top().tag)) tableShape(tag, top());
       if (!inSvg && stack.some((e) => e.tag === 'p') && CLOSES_P.has(tag)) fallback(`<${tag}> inside <p>`);
       if (!inSvg && tag === 'a' && stack.some((e) => e.tag === 'a')) fallback('<a> inside <a>');
       if (!inSvg && stack.some((e) => e.tag === 'button') && tag === 'button') fallback('<button> inside <button>');
@@ -436,9 +745,15 @@ const parse = (html) => {
 const OPEN = 1, PART = 2, MARK = 3, TEXT = 4, CTXIN = 5, CTXOUT = 6;
 
 const compile = (tmpl, page) => {
-  for (const [, type] of tmpl.parts) if (type === 7) fallback('<slot> outside shadow DOM (slot relocation)');
+  if (tmpl.svg && tmpl.parts.some((p) => p[1] === 7)) fallback('<slot> in an svg template');
   // A template made of svg's children is parsed inside an <svg>, as the runtime does.
-  const tree = tmpl.svg ? parse(`<svg>${tmpl.html}</svg>`)[0].kids : parse(tmpl.html);
+  const tree = tmpl.svg ? parse(`<svg>${tmpl.html}</svg>`)[0].kids : parse(tmpl.html, true);
+  // A table row, cell or section at the top level of a template needs a parent to match (`TABLE_NEEDS`); nothing else may be there.
+  let tt = '';
+  for (const nd of tree) if (nd.t === 'e' && !nd.svg && TABLE_NEEDS[nd.tag]) tt = tt || TABLE_NEEDS[nd.tag];
+  if (tt && !tree.every((nd) => nd.t === 'e' && TABLE_NEEDS[nd.tag] === tt)) fallback('a template mixing table rows or cells with other nodes');
+  const hc = []; // marked index -> the context of the hole
+
   // Marked nodes in document order (elements and comments, as the runtime's TreeWalker 129).
   let M = 0;
   const number = (nodes) => {
@@ -446,7 +761,10 @@ const compile = (tmpl, page) => {
       if (nd.t === 'e') {
         if (nd.rs) nd.m = M++;
         number(nd.kids);
-      } else if (nd.t === 'c' && nd.data === 'rs') nd.m = M++;
+      } else if (nd.t === 'c' && nd.data === 'rs') {
+        nd.m = M++;
+        if (nd.par) hc[nd.m] = nd.par;
+      }
     }
   };
   number(tree);
@@ -459,12 +777,13 @@ const compile = (tmpl, page) => {
   tmpl.parts.forEach(([m], i) => (partOf.get(m) || partOf.set(m, []).get(m)).push(i));
   const topIdx = new Map(tree.map((nd, i) => [nd, i]));
   const partTop = [];
+  const pSvg = []; // for a node part: whether its parent element is svg, or null at the top of the template
   const cmps = []; // the component elements, in document order
   const cmpOfM = []; // marked index -> index in `cmps`
   const tagOfM = [];
   const svgOfM = [];
   const attrsOfM = [];
-  const emit = (nd, parentRaw) => {
+  const emit = (nd, parentRaw, par) => {
     const ti = topIdx.has(nd) ? topIdx.get(nd) : -1;
     if (nd.t === 't') {
       if (ti >= 0) {
@@ -475,7 +794,12 @@ const compile = (tmpl, page) => {
       if (nd.m !== undefined) {
         flush();
         for (const pi of partOf.get(nd.m) || []) {
-          prog.push({ k: PART, i: pi });
+          pSvg[pi] = par === null ? null : par.svg;
+          // A `<slot>` outside shadow DOM: where the host's light children go (see `slotted`). Directly under the host it would also
+          // give the host a `-s` class.
+          if (tmpl.parts[pi][1] === 7 && ti >= 0) fallback('<slot> at the top level of a template (slot relocation)');
+          if (tmpl.parts[pi][1] === 7 && par !== null && TABLE_STRUCT.has(par.tag)) fallback('<slot> in a table row or section (slot relocation)');
+          prog.push(tmpl.parts[pi][1] === 7 ? { k: PART, i: pi, slot: tmpl.parts[pi][2] } : { k: PART, i: pi });
           partTop[pi] = ti >= 0;
         }
         prog.push({ k: MARK, m: nd.m, top: ti });
@@ -496,25 +820,31 @@ const compile = (tmpl, page) => {
         buf += `<${nd.tag}${attrStr(nd.attrs)}>`;
       } else {
         flush();
-        if (cmp && nd.kids.length && !tags.get(nd.tag).__meta.shadow) fallback('light children inside a light-DOM component (slot relocation)');
+        // The light children of a light-DOM component move into its <slot>: written where the slot is (see `emitFrame`).
+        const light = cmp && nd.kids.length > 0 && !tags.get(nd.tag).__meta.shadow;
+        const kids = light ? slotted(nd.kids) : undefined;
         let ci = -1;
         if (cmp) {
           ci = cmps.length;
-          cmps.push({ tag: nd.tag, attrs: nd.attrs });
+          cmps.push({ tag: nd.tag, attrs: nd.attrs, kids: nd.kids, dyn: nd.m !== undefined, lt: undefined });
           if (nd.m !== undefined) cmpOfM[nd.m] = ci;
         }
-        prog.push({ k: OPEN, tag: nd.tag, attrs: nd.attrs, m: nd.m === undefined ? -1 : nd.m, top: ti, ci, str: `<${nd.tag}${attrStr(nd.attrs)}`, co: null, cstr: '' });
+        prog.push({ k: OPEN, tag: nd.tag, attrs: nd.attrs, m: nd.m === undefined ? -1 : nd.m, top: ti, ci, str: `<${nd.tag}${attrStr(nd.attrs)}`, co: null, cstr: '', kids });
+        if (light) {
+          buf += `</${nd.tag}>`;
+          return;
+        }
       }
       const kidsCtx = cmp && nd.kids.length > 0;
       if (kidsCtx) (flush(), prog.push({ k: CTXIN, ci: cmps.length - 1 }));
       if (!VOID.has(nd.tag) || nd.svg) {
-        for (const kid of nd.kids) emit(kid, raw);
+        for (const kid of nd.kids) emit(kid, raw, nd);
         if (kidsCtx) (flush(), prog.push({ k: CTXOUT }));
         buf += `</${nd.tag}>`;
       }
     }
   };
-  for (const nd of tree) emit(nd, false);
+  for (const nd of tree) emit(nd, false, null);
   flush();
   // The count of top-level nodes a build of this template has, apart from its top-level parts: with a host (`cH`), where a
   // text is a mark and a text, or without (`c0`).
@@ -534,6 +864,8 @@ const compile = (tmpl, page) => {
   return {
     cH,
     c0,
+    tt,
+    hc,
     tops,
     // A template with no component and no attribute part writes the same text around its values every time (see `emitSimple`).
     simple: cmps.length === 0 && tmpl.parts.length <= 24 && tmpl.parts.every(([, type]) => type === 0 || type === 2 || type === 5),
@@ -549,6 +881,8 @@ const compile = (tmpl, page) => {
     svgOfM,
     attrsOfM,
     partTop,
+    pSvg,
+    svgTop: !!tmpl.svg,
   };
 };
 const compiled = (tmpl, page) => {
@@ -607,12 +941,27 @@ const STYLE_PROPS = {
   opacity: /^(?:0|1|0?\.\d+)$/, 'z-index': /^-?\d+$/,
 };
 const kebab = (k) => (k.includes('-') ? k : k.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`));
+// `var(--name)` alone as a value is kept as written (verified against happy-dom, also on shorthands: `background: var(--x)`
+// stays one declaration), but a shorthand and a longhand of one family collapse in the DOM (`background: var(--x);
+// background-color: red` leaves one), so a family (the property's first word) with a `var()` declaration may have no other.
+const STYLE_VAR = /^var\(--[A-Za-z_][\w-]*\)$/;
+const STYLE_VAR_PROPS = new Set('background margin padding border border-color border-width border-style border-top border-right border-bottom border-left font outline box-shadow transition flex gap'.split(' '));
+// A custom property set directly (`--brand: #fff`): one token, which the DOM keeps as written (a longer value may be rewritten).
+const STYLE_CUSTOM = /^--[A-Za-z_][\w-]*$/;
+const STYLE_CUSTOM_VALUE = /^(?:[A-Za-z0-9#%.+-]+|var\(--[A-Za-z_][\w-]*\))$/;
+const styleFamily = (prop) => prop.split('-', 1)[0];
 const styleDecl = (out, prop, value) => {
-  const re = STYLE_PROPS[prop];
+  const custom = STYLE_CUSTOM.test(prop);
   const v = typeof value === 'number' ? String(value) : value;
+  const isVar = typeof v === 'string' && STYLE_VAR.test(v);
+  const re = custom ? STYLE_CUSTOM_VALUE : isVar ? (STYLE_PROPS[prop] || STYLE_VAR_PROPS.has(prop) ? STYLE_VAR : null) : STYLE_PROPS[prop];
   if (!re || typeof v !== 'string' || !re.test(v)) fallback(`style ${prop}: ${String(value).slice(0, 30)}`);
-  if (typeof value === 'number' && prop !== 'opacity' && prop !== 'z-index') fallback(`style ${prop} as a number`);
+  if (typeof value === 'number' && !custom && prop !== 'opacity' && prop !== 'z-index') fallback(`style ${prop} as a number`);
   if (out.some((d) => d.startsWith(`${prop}:`))) fallback('a repeated style property');
+  if (!custom) {
+    const fam = styleFamily(prop);
+    if (out.some((d) => !d.startsWith('--') && styleFamily(d.slice(0, d.indexOf(':'))) === fam && (isVar || d.includes(': var(')))) fallback(`style ${prop} next to a var() of its shorthand family`);
+  }
   out.push(`${prop}: ${v};`);
 };
 const styleText = (v) => {
@@ -808,12 +1157,14 @@ const rescope = (tmpl, H) => {
   });
 };
 
-const build = (tmpl, vals, H, offset) => {
+const build = (tmpl, vals, H, offset, ctx = '') => {
   tmpl = rescope(tmpl, H);
   const s = tmpl.s !== null && tmpl.s.fb === undefined ? tmpl.s : compiled(tmpl, false);
+  if (s.tt !== ctx) fallback('a table row, cell or section outside the parent it needs, or something else where it goes');
   const parts = tmpl.parts;
   const base = H ? H.__seq : 0;
   const f = new Frame(s, H, base);
+  if (H !== null && H.__first === null) H.__first = f;
   if (H) {
     H.__seq += s.T + s.M;
     if (s.live) H.__live++;
@@ -827,7 +1178,12 @@ const build = (tmpl, vals, H, offset) => {
   }
   if (s.cmps.length) {
     f.insts = new Array(s.cmps.length);
-    for (let k = 0; k < s.cmps.length; k++) f.insts[k] = newInstance(s.cmps[k].tag, s.cmps[k].attrs);
+    for (let k = 0; k < s.cmps.length; k++) {
+      const inst = (f.insts[k] = newInstance(s.cmps[k].tag, s.cmps[k].attrs));
+      inst.__lt = s.cmps[k];
+      // The page a `render.page` renders: its properties are set before it connects.
+      if (RC.init !== null && s.page && RC.init(s.cmps[k].tag, inst)) RC.pageHost = inst;
+    }
   }
   const n = parts.length;
   if (n) {
@@ -848,13 +1204,22 @@ const build = (tmpl, vals, H, offset) => {
           f.ph[i] = '';
           f.pc[i] = 0;
         } else if (typeof v !== 'object') {
+          if (s.hc[m]) fallback('text in a table row or section');
           // A text. With a host it takes a claim, which `pc` holds above the count (1 or 2): `claim * 4 + count`.
           const str = typeof v === 'number' ? String(v) : escText(String(v));
           const c = str === '' ? 1 : 2;
           f.ph[i] = str;
           f.pc[i] = H ? (H.__seq++ << 2) | c : c;
         } else {
-          f.ph[i] = buildValue(v, H);
+          // The namespace an h() vnode in this part gets: that of the element the part is in (`setH` in runtime.js).
+          const outer = SVGP;
+          const here = s.pSvg[i];
+          SVGP = here == null ? s.svgTop || outer : here;
+          try {
+            f.ph[i] = buildValue(v, H, false, s.hc[m]);
+          } finally {
+            SVGP = outer;
+          }
           f.pc[i] = CNT;
         }
         break;
@@ -869,6 +1234,7 @@ const build = (tmpl, vals, H, offset) => {
         }
         break;
       case 2: {
+        if (H === null) throw new Error('stencilrs: an event handler in a <Dynamic> body (or a page markup) has no component to wake; put it in a component');
         const type = eventType(name);
         const evs = (H.__evs ||= []);
         if (!evs.includes(type)) evs.push(type);
@@ -897,6 +1263,12 @@ const build = (tmpl, vals, H, offset) => {
       case 6:
         setSpread(opsOf(f, m), s.tagOfM[m], inst, s.svgOfM[m], v, H);
         break;
+      case 7:
+        // A `<slot>` outside shadow DOM: the light children go before its marker (see `emitFrame`). Its own fallback content is not modelled.
+        if (v !== null && v !== undefined) fallback('<slot> with fallback content (slot relocation)');
+        f.ph[i] = '';
+        f.pc[i] = 0;
+        break;
       default:
         fallback(`part type ${type}`);
     }
@@ -912,26 +1284,111 @@ const build = (tmpl, vals, H, offset) => {
   return f;
 };
 
+/** Whether the element a value is written into is an svg element (not <foreignObject>): where an h() vnode is made. */
+let SVGP = false;
+const VNODE_NO_SVG = new Set(['foreignObject', 'title', 'desc', 'script', 'style']);
+
+/** An element made by `h()` called directly (`setH` of runtime.js): its element and marker claims, its props, then its children as a list. */
+class Elem {
+  constructor(H, tag, a, b, ops, kids) {
+    this.$k = 4;
+    this.H = H;
+    this.tag = tag;
+    this.a = a;
+    this.b = b;
+    this.ops = ops;
+    this.kids = kids;
+  }
+}
+const buildH = (v, H, conn) => {
+  const tag = v.tag;
+  if (typeof tag !== 'string') fallback('an h() vnode with a tag that is not a string');
+  if (H === null) fallback('an h() vnode outside a component');
+  if (tag === Fragment) fallback('h(Fragment)');
+  const svg = tag === 'svg' || SVGP;
+  if (svg) {
+    if (!/^[a-zA-Z][a-zA-Z0-9]*$/.test(tag) || VNODE_NO_SVG.has(tag) || VOID.has(tag) || PLAIN.has(tag) && tag !== 'a') fallback(`<${tag}> in an h() vnode in svg`);
+  } else if (tag.includes('-')) fallback(`the custom element <${tag}> in an h() vnode`);
+  else if (!PLAIN.has(tag) || tag === 'style' || tag === 'slot' || VOID.has(tag)) fallback(`<${tag}> in an h() vnode`);
+  const props = v.props;
+  for (const k in props) {
+    const x = props[k];
+    if (k === 'key' || k === 'children') continue;
+    if (k === 'ref') fallback('a ref on an h() vnode');
+    if (/^on[A-Z-]/.test(k)) fallback(`the event handler ${k} on an h() vnode`);
+    if (k === 'style' && svg) fallback('a style on an svg h() vnode');
+    if (k === 'class' || k === 'className' || k === 'style') {
+      if (typeof x === 'function' || typeof x === 'symbol' || typeof x === 'bigint') fallback(`the ${k} of an h() vnode`);
+    } else if (x !== null && typeof x !== 'string' && typeof x !== 'number' && typeof x !== 'boolean' && x !== undefined) fallback(`the prop ${k} of an h() vnode is not a plain value`);
+  }
+  const children = v.children;
+  for (let i = 0; i < children.length; i++) {
+    const c = children[i];
+    if (c !== null && c !== undefined && typeof c !== 'string' && typeof c !== 'number' && typeof c !== 'boolean' && !(typeof c === 'object' && c.$h === 1)) fallback('an h() vnode child that is not text or a vnode');
+  }
+  // claim the element and its marker, then the props (no claims), then the children
+  const a = H.__seq++;
+  const b = H.__seq++;
+  H.__live++; // its props may hold handlers and refs, which the client must run
+  const ops = [];
+  setSpread(ops, tag, undefined, svg, props, H);
+  // A scoped component's styled elements get its scope class after the props.
+  const m = H.constructor.__meta;
+  if (m.style && m.scoped && H.__sc) ops.push(['c', H.__sc]);
+  const outer = SVGP;
+  SVGP = svg; // <foreignObject> is a fallback: the children of an svg element are svg
+  let kids;
+  try {
+    kids = buildList(children, H, conn);
+  } finally {
+    SVGP = outer;
+  }
+  CNT = 1;
+  return new Elem(H, tag, a, b, ops, kids);
+};
+
 /** What `NodePart.set` makes of a value: text (a string, already written), a template, or a list. */
-const buildValue = (v, H, conn = false) => {
+const buildValue = (v, H, conn = false, ctx = '') => {
   if (v == null || v === false || v === true) {
     CNT = 0;
     return '';
   }
   if (typeof v === 'object') {
-    if (v.$h === 1) fallback('an h() vnode');
+    if (v.$h === 1) {
+      if (ctx) fallback('an h() vnode in a table row or section');
+      return buildH(v, H, conn);
+    }
     if (v.$t !== undefined) {
-      const f = build(v.$t, v.v, H, 0);
+      const f = build(v.$t, v.v, H, 0, ctx);
       CNT = f.cnt;
       return f;
     }
-    if (Array.isArray(v)) return buildList(v, H, conn);
+    if (Array.isArray(v)) return buildList(v, H, conn, ctx);
+    // A `<Dynamic>` of a @Page (page.js): a part the server renders per request. It takes no claim, so what is around it is numbered as if it was not there.
+    if (v.$d === 1) return hole(v, H);
   }
+  if (ctx) fallback('text in a table row or section');
   const s = escText(String(v));
   // text: its own claim, and a `<!--^t<n>-->` mark before it
   const n = H ? H.__seq++ : 0;
   CNT = s === '' ? 1 : 2;
   return H ? new Text(n, s, H) : s;
+};
+/** A `<Dynamic>` met by a render: `k` is its order of appearance (what `render.page` and `render.holes` agree on). */
+class Hole {
+  constructor(k, d) {
+    this.$k = 6;
+    this.k = k;
+    this.d = d;
+  }
+}
+const hole = (d, H) => {
+  if (RC === null || !RC.holes) return fallback('<Dynamic> outside of a render of a page');
+  if (H !== RC.pageHost) throw new Error('stencilrs: <Dynamic> is only allowed in the render() of the @Page component, not in a component it uses');
+  if (RC.inList > 0) throw new Error('stencilrs: <Dynamic> cannot be inside a list: a hole\'s identity would depend on the data');
+  CNT = 0;
+  RC.holes.push(d);
+  return new Hole(RC.holes.length - 1, d);
 };
 class Text {
   constructor(n, s, H) {
@@ -943,8 +1400,19 @@ class Text {
 }
 
 /** `setList` on a first render: every entry claims a start text and a marker, then entries are built last to first. */
-const buildList = (items, H, conn) => {
+const buildList = (items, H, conn, ctx = '') => {
   const len = items.length;
+  if (H === null) {
+    // No component owns it (a tagless part): nothing to claim, so the entries are only written one after the other.
+    const seq = { $k: 5, a: new Array(len) };
+    let total = 0;
+    for (let i = 0; i < len; i++) {
+      seq.a[i] = buildValue(items[i], null);
+      total += CNT;
+    }
+    CNT = total;
+    return seq;
+  }
   const list = new List(H);
   if (!len) {
     CNT = 0;
@@ -952,6 +1420,7 @@ const buildList = (items, H, conn) => {
   }
   const live = H.__live;
   const a = H.__seq;
+  if (RC.holes) RC.inList++;
   list.starts = new Array(len);
   list.marks = new Array(len);
   for (let i = 0; i < len; i++) {
@@ -965,7 +1434,7 @@ const buildList = (items, H, conn) => {
   if (lists) list.pieces = new Array(len);
   let total = 0;
   for (let i = len - 1; i >= 0; i--) {
-    const piece = buildValue(items[i], H, conn);
+    const piece = buildValue(items[i], H, conn, ctx);
     if (lists) {
       list.pieces[i] = piece;
       if (i > 0 && piece instanceof Frame) piece.el = list;
@@ -975,6 +1444,7 @@ const buildList = (items, H, conn) => {
     else list.items[i] = piece;
   }
   list.conn = conn;
+  if (RC.holes) RC.inList--;
   // `~<last claim>:<nodes>` on the first start mark: the client steps over a list nothing in it has to run. Whether
   // every component in it resumes is known once they have rendered (the numbering pass).
   list.cand = H.__live === live && RC.resume && H.__rc === 1;
@@ -990,11 +1460,13 @@ const buildList = (items, H, conn) => {
 // component that claimed a node, the start and end of a list) is a marker among them: a number, `val * 16 + kind`. A
 // piece is a string, a marker, or a list of pieces (a component's content, written before its host's tag is).
 
-const M_HOST = 1, M_LISTSTART = 2, M_LISTEND = 3, M_DOT = 4, M_COLON = 5;
+const M_HOST = 1, M_LISTSTART = 2, M_LISTEND = 3, M_DOT = 4, M_COLON = 5, M_HOLE = 8;
 // compactIds: what a regular list leaves out of its entries 1.. (see `elidable`) is a marker with an index into `RC.elv`
 // (the text as the server writes it for a list that is not regular); the numbering pass writes that text back, and blanks it
 // when the list is kept as the server left it (`~`).
 const M_EO = 7;
+// The id of the component (a host's light children are marked `@id`, see `slotted`).
+const M_ID = 6;
 const mark = (kind, val) => val * 16 + kind;
 
 /** One or two claim numbers of a node, as `marks` writes them: bare for the component the node is written in, else with its id. Pushes what is complete to `w`, returns the rest. */
@@ -1025,6 +1497,14 @@ const emitValue = (p, w) => {
   else if (p.$k === 1) emitFrame(p, w);
   else if (p.$k === 2) emitList(p, w);
   else if (p.$k === 3) put(w, claims(w, '<!--^t', p.H, p.n, undefined, M_DOT) + `-->${p.s}`);
+  else if (p.$k === 4) {
+    // `<tag attrs r:n="a">` the children, then the marker, which is the last child
+    put(w, claims(w, `<${p.tag}${attrStr(applyOps([], p.ops))} r:n="`, p.H, p.a, undefined, M_DOT) + '">');
+    emitValue(p.kids, w);
+    put(w, claims(w, '<!--^', p.H, p.b, undefined, M_DOT) + `--></${p.tag}>`);
+  } else if (p.$k === 6) {
+    if (RC.place) w.push(mark(M_HOLE, p.k));
+  } else if (p.$k === 5) for (let i = 0; i < p.a.length; i++) emitValue(p.a[i], w);
 };
 
 /**
@@ -1241,7 +1721,9 @@ const emitFrame = (f, w) => {
         let res = null;
         if (op.ci >= 0) {
           res = f.insts[op.ci];
+          if (op.kids !== undefined) res.__kids = op.kids;
           renderComponent(res);
+          if (op.kids !== undefined && res.__took === 0) fallback('light children in a component that renders no <slot> for them (slot relocation)');
         }
         // Two writers of `style` (the parent's part or attribute, and <Host>) merge their declarations in the DOM.
         if (res && (ops || op.attrs.length) && res.__ops.some((o) => o[0] === 'a' && o[1] === 'style') && ((ops && ops.some((o) => o[0] === 'a' && o[1] === 'style')) || op.attrs.some((a) => a[0] === 'style'))) fallback('style set by a parent and by <Host>');
@@ -1266,6 +1748,7 @@ const emitFrame = (f, w) => {
           buf = '';
         }
         if (op.m >= 0 && f.rse && f.rse[op.m]) buf = claims(w, buf + ' r:e="', H, f.rse[op.m], undefined, M_COLON) + '"';
+        if (op.kids !== undefined) buf += ' r:s';
         buf += '>';
         if (res) {
           const inner = res.__inner;
@@ -1279,6 +1762,22 @@ const emitFrame = (f, w) => {
         break;
       }
       case PART: {
+        if (op.slot !== undefined) {
+          // The host's light children move here, before the marker; each is marked as the host's own.
+          if (H.__first !== f || ++H.__took > 1) fallback(H.__first !== f ? '<slot> not directly in the render of its component (slot relocation)' : 'more than one <slot> (slot relocation)');
+          const kids = H.__kids;
+          if (kids !== null) {
+            if (op.slot !== '') fallback('a named <slot> (slot relocation)');
+            const id = mark(M_ID, H.__idx);
+            put(w, buf + kids[0]);
+            buf = '';
+            for (let k = 1; k < kids.length; k++) {
+              w.push(id);
+              put(w, kids[k]);
+            }
+          }
+          break;
+        }
         const v = f.ph[op.i];
         if (typeof v === 'string') {
           // A text (see `build`: its claim is above 3 in `pc`), written after a `<!--^t<n>-->` mark.
@@ -1632,7 +2131,7 @@ export async function createStringRenderer(load, { resumable = true, url = 'http
   await load();
   if (!tags.size) throw new Error('stencilrs: the string renderer found no components. The server bundle must import its runtime from @popcorn245/stencilrs/runtime/string (build it with `stringRenderer: true`), and from this copy of the package.');
 
-  const run = (html, resume, ld, cid, nonce, preload) => {
+  const run = (html, resume, ld, cid, nonce, preload, o = null) => {
     cid = resolveCompactIds(cid, html);
     FELL = null;
     let tmpl = pageCache.get(html);
@@ -1641,15 +2140,15 @@ export async function createStringRenderer(load, { resumable = true, url = 'http
       pageCache.set(html, (tmpl = template(html, [])));
     }
     const st = arm();
-    const page = (RC = { hosts: [], lists: [], listen: Object.create(null), resume, cid, elv: [], root: { styles: [], done: new Set() }, late: null });
+    const page = (RC = { hosts: [], lists: [], listen: Object.create(null), resume, cid, elv: [], root: { styles: [], done: new Set() }, late: null, init: o ? o.init : null, holes: o && o.holes ? [] : null, place: !!(o && o.holes), inList: 0, pageHost: null });
     CTX = null;
     try {
       compiled(tmpl, true);
       const f = build(tmpl, [], null, 0);
       const w = [];
       emitFrame(f, w);
-      const out = number(w, page, resume, ld, cid, nonce, preload);
-      if (ld && resume && MAYBE_DEFINED) warnDefined(out);
+      const out = number(w, page, resume, ld, cid, nonce, preload, o && o.holes ? { pieces: true } : null);
+      if (typeof out === 'string' && ld && resume && MAYBE_DEFINED) warnDefined(out);
       if (FELL !== null) throw new Fallback(FELL);
       // What a component's `disconnectedCallback` does when the page is thrown away.
       for (const host of page.hosts) if (host.__disconnected !== undefined) hook(host, '__disconnected', 'disconnectedCallback');
@@ -1675,6 +2174,117 @@ export async function createStringRenderer(load, { resumable = true, url = 'http
     return out;
   };
   render.sync = (html, opts = {}) => run(html, opts.resumable ?? resumable, lazyMode(opts.lazyDefine === undefined ? lazyDefine : opts.lazyDefine), opts.compactIds ?? compactIds, nonceAttr(opts.nonce), hydrateChunkTag(opts.hydrateChunk === undefined ? hydrateChunk : opts.hydrateChunk)).html;
+  /**
+   * `render.page(tag, props, { compactIds, nonce, hydrateChunk })`: the shell of a page (`@Page`, pages.js). `<tag>` renders with `props` set
+   * as properties; each `<Dynamic>` is recorded and left out. The result is not a string but its pieces: `segments` (one more than `order`, the
+   * holes by their index in `holes` in document order), `head` (the styles and the hydration chunk's preload, for the head), the host count and what
+   * the state script is made of (`state`: the positional array with bare ids, `types`, `seen`, `eager`), so a server can write the holes' content and the
+   * script after them. `holes` are the `<Dynamic>` markers (`{ p, c }`) in the order they were met.
+   */
+  render.page = async (tag, props, opts = {}) => {
+    const C = tags.get(tag);
+    if (C === undefined) throw new Error(`stencilrs: render.page: no component <${tag}>`);
+    const { html: r, ctx } = run(`<${tag}></${tag}>`, opts.resumable ?? resumable, lazyMode(opts.lazyDefine === undefined ? lazyDefine : opts.lazyDefine), opts.compactIds ?? true, nonceAttr(opts.nonce), hydrateChunkTag(opts.hydrateChunk === undefined ? hydrateChunk : opts.hydrateChunk), {
+      holes: true,
+      init: (t, inst) => {
+        if (t !== tag) return false;
+        for (const k in props) inst[k] = props[k];
+        return true;
+      },
+    });
+    await new Promise((res) => setImmediate(res));
+    if (ctx.late) throw new Fallback(ctx.late);
+    const segments = [''];
+    const order = [];
+    for (const piece of r.pieces) {
+      if (typeof piece === 'string') segments[segments.length - 1] += piece;
+      else {
+        order.push(piece.hole);
+        segments.push('');
+      }
+    }
+    return { head: r.head, segments, order, holes: ctx.holes, state: r.state, types: r.types, seen: r.seen, eager: r.eager, hosts: r.hosts };
+  };
+  /** The `<style sty-id>` of a scoped (non-shadow) component: what a shell hoists into the head for the components a hole names. */
+  render.styleOf = (tag) => {
+    const meta = tags.get(tag)?.__meta;
+    if (!meta || meta.shadow) return '';
+    let style = meta.style;
+    if (style && typeof style === 'object' && !Array.isArray(style)) style = style.$;
+    return style ? `<style sty-id="${meta.tag}">${cssOf(style)}</style>` : '';
+  };
+  /** The `@Page` components of the bundle: `{ tag, cls, options }` (`options` is what `@Page({...})` was given, as the compiler left it in `Class.__page`). */
+  render.pages = () => [...tags.values()].filter((C) => C.__page !== undefined).map((cls) => ({ tag: cls.__meta.tag, cls, options: cls.__page }));
+  /**
+   * `render.holes(tag, props)`: the `<Dynamic>` markers of the page, in the order `render.page` meets them, without writing anything: `render()` of an instance with `props`
+   * and the build of its template. No hook runs. What a server needs to run the closures of a shell it did not render itself (pages.js).
+   */
+  render.holes = (tag, props) => {
+    const C = tags.get(tag);
+    if (C === undefined) throw new Error(`stencilrs: render.holes: no component <${tag}>`);
+    FELL = null;
+    const st = arm();
+    const page = (RC = { hosts: [], lists: [], listen: Object.create(null), resume: false, cid: 'lists', elv: [], root: { styles: [], done: new Set() }, late: null, init: null, holes: [], place: false, inList: 0, pageHost: null });
+    CTX = null;
+    try {
+      const host = new C();
+      for (const k in props) host[k] = props[k];
+      page.pageHost = host;
+      host.__seq = 1;
+      CTX = host;
+      RENDERING = host;
+      const out = host.render();
+      if (out != null && out.$t !== undefined) build(out.$t, out.v, host, out.$t.host ? out.$t.host.length : 0);
+      else buildValue(out, host, true);
+      if (FELL !== null) throw new Fallback(FELL);
+      return page.holes;
+    } catch (e) {
+      if (e instanceof Fallback) throw e;
+      const fb = new Fallback(`${e && e.constructor && e.constructor.name}: ${e && e.message}`);
+      fb.cause = e;
+      throw fb;
+    } finally {
+      RC = null;
+      CTX = null;
+      RENDERING = null;
+      disarm(st);
+    }
+  };
+  /**
+   * `render.part(value, { idBase })`: what a hole's body (or fallback) returned, rendered with no component around it: no `s-rs`, no claim of its own, only
+   * the components in it are hosts. Their ids are explicit, `idBase`, `idBase + 1`, ... in document order, and their state is an object by those ids; lists inside it are
+   * written as they are. Returns `{ html, styles, state, types, seen, eager, hosts }`: the markup, the `<style sty-id>` of scoped components it needs, and what the
+   * state script is made of. Synchronous: a part is rendered like a page is, by a walk over compiled templates; anything it cannot model throws `Fallback`.
+   */
+  render.part = (value, opts = {}) => {
+    const idBase = opts.idBase;
+    if (!Number.isInteger(idBase) || idBase < 1) throw new TypeError('stencilrs: render.part needs an integer idBase of 1 or more');
+    FELL = null;
+    const resume = opts.resumable ?? resumable;
+    const st = arm();
+    const page = (RC = { hosts: [], lists: [], listen: Object.create(null), resume, cid: 'lists', elv: [], root: { styles: [], done: new Set() }, late: null, init: null, holes: null, place: false, inList: 0, pageHost: null });
+    CTX = null;
+    try {
+      const piece = buildValue(value, null);
+      const w = [];
+      emitValue(piece, w);
+      const r = number(w, page, resume, null, 'lists', '', '', { idBase, pieces: true });
+      if (FELL !== null) throw new Fallback(FELL);
+      for (const host of page.hosts) if (host.__disconnected !== undefined) hook(host, '__disconnected', 'disconnectedCallback');
+      if (FELL !== null) throw new Fallback(FELL);
+      return { html: r.pieces.join(''), styles: r.head, state: r.state, types: r.types, seen: r.seen, eager: r.eager, hosts: r.hosts };
+    } catch (e) {
+      if (e instanceof Fallback) throw e;
+      const fb = new Fallback(`${e && e.constructor && e.constructor.name}: ${e && e.message}`);
+      fb.cause = e;
+      throw fb;
+    } finally {
+      RC = null;
+      CTX = null;
+      RENDERING = null;
+      disarm(st);
+    }
+  };
   return render;
 }
 
@@ -1688,8 +2298,10 @@ const positional = (state, n) => {
 /** The numbering pass: the markers among the pieces of the markup become ids, `s-rs`, list skips and the state script. */
 /** What an elided mark writes when the list is not kept as the server left it (see `RC.elv`): a string as it is, else the comments of a start. */
 const elvText = (v) => (typeof v === 'string' ? v : v > 0 ? `<!--^${v - 1}--><!--^t${v}-->` : `<!--^t${-v}-->`);
-const number = (w, page, resume, ld, cid, nonce = '', preload = '') => {
-  const bare = cid === true || cid === 'ids';
+const number = (w, page, resume, ld, cid, nonce = '', preload = '', o = null) => {
+  // `o.idBase`: a part rendered apart (`render.part`): its hosts have explicit ids from there on, whatever `cid` says.
+  const explicit = o !== null && o.idBase !== undefined;
+  const bare = !explicit && (cid === true || cid === 'ids');
   const state = resume ? {} : null;
   const types = new Set();
   const seen = new Set(), eager = new Set();
@@ -1718,7 +2330,7 @@ const number = (w, page, resume, ld, cid, nonce = '', preload = '') => {
       switch (kind) {
         case M_HOST: {
           const host = page.hosts[val];
-          const id = ++next;
+          const id = explicit ? o.idBase + next++ : ++next;
           ids[val] = id;
           let now = false;
           if (state) {
@@ -1758,8 +2370,14 @@ const number = (w, page, resume, ld, cid, nonce = '', preload = '') => {
           elAt[val] = i;
           OUT.push('');
           break;
+        case M_HOLE:
+          OUT.push({ hole: val });
+          break;
         case M_DOT:
           OUT.push(`${ids[val]}.`);
+          break;
+        case M_ID:
+          OUT.push(`${ids[val]}`);
           break;
         default:
           OUT.push(`${ids[val]}:`);
@@ -1771,6 +2389,10 @@ const number = (w, page, resume, ld, cid, nonce = '', preload = '') => {
   for (let e = 0; e < elAt.length; e++) if (elAt[e] >= 0) OUT[elAt[e]] = elvText(page.elv[e]);
   // A page with hosts is hydrated by the client's hydration chunk: fetched alongside the runtime.
   if (next && preload) OUT[0] = preload + OUT[0];
+  if (o !== null && o.pieces) {
+    // A page or a part for `pages.js`: the pieces and what the state script is made of, not the script.
+    return { head: OUT[0], pieces: OUT.slice(1), state: state === null ? null : bare ? positional(state, next) : state, types: [...types], seen: [...seen], eager: [...eager], hosts: next, bare };
+  }
   if (state) {
     const e = [...types].join(',');
     const json = JSON.stringify(bare ? positional(state, next) : state);

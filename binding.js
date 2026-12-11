@@ -11,6 +11,7 @@ const BINDINGS = {
   'darwin-x64': 'darwin-x64',
   'darwin-arm64': 'darwin-arm64',
   'win32-x64': 'win32-x64-msvc',
+  'win32-arm64': 'win32-arm64-msvc',
 };
 
 /** The platform key in the form used for messages: `linux-x64-musl`, `darwin-arm64`. */

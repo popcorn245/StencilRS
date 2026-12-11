@@ -123,6 +123,9 @@ pub struct CodegenOptions2 {
     /// the prototype, and a tool that lowers class fields later cannot move the initializers ahead
     /// of `__registerHost()`.
     pub use_define_for_class_fields: bool,
+    /// Keep what only a server runs in a `@Page` component and its `<Dynamic>`s (`static load`, `head`, `guard`, `dynamicHead`, a hole's `load` and body):
+    /// a browser build sets this to false and they leave the bundle. Default true.
+    pub page_server: bool,
 }
 
 /// A generated module and, when asked for, its source map (v3 JSON).

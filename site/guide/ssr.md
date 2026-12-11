@@ -99,6 +99,12 @@ app.get('/', (req, res) => res.render('home', { user: req.user }));
   Left out, a view is plain HTML.
 - **`hydrate`** is a module, a path or URL to one, or a promise of either. It loads on the first render, so an app can start before the
   build exists. A hydrate app built by Stencil's own `ssr` target works too.
+- **`runtime`** (`'auto'` by default, `'stencil'` or `'stencilrs'`, as the Vite plugin's option): an app built with the stencilrs runtime
+  (`stencilrs({ runtime: 'stencilrs', stringRenderer: true })`, then `vite build --ssr`) is rendered by the runtime's DOM-free string renderer instead of a hydrate app on
+  mock-doc: pass `hydrate` the SSR entry (`./dist/server/entry-server.js`). `'auto'` takes that path when a `string/<entry>` build is next to it, and anything else (a hydrate
+  app of Stencil's runtime, Ionic's) renders as before. Workers, `renderCache`, `shadowStyleLinks`, early hints, `engine.stream` and the inner engines work on it; `islands` do not
+  yet, and the render options are the runtime's (`resumable`, `lazyDefine`, `compactIds`, `hydrateChunk`, `nonce`), not Stencil's. A page the string renderer cannot do is rendered by
+  happy-dom, with a diagnostic. On a list of 50 items (`examples/express/bench`) a render goes from about 8 ms to under 1 ms. See [the runtime docs](https://github.com/popcorn245/StencilRS/blob/next/docs/runtime.md#express-stencilengine-on-the-string-renderer).
 - **View cache.** Plain-HTML views are read once while Express's `view cache` is on (Express turns it on in production).
 - **`renderOptions`** apply to every render; the `stencil` local overrides them for one:
   `res.render('home', { user, stencil: { serializeShadowRoot: 'scoped' } })`.

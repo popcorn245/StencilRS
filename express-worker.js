@@ -4,7 +4,7 @@
 // encoding to a transferred ArrayBuffer measured slower (the main thread then pays a decode on top), so there is no buffer path.
 import { parentPort, workerData } from 'node:worker_threads';
 
-import { enableCompileCache, fragmentResult, pickRenderToString } from './express-hydrate.js';
+import { enableCompileCache, fragmentResult, loadRenderToString } from './express-hydrate.js';
 
 // Before the import: a thread has its own isolate, so the main thread's `enableCompileCache` does not reach it.
 enableCompileCache(workerData.compileCache);
@@ -13,7 +13,7 @@ enableCompileCache(workerData.compileCache);
 // `ready` follows them. Without a warm-up the main thread sends none and `ready` follows at once.
 let renderToString;
 try {
-  renderToString = pickRenderToString(await import(workerData.hydrate));
+  renderToString = await loadRenderToString(new URL(workerData.hydrate), workerData.runtime);
   parentPort.postMessage({ loaded: true });
 } catch (e) {
   parentPort.postMessage({ initError: { message: String(e?.message ?? e), stack: e?.stack } });

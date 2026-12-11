@@ -98,12 +98,12 @@ export default defineConfig({
     config(md) {
       // Pages that include the repository's own docs/*.md and READMEs keep their links to each
       // other (`../docs/quirks.md`); point them at the pages this site gives those files.
-      const pages: Record<string, string> = { quirks: '/guide/quirks', pipeline: '/reference/pipeline', transformers: '/reference/transformers' };
+      const pages: Record<string, string> = { quirks: '/guide/quirks', pipeline: '/reference/pipeline', transformers: '/reference/transformers', pages: '/guide/pages' };
       md.core.ruler.push('repo-doc-links', (state) => {
         for (const block of state.tokens) {
           for (const tok of block.children ?? []) {
             if (tok.type !== 'link_open') continue;
-            const m = /^(?:\.\.?\/)+(?:docs\/)?(quirks|pipeline|transformers)\.md(#.*)?$/.exec(tok.attrGet('href') ?? '');
+            const m = /^(?:\.\.?\/)*(?:docs\/)?(quirks|pipeline|transformers|pages)\.md(#.*)?$/.exec(tok.attrGet('href') ?? '');
             if (m) tok.attrSet('href', pages[m[1]] + (m[2] ?? ''));
           }
         }
@@ -153,6 +153,7 @@ export default defineConfig({
             { text: 'Testing', link: '/guide/testing' },
             { text: 'Server-side rendering', link: '/guide/ssr' },
             { text: 'Islands and directives', link: '/guide/islands' },
+            { text: 'Prerendered pages', link: '/guide/pages' },
             { text: 'Migrating to Stencil v5', link: '/guide/migrating' },
           ],
         },

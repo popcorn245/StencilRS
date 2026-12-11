@@ -58,14 +58,66 @@ export interface StringRenderCallOptions extends StringRenderOptions {
   nonce?: string;
 }
 
+/** What a `<Dynamic>` of a @Page is to a renderer (page.js): its props and children, as the page's `render()` made them. */
+export interface DynamicMarker {
+  $d: 1;
+  p: Record<string, any>;
+  c: any[];
+}
+
+/** What `render.part` writes: the markup of a part rendered with no component around it, and what the page's state script is made of. */
+export interface RenderedPart {
+  /** Markup with no wrapper: the components in it are hosts with explicit ids (`idBase`, `idBase + 1`, ...). */
+  html: string;
+  /** The `<style sty-id>` of the scoped components in it (they would be at the start of a whole page). */
+  styles: string;
+  /** The state of those components, by their explicit ids. */
+  state: Record<string, unknown> | null;
+  /** The delegated event types its components listen to (`e` of the state script). */
+  types: string[];
+  /** The tags it has instances of, and those of them that hydrate on load (the rest are `lt`). */
+  seen: string[];
+  eager: string[];
+  /** How many hosts it has: its ids are `idBase` to `idBase + hosts - 1`. */
+  hosts: number;
+}
+
+/** What `render.page` writes: the shell of a page, in pieces. */
+export interface RenderedShell {
+  /** The `<style sty-id>` blocks and the hydration chunk's preload, for the head. */
+  head: string;
+  /** The markup around the holes: one more than `order`. */
+  segments: string[];
+  /** The index (in `holes`) of the hole that goes between `segments[i]` and `segments[i + 1]`. */
+  order: number[];
+  holes: DynamicMarker[];
+  /** The shell's state with bare ids: an array by host number (`0` for none). */
+  state: unknown[] | null;
+  types: string[];
+  seen: string[];
+  eager: string[];
+  hosts: number;
+}
+
+export type StringRenderer = ((html: string, options?: StringRenderCallOptions) => Promise<string>) & {
+  sync(html: string, options?: StringRenderCallOptions): string;
+  /** The shell of a @Page: `<tag>` rendered with `props` set as properties, each `<Dynamic>` recorded instead of rendered. */
+  page(tag: string, props: Record<string, unknown>, options?: StringRenderCallOptions): Promise<RenderedShell>;
+  /** The `@Page` components of the bundle, by tag, with the options they were given. */
+  styleOf(tag: string): string;
+  pages(): { tag: string; cls: any; options: any }[];
+  /** The `<Dynamic>` markers of the page in the order `page` meets them, from `render()` of an instance with `props`, without writing anything. */
+  holes(tag: string, props: Record<string, unknown>): DynamicMarker[];
+  /** What a hole's body returned, rendered with no component around it (`idBase`: the explicit id of its first host). */
+  part(value: unknown, options: { idBase: number; resumable?: boolean }): RenderedPart;
+};
+
 /**
  * Imports the server bundle (built for this runtime) and returns a function that renders an HTML fragment to a string,
  * or rejects with `Fallback`. `render.sync` is the same without waiting for the microtasks a hook left (benchmarks).
+ * `render.page`, `render.holes` and `render.part` are what `@Page` pages are made of (docs/pages.md).
  */
-export declare function createStringRenderer(
-  load: () => Promise<unknown>,
-  options?: StringRenderOptions & { url?: string },
-): Promise<((html: string, options?: StringRenderCallOptions) => Promise<string>) & { sync(html: string, options?: StringRenderCallOptions): string }>;
+export declare function createStringRenderer(load: () => Promise<unknown>, options?: StringRenderOptions & { url?: string }): Promise<StringRenderer>;
 
 /** What the compiled components import: the same surface as `@popcorn245/stencilrs/runtime`. */
 export declare const Base: new () => any;

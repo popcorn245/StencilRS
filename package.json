@@ -62,6 +62,14 @@
     "./runtime/string": {
       "types": "./runtime-string.d.ts",
       "default": "./runtime-string.js"
+    },
+    "./page": {
+      "types": "./page.d.ts",
+      "default": "./page.js"
+    },
+    "./pages": {
+      "types": "./pages.d.ts",
+      "default": "./pages.js"
     }
   },
   "files": [
@@ -70,6 +78,7 @@
     "express.js",
     "express.d.ts",
     "express-hydrate.js",
+    "express-string.js",
     "express-islands.js",
     "islands-client.js",
     "lazy-client.js",
@@ -117,7 +126,14 @@
     "runtime-string.js",
     "runtime-string-dom.js",
     "runtime-string.d.ts",
-    "vite-string.js"
+    "vite-string.js",
+    "page.js",
+    "page.d.ts",
+    "pages.js",
+    "pages.d.ts",
+    "pages-shared.js",
+    "pages-build.js",
+    "vite-pages.js"
   ],
   "publishConfig": {
     "access": "public"
@@ -131,7 +147,8 @@
       "aarch64-unknown-linux-musl",
       "x86_64-apple-darwin",
       "aarch64-apple-darwin",
-      "x86_64-pc-windows-msvc"
+      "x86_64-pc-windows-msvc",
+      "aarch64-pc-windows-msvc"
     ]
   },
   "dependencies": {
