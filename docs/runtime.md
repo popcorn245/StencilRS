@@ -297,7 +297,9 @@ falls back when it uses:
 
 - slots of light-DOM (`encapsulation: 'none'`) components, scoped slots, or light children of a component in the page
   (relocation of nodes is not modelled);
-- an async or promise-returning lifecycle hook, signals, an `h()` vnode (non-template render), a `<table>`, `<select>`
+- an async or promise-returning lifecycle hook, signals, an `h()` vnode that is not a plain element (an event handler,
+  a ref, an object or DOM-property prop, a custom element, void, `<table>`, `<foreignObject>` or html tag in svg, or a
+  template as a child; a static tag with plain attributes and text or vnode children is supported), a `<table>`, `<select>`
   or `<textarea>` in a template (the HTML parser restructures them), or markup the parser would change (a `<div>` in a
   `<p>`, an entity without a semicolon or an unknown one, a style value the DOM rewrites);
 - state changed after the first render (in `componentDidLoad`, a timer, a continuation), a timer or microtask started
