@@ -126,6 +126,9 @@ pub struct CodegenOptions2 {
     /// Keep what only a server runs in a `@Page` component and its `<Dynamic>`s (`static load`, `head`, `guard`, `dynamicHead`, a hole's `load` and body):
     /// a browser build sets this to false and they leave the bundle. Default true.
     pub page_server: bool,
+    /// For the string renderer's server bundle (`runtime/string`): also write, for each component whose `render()` is a plain leaf (static markup, text and event
+    /// parts), a `__ssr()` method that writes its content as joined strings (`ssr.rs`). Default false.
+    pub ssr_render: bool,
 }
 
 /// A generated module and, when asked for, its source map (v3 JSON).

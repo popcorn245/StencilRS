@@ -146,10 +146,10 @@ export class SsrNest {
 };
 
 /** The fixtures compiled, with the runtime import replaced by `runtime` (a URL or path). */
-export function compiledSources(runtime) {
+export function compiledSources(runtime, { ssrRender = false } = {}) {
   return Object.fromEntries(
     Object.entries(SOURCES).map(([tag, src]) => {
-      const { code, diagnostics } = transpile(src, { file: `${tag}.tsx`, componentExport: 'stencilrs' });
+      const { code, diagnostics } = transpile(src, { file: `${tag}.tsx`, componentExport: 'stencilrs', ssrRender });
       const errors = diagnostics.filter((d) => d.level === 'error');
       if (errors.length) throw new Error(errors.map((d) => d.message).join('\n'));
       return [tag, code.replaceAll('"@popcorn245/stencilrs/runtime"', JSON.stringify(runtime))];

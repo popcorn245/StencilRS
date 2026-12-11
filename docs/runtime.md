@@ -337,6 +337,21 @@ also write `<outDir>/string/<entry>.js`, the same bundle importing `@popcorn245/
 `createRenderer` the entry's path or URL (the string variant is found next to it), or a `load({ renderer })`
 function that imports the one asked for. Without the option, `renderer: 'string'` throws a message naming it.
 
+**Compiled render functions.** The string variant's components are compiled with one more method, `__ssr()` (the plugin's
+`ssrRender` option, on with `stringRenderer`; the transform's `ssrRender`), for each component whose `render()` is leaf markup:
+`render() { <const declarations> return <jsx>; }` where the JSX is static elements (`div span p h1-h6 ul ol li button a label
+section header footer main nav article aside strong em b i small code blockquote figure br hr img`), text parts (`{expr}`) and
+inline or plain event handlers (`onClick`, `onInput`, ... a fixed list), and nothing else. Its static markup and the claim numbers
+around it are string constants (`crates/stencilrs_transform/src/ssr.rs`); a render reads the values once and, when every text
+is a string or a number, joins them in. When one is not (a template, a list, an object, a function, a bigint), `__ssr()` returns
+the `t(template, values)` that `render()` would have, and the runtime goes on with it as before, so `{cond && <b/>}` costs nothing
+extra when false and is the runtime's own path when true. `renderComponent` uses it only when the class has its own, and the
+component's scope class is its tag's (a style mode rewrites the templates, so it falls back to `render()`). Not compiled, and left
+to `render()`: attribute, class, style, ref and spread parts, `<slot>`, `<Host>`, a component or custom element in the markup,
+svg, tables, entities other than `&lt;`/`&gt;`, comments, a template value that is always a list or a template, `render()` with
+statements other than `const`/`let` before its `return`, a second `return`, or the `@Element` member in its body.
+`test/ssr-compiled.test.js` renders the fixture corpus both ways and requires the same bytes.
+
 ### Express: `stencilEngine` on the string renderer
 
 `stencilEngine` (`@popcorn245/stencilrs/express`, [docs](https://popcorn245.github.io/StencilRS/guide/ssr#express)) renders views with Stencil's hydrate app on mock-doc

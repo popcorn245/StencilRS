@@ -1168,22 +1168,22 @@ export const PAGES = [
 ];
 
 /** The component sources: the SSR fixtures, then the extra ones. */
-export function sources() {
-  return { ...compiledSources('@popcorn245/stencilrs/runtime'), ...Object.fromEntries(Object.entries(EXTRA).map(([tag, src]) => [tag, compile(tag, src)])) };
+export function sources({ ssrRender = false } = {}) {
+  return { ...compiledSources('@popcorn245/stencilrs/runtime', { ssrRender }), ...Object.fromEntries(Object.entries(EXTRA).map(([tag, src]) => [tag, compile(tag, src, ssrRender)])) };
 }
-function compile(tag, src) {
-  const { code, diagnostics } = transpile(src, { file: `${tag}.tsx`, componentExport: 'stencilrs' });
+function compile(tag, src, ssrRender) {
+  const { code, diagnostics } = transpile(src, { file: `${tag}.tsx`, componentExport: 'stencilrs', ssrRender });
   const errors = diagnostics.filter((d) => d.level === 'error');
   if (errors.length) throw new Error(`${tag}: ${errors.map((d) => d.message).join('\n')}`);
   return code;
 }
 
 /** Writes every component for `runtimeUrl` into a fresh temp dir, and returns the loader of them all. */
-export function writeBundle(runtimeUrl) {
+export function writeBundle(runtimeUrl, { ssrRender = false } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'rs-str-'));
   mkdirSync(dir, { recursive: true });
   const urls = [];
-  for (const [tag, code] of Object.entries(sources())) {
+  for (const [tag, code] of Object.entries(sources({ ssrRender }))) {
     const file = join(dir, `${tag}.mjs`);
     writeFileSync(file, code.replaceAll('"@popcorn245/stencilrs/runtime"', JSON.stringify(runtimeUrl)));
     urls.push(pathToFileURL(file).href);
