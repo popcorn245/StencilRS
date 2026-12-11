@@ -1,0 +1,194 @@
+// The build-time half of @Page (docs/pages.md): for every page and every params set it lists, `load()` runs, the page renders once with its `<Dynamic>`s
+// left out, and the result is written as a shell (`dist/pages/<route-key>/<hash>.json`, plus the same page as a plain `.html` and its `.br` / `.gz`),
+// with `routes.json` as the table the server reads (pages.js). `buildShell` is the one function that turns (page, params) into a shell: the build calls it for
+// each enumerated params set, and the server for a `fallback: 'blocking'` request and in dev.
+import { mkdirSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { brotliCompressSync, constants, gzipSync } from 'node:zlib';
+
+import { createStringRenderer } from './runtime-string.js';
+import { NOT_FOUND } from './page.js';
+import { SHELL_VERSION, headHtml, holeClose, holeOpen, linksOf, paramsHash, pathOf, routeKey, stateScript } from './pages-shared.js';
+
+/** `<!--rs-head-->` and `<!--rs-page-->` in the document template: where the head of the page and the page go. */
+export const DEFAULT_TEMPLATE = '<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n<meta name="viewport" content="width=device-width, initial-scale=1">\n<!--rs-head-->\n</head>\n<body>\n<!--rs-page-->\n</body>\n</html>\n';
+
+const HEAD_MARK = '<!--rs-head-->';
+const PAGE_MARK = '<!--rs-page-->';
+
+/** The template split around the page: `{ pre, post, head }` where `pre` has the head's place as `\0`. */
+export const splitTemplate = (template) => {
+  let t = template ?? DEFAULT_TEMPLATE;
+  if (!t.includes(HEAD_MARK)) t = /<\/head>/i.test(t) ? t.replace(/<\/head>/i, `${HEAD_MARK}</head>`) : `${HEAD_MARK}${t}`;
+  if (!t.includes(PAGE_MARK)) t = /<\/body>/i.test(t) ? t.replace(/<\/body>/i, `${PAGE_MARK}</body>`) : `${t}${PAGE_MARK}`;
+  const at = t.indexOf(PAGE_MARK);
+  return { before: t.slice(0, at), after: t.slice(at + PAGE_MARK.length) };
+};
+
+/** The shell of a page for these params: what the server writes around the holes. `null` for a path that does not exist (`notFound()` from `load`). */
+export async function buildShell(env, page, params) {
+  const { render, template, hydrateChunk, holeStride = 1000, lazyDefine } = env;
+  const { cls, tag, options } = page;
+  let data = {};
+  if (typeof cls.load === 'function') {
+    data = await cls.load({ params });
+    if (data === NOT_FOUND) return null;
+    if (data !== null && typeof data === 'object' && '$redirect' in data) throw new Error(`stencilrs: ${options.route}: load() redirected at build time; redirect from guard() instead`);
+  }
+  const once = async () => render.page(tag, { data, params }, { compactIds: true, hydrateChunk, ...(lazyDefine === undefined ? {} : { lazyDefine }) });
+  const shell = await once();
+  if (env.checkDeterminism !== false) {
+    const again = await once();
+    if (JSON.stringify([shell.segments, shell.order, shell.state, shell.head]) !== JSON.stringify([again.segments, again.order, again.state, again.head])) {
+      const msg = `RS_PAGE_NONDETERMINISTIC: ${options.route} ${JSON.stringify(params)} rendered two different shells in a row (a Date.now(), Math.random(), an unordered map or process.env in the static part?); a shell is served to every request`;
+      if (env.strict) throw new Error(msg);
+      env.warn?.(msg);
+    }
+  }
+  if (options.resumeData === false && Array.isArray(shell.state) && shell.state[1]) {
+    // The page never wakes on the client (nothing in its own markup listens): its data stays in the markup only.
+    const { data: _d, params: _p, ...rest } = shell.state[1];
+    shell.state[1] = Object.keys(rest).length ? rest : 0;
+  }
+  const head = typeof cls.head === 'function' ? cls.head({ data, params }) : null;
+  const { before, after } = splitTemplate(template);
+  const pre = before.replace(HEAD_MARK, headHtml(head) + shell.head);
+  const defaultDefer = options.streaming === 'out-of-order';
+  const holes = shell.holes.map((d, k) => {
+    const idBase = shell.hosts + 1 + k * holeStride;
+    let fallback = null;
+    if (d.p.fallback !== undefined && d.p.fallback !== null) {
+      const f = render.part(d.p.fallback, { idBase });
+      if (f.hosts > holeStride) throw new Error(`stencilrs: ${options.route}: the fallback of <Dynamic> ${k} has ${f.hosts} components; a part may have ${holeStride} (holeStride)`);
+      fallback = { html: f.html, styles: f.styles, state: f.state, types: f.types, seen: f.seen, eager: f.eager };
+    }
+    const defer = d.p.defer === undefined ? defaultDefer : !!d.p.defer;
+    return { k, idBase, defer, fallback };
+  });
+  return {
+    v: SHELL_VERSION,
+    status: 200,
+    route: options.route,
+    tag,
+    params,
+    props: { data, params },
+    links: linksOf(pre + after),
+    pre,
+    segments: shell.segments,
+    order: shell.order,
+    post: after,
+    holes,
+    state: shell.state ?? [],
+    types: shell.types,
+    seen: shell.seen,
+    eager: shell.eager,
+    hosts: shell.hosts,
+    ld: lazyDefineOf(render, lazyDefine),
+    styleIds: [...shell.head.matchAll(/sty-id="([^"]+)"/g)].map((m) => m[1]),
+  };
+}
+
+const lazyDefineOf = (render, v) => (v === undefined ? 'wake' : v === null || v === false ? null : v);
+
+/** The whole page of a shell as html, each hole holding its fallback (what a static host or a browser without the server shows). */
+export const staticHtml = (shell) => {
+  let out = shell.pre + shell.segments[0];
+  const appendix = {};
+  const types = new Set(shell.types);
+  const seen = new Set(shell.seen);
+  const eager = new Set(shell.eager);
+  shell.order.forEach((k, i) => {
+    const h = shell.holes[k];
+    out += holeOpen(k);
+    if (h.fallback) {
+      out += h.fallback.styles + h.fallback.html;
+      Object.assign(appendix, h.fallback.state ?? {});
+      h.fallback.types.forEach((t) => types.add(t));
+      h.fallback.seen.forEach((t) => seen.add(t));
+      h.fallback.eager.forEach((t) => eager.add(t));
+    }
+    out += holeClose(k) + shell.segments[i + 1];
+  });
+  return out + stateScript({ state: shell.state, appendix, types: [...types], seen: [...seen], eager: [...eager], ld: shell.ld }) + shell.post;
+};
+
+const hasRequiredParams = (route) => /\/[:*][^/?]*(?=\/|$)/.test(route);
+
+/**
+ * Prerenders every page of the server bundle at `entry` (the string variant: `dist/server/string/entry-server.js`) into `out`.
+ * @param {object} o
+ * @param {string} o.entry the string variant of the server bundle
+ * @param {string} o.out the directory of the shells (`dist/pages`)
+ * @param {string} [o.template] the document, with `<!--rs-head-->` and `<!--rs-page-->` (default: a minimal one)
+ * @param {string|null} [o.hydrateChunk] the URL of the client's hydration chunk (`hydrateChunkHref`)
+ * @param {boolean} [o.strict] a non-deterministic shell is an error
+ * @param {'fail'|'skip'} [o.onError] what a `load()` that throws does (default: the build fails)
+ * @param {number} [o.concurrency] shells in flight (default 8)
+ * @param {boolean} [o.compress] write `.html.br` and `.html.gz` (default true)
+ * @param {number} [o.holeStride] ids reserved per hole (default 1000)
+ * @param {(msg: string) => void} [o.warn]
+ */
+export async function prerenderPages(o) {
+  const { entry, out, template, hydrateChunk, strict = false, onError = 'fail', concurrency = 8, compress = true, holeStride = 1000, lazyDefine, warn = (m) => console.warn(`[stencilrs] ${m}`) } = o;
+  const render = await createStringRenderer(() => import(pathToFileURL(entry).href), { lazyDefine, hydrateChunk });
+  const pages = render.pages();
+  if (!pages.length) warn(`no @Page component in ${entry}: nothing to prerender`);
+  const env = { render, template, hydrateChunk, holeStride, lazyDefine, strict, warn };
+  rmSync(out, { recursive: true, force: true });
+  mkdirSync(out, { recursive: true });
+  const table = [];
+  const stats = { shells: 0, bytes: 0, holes: 0 };
+  const seenRoutes = new Map();
+  for (const page of pages) {
+    const { options, tag, cls } = page;
+    if (typeof options.route !== 'string') throw new Error(`stencilrs: <${tag}> has @Page but no route`);
+    if (seenRoutes.has(options.route)) throw new Error(`stencilrs: the route ${options.route} is on <${seenRoutes.get(options.route)}> and on <${tag}>`);
+    seenRoutes.set(options.route, tag);
+    const key = routeKey(options.route);
+    let sets;
+    if (typeof options.prerender === 'function') sets = (await options.prerender()) ?? [];
+    else if (options.prerender === true || !hasRequiredParams(options.route)) sets = [{}];
+    else sets = [];
+    const entryOut = { route: options.route, key, tag, fallback: options.fallback ?? '404', streaming: options.streaming ?? 'in-order', hasGuard: typeof cls.guard === 'function', hasLoad: typeof cls.load === 'function', hasDynamicHead: typeof cls.dynamicHead === 'function', shells: {} };
+    table.push(entryOut);
+    if (!sets.length && entryOut.fallback !== 'blocking' && hasRequiredParams(options.route)) warn(`${options.route}: no prerender() and fallback is '404': no path of it will be served`);
+    const todo = sets.map((p) => ({ ...p }));
+    for (let i = 0; i < todo.length; i += concurrency) {
+      await Promise.all(
+        todo.slice(i, i + concurrency).map(async (params) => {
+          let shell;
+          try {
+            shell = await buildShell(env, page, params);
+          } catch (e) {
+            if (onError === 'skip') return warn(`${options.route} ${JSON.stringify(params)} skipped: ${e.message}`);
+            e.message = `${options.route} ${JSON.stringify(params)}: ${e.message}`;
+            throw e;
+          }
+          if (shell === null) return;
+          const hash = paramsHash(params);
+          const dir = join(out, key);
+          mkdirSync(dir, { recursive: true });
+          const json = JSON.stringify(shell);
+          writeFileSync(join(dir, `${hash}.json`), json);
+          const html = staticHtml(shell);
+          writeFileSync(join(dir, `${hash}.html`), html);
+          if (compress) {
+            writeFileSync(join(dir, `${hash}.html.br`), brotliCompressSync(html, { params: { [constants.BROTLI_PARAM_QUALITY]: 11 } }));
+            writeFileSync(join(dir, `${hash}.html.gz`), gzipSync(html, { level: 9 }));
+          }
+          entryOut.shells[hash] = { params, path: pathOf(options.route, params) };
+          stats.shells++;
+          stats.bytes += Buffer.byteLength(json);
+          stats.holes += shell.holes.length;
+        }),
+      );
+    }
+  }
+  const routes = { v: SHELL_VERSION, holeStride, ld: lazyDefineOf(render, lazyDefine), routes: table };
+  writeFileSync(join(out, 'routes.json'), JSON.stringify(routes));
+  return { ...stats, routes: table.length, out };
+}
+
+/** The document template of a build: a path to read, or the html itself. */
+export const readTemplate = (t) => (t === undefined || t === null ? undefined : /^\s*</.test(t) ? t : existsSync(t) ? readFileSync(t, 'utf8') : undefined);

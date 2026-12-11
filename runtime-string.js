@@ -1745,6 +1745,8 @@ export async function createStringRenderer(load, { resumable = true, url = 'http
     }
     return { head: r.head, segments, order, holes: ctx.holes, state: r.state, types: r.types, seen: r.seen, eager: r.eager, hosts: r.hosts };
   };
+  /** The `@Page` components of the bundle: `{ tag, cls, options }` (`options` is what `@Page({...})` was given, as the compiler left it in `Class.__page`). */
+  render.pages = () => [...tags.values()].filter((C) => C.__page !== undefined).map((cls) => ({ tag: cls.__meta.tag, cls, options: cls.__page }));
   /**
    * `render.holes(tag, props)`: the `<Dynamic>` markers of the page, in the order `render.page` meets them, without writing anything: `render()` of an instance with `props`
    * and the build of its template. No hook runs. What a server needs to run the closures of a shell it did not render itself (pages.js).

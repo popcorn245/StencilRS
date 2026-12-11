@@ -45,6 +45,7 @@ import { intlCacheOption, rewriteIntl } from './vite-intl.js';
 import { allFeatures, applyRuntimeFeatures, autoRuntimeFeatures, FeatureScan, lightOffError, resolveRuntimeFeatures } from './runtime-features.js';
 import { applyClientRuntimePatches } from './client-patches.js';
 import { buildStringVariant, isStringVariant, resolveStringRuntime } from './vite-string.js';
+import { prerenderBuild } from './vite-pages.js';
 import { STYLE_FILE_RE, createFallback, mentionsVirtualGlobalImport, scanStyleFiles, scanStyleFilesAsync, virtualGlobalAlias } from './vite-fallback.js';
 
 // The Rust `foldBuildFlags` returns at once unless the file has a `Build` import from `@stencil/core` (its `BUILD_IMPORT`):
@@ -351,7 +352,7 @@ const SPEC_PAGE_OPTIONS = {
  *   single-file transpileSync (and so @stencil/unplugin) produces.
  */
 export function stencilrs(options = {}) {
-  const { signals = false, fallback = true, watchIgnore = DEFAULT_WATCH_IGNORE, deferWatch = true, verbose = false, dts = false, resolveImports = true, componentExport = 'customelement', buildFlags = {}, foldRuntimeFlags: foldOption, hydrateClient: hydrateClientOption = false, lazy: lazyOption = false, css: cssOptions = {}, styleModes: styleModesOption, typecheck = false, runtime = 'stencil', runtimeFeatures: runtimeFeaturesOption, stringRenderer = false, intlCache: intlCacheOpt, lazyHydration = false, ...stencilOptions } = options;
+  const { signals = false, fallback = true, watchIgnore = DEFAULT_WATCH_IGNORE, deferWatch = true, verbose = false, dts = false, resolveImports = true, componentExport = 'customelement', buildFlags = {}, foldRuntimeFlags: foldOption, hydrateClient: hydrateClientOption = false, lazy: lazyOption = false, css: cssOptions = {}, styleModes: styleModesOption, typecheck = false, runtime = 'stencil', runtimeFeatures: runtimeFeaturesOption, stringRenderer = false, intlCache: intlCacheOpt, lazyHydration = false, pages: pagesOption = false, ...stencilOptions } = options;
   const intlCache = intlCacheOption(intlCacheOpt);
   if (componentExport !== 'customelement' && componentExport !== 'ssr') {
     throw new Error(`[stencilrs] componentExport must be 'customelement' or 'ssr', got ${JSON.stringify(componentExport)}`);
@@ -392,6 +393,14 @@ export function stencilrs(options = {}) {
     return featuresChosen;
   };
   if (stringRenderer && runtime !== 'stencilrs') throw new Error(`[stencilrs] stringRenderer needs runtime: 'stencilrs'`);
+  // `pages` (docs/pages.md): after the SSR build wrote the string variant, every @Page is prerendered into shells (pages-build.js).
+  const pages = pagesOption ? (pagesOption === true ? {} : pagesOption) : null;
+  if (pages) {
+    if (runtime !== 'stencilrs') throw new Error(`[stencilrs] RS_PAGE_RUNTIME: pages needs runtime: 'stencilrs' (@Page renders with the stencilrs runtime's string renderer)`);
+    if (!stringRenderer) throw new Error(`[stencilrs] pages needs stringRenderer: true: shells are rendered by the string renderer`);
+    const unknown = Object.keys(pages).filter((k) => !['template', 'out', 'onError', 'strict', 'hydrateChunk', 'holeStride', 'concurrency', 'compress'].includes(k));
+    if (unknown.length) throw new Error(`[stencilrs] pages: unknown option ${unknown.map((k) => JSON.stringify(k)).join(', ')} (template, out, onError, strict, hydrateChunk, holeStride, concurrency, compress)`);
+  }
   // `stringRenderer`: this plugin is the one of the second build, which writes the string variant (vite-string.js).
   let stringVariant = false;
   let stringBuild = null;
@@ -1236,7 +1245,10 @@ export function stencilrs(options = {}) {
 
     // `components.d.ts` is on disk now: check against it.
     async writeBundle() {
-      if (stringBuild) await buildStringVariant(stringBuild);
+      if (stringBuild) {
+        await buildStringVariant(stringBuild);
+        if (pages) await prerenderBuild(this, stringBuild, pages);
+      }
       if (!checker.enabled || checkDev || !deferCheck) return;
       try {
         await checker.prepare();

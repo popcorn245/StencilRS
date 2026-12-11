@@ -73,3 +73,38 @@ export function writeBundle(runtimeUrl, extra = {}, { pages = {} } = {}) {
   void pages;
   return { dir, urls, load: () => Promise.all(urls.map((u) => import(u))) };
 }
+
+const PRODUCTS = { 1: { id: '1', name: 'Widget', blurb: 'A <b>fine</b> widget', tags: ['a', 'b'] }, 2: { id: '2', name: 'Gadget & Co', blurb: 'Gadgets', tags: ['x'] } };
+globalThis.__PRODUCTS = PRODUCTS;
+
+/** A product page that is a real @Page: prerender, load, head, and two holes; a home page with no hole; a docs page that is rendered on first request. */
+export const PAGE_SOURCES = {
+  'product-page': PRODUCT_PAGE.replace("@Page({ route: '/products/:id' })", "@Page({ route: '/products/:id', prerender: () => [{ id: '1' }, { id: '2' }] })").replace(
+    '  render() {',
+    `  static async load({ params }: any) { const p = (globalThis as any).__PRODUCTS[params.id]; return p ? { product: p } : notFound(); }
+  static head = ({ data }: any) => ({ title: data.product.name + ' - Shop', meta: [{ name: 'description', content: data.product.blurb }], link: [{ rel: 'canonical', href: 'https://shop.example/products/' + data.product.id }] });
+  render() {`,
+  ).replace("import { Page, Dynamic }", "import { Page, Dynamic, notFound }"),
+  'home-page': `import { Component, h } from '@stencil/core';
+import { Page } from '@popcorn245/stencilrs/page';
+@Page({ route: '/' })
+@Component({ tag: 'home-page', encapsulation: { type: 'shadow' } })
+export class HomePage { render() { return <main><h1>Home</h1><plain-note text="static" /></main>; } }`,
+  'docs-page': `import { Component, Prop, h } from '@stencil/core';
+import { Page } from '@popcorn245/stencilrs/page';
+@Page({ route: '/docs/*rest', fallback: 'blocking' })
+@Component({ tag: 'docs-page', encapsulation: { type: 'shadow' } })
+export class DocsPage {
+  @Prop() data: any;
+  @Prop() params: any;
+  static load({ params }: any) { return { title: 'Docs: ' + params.rest }; }
+  render() { return <article><h1>{this.data.title}</h1></article>; }
+}`,
+};
+
+/** A server entry importing every component of `bundle`, so a built page finds them. */
+export function writeEntry(bundle) {
+  const file = join(bundle.dir, 'entry-server.mjs');
+  writeFileSync(file, bundle.urls.map((u) => `import ${JSON.stringify(u)};`).join('\n') + '\n');
+  return file;
+}

@@ -103,6 +103,8 @@ export type StringRenderer = ((html: string, options?: StringRenderCallOptions) 
   sync(html: string, options?: StringRenderCallOptions): string;
   /** The shell of a @Page: `<tag>` rendered with `props` set as properties, each `<Dynamic>` recorded instead of rendered. */
   page(tag: string, props: Record<string, unknown>, options?: StringRenderCallOptions): Promise<RenderedShell>;
+  /** The `@Page` components of the bundle, by tag, with the options they were given. */
+  pages(): { tag: string; cls: any; options: any }[];
   /** The `<Dynamic>` markers of the page in the order `page` meets them, from `render()` of an instance with `props`, without writing anything. */
   holes(tag: string, props: Record<string, unknown>): DynamicMarker[];
   /** What a hole's body returned, rendered with no component around it (`idBase`: the explicit id of its first host). */

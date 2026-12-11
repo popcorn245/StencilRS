@@ -62,6 +62,14 @@
     "./runtime/string": {
       "types": "./runtime-string.d.ts",
       "default": "./runtime-string.js"
+    },
+    "./page": {
+      "types": "./page.d.ts",
+      "default": "./page.js"
+    },
+    "./pages": {
+      "types": "./pages.d.ts",
+      "default": "./pages.js"
     }
   },
   "files": [
@@ -118,7 +126,14 @@
     "runtime-string.js",
     "runtime-string-dom.js",
     "runtime-string.d.ts",
-    "vite-string.js"
+    "vite-string.js",
+    "page.js",
+    "page.d.ts",
+    "pages.js",
+    "pages.d.ts",
+    "pages-shared.js",
+    "pages-build.js",
+    "vite-pages.js"
   ],
   "publishConfig": {
     "access": "public"
