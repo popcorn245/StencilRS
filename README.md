@@ -36,7 +36,7 @@ npm install --save-dev @popcorn245/stencilrs vite@8 \
 ```
 
 Node 22 or newer. Prebuilt binaries ship for Linux x64/arm64 (glibc 2.17+, and musl, so Alpine
-works), macOS x64/arm64 and Windows x64; no Rust toolchain needed. On any other platform the
+works), macOS x64/arm64 and Windows x64/arm64; no Rust toolchain needed. On any other platform the
 loader fails with an error naming it; you can [build from source](#develop). Install with optional
 dependencies on (no `--omit=optional`), since npm delivers the binary as one.
 
