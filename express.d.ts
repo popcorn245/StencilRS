@@ -43,7 +43,17 @@ export type InnerEngine = (path: string, locals: Record<string, any>, callback: 
 export interface StencilEngineOptions {
   /** A hydrate app module, a path or URL to one, or a promise of either. */
   /** With `workers`, only a path or URL: a module object cannot cross to a worker thread. */
+  /** An app built with the stencilrs runtime (`stencilrs({ runtime: 'stencilrs', stringRenderer: true })`): the path or URL of its SSR entry (`dist/server/entry-server.js`); the string variant is found next to it. */
   hydrate: HydrateApp | { default: HydrateApp } | string | URL | Promise<HydrateApp | { default: HydrateApp }>;
+  /**
+   * What built the app `hydrate` points to. `'stencil'`: a hydrate app of Stencil's runtime (Stencil's `ssr` output target, or `buildHydrate`),
+   * rendered on mock-doc. `'stencilrs'`: an SSR build of the stencilrs runtime with `stringRenderer: true`, rendered by its DOM-free string
+   * renderer, with happy-dom (an optional peer dependency) for a page the string renderer cannot reproduce (a `warn` diagnostic names why).
+   * `'auto'` (the default) is `'stencilrs'` when `hydrate` is a path or URL with a `string/<entry>` build next to it, which is what `stringRenderer: true` writes.
+   * With `'stencilrs'`: render options are the runtime's (`resumable`, `lazyDefine`, `compactIds`, `hydrateChunk`, `nonce`), Stencil's (`serializeShadowRoot`, `buildId`, ...) are ignored, `idBase` is an error, and `islands` is not available.
+   * See docs/runtime.md, "Express".
+   */
+  runtime?: 'auto' | 'stencil' | 'stencilrs';
   /** `ejs.renderFile`, a consolidate engine, ...: fills in the locals. Omitted, a view is plain HTML. */
   engine?: InnerEngine;
   /** Options for every render; `res.render(view, { stencil: { ... } })` overrides them for one. */

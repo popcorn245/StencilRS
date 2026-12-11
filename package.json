@@ -70,6 +70,7 @@
     "express.js",
     "express.d.ts",
     "express-hydrate.js",
+    "express-string.js",
     "express-islands.js",
     "islands-client.js",
     "lazy-client.js",

@@ -21,7 +21,7 @@ import { readFileSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
 import { Worker } from 'node:worker_threads';
 
-import { enableCompileCache, fragmentResult, hydrateHref, pickRenderToString } from './express-hydrate.js';
+import { enableCompileCache, fragmentResult, hydrateHref, loadRenderToString, resolveRuntime } from './express-hydrate.js';
 import { createIslandPage, earlyHeadParts, IslandError, probedHtmlTag, splitIslands, unwrap, withContext } from './express-islands.js';
 import { bootConfig, bootTag, preloadHrefs, insertBeforeBodyEnd, normalizeClient } from './islands-manifest.js';
 import { STREAM_MODES, streamPage, streamView } from './express-stream.js';
@@ -32,12 +32,7 @@ import { createShadowStyleStore, externalizeShadowStyles, SHADOW_STYLE_DEFAULTS 
 /** A view that opens with a doctype or `<html>` is a document; anything else is rendered as a fragment. */
 const isDocument = (html) => /^\s*(?:<!--[\s\S]*?-->\s*)*<(?:!doctype\b|html[\s>])/i.test(html);
 
-const loadHydrate = async (hydrate) => {
-  const app = await hydrate;
-  const href = hydrateHref(app);
-  const mod = href ? await import(href) : app;
-  return pickRenderToString(mod);
-};
+const loadHydrate = async (hydrate, runtime) => loadRenderToString(await hydrate, runtime);
 
 // Whether shadow components may be serialized as light DOM with slots (scoped rendering, `false`, or a per-tag choice): their children are then
 // annotated for relocation, which an island that is a direct child of such a component has to carry (express-islands.js, `splitIslands`).
@@ -161,7 +156,7 @@ const workerFile = new URL('./express-worker.js', import.meta.url);
  * error, no restart loop; a failed warm-up rejects `ready` too but leaves the thread in service).
  * `warm` is a promise of the warm-up renders (`[{ html, options }]`) and how many times to run them, or null for none.
  */
-const createPool = ({ href, size, maxQueue, timeout, compileCache, warm, times }) => {
+const createPool = ({ href, runtime, size, maxQueue, timeout, compileCache, warm, times }) => {
   const queue = [];
   const slots = new Set();
   let nextId = 0;
@@ -203,7 +198,7 @@ const createPool = ({ href, size, maxQueue, timeout, compileCache, warm, times }
 
   const spawn = () => {
     if (closed || broken) return;
-    const worker = new Worker(workerFile, { workerData: { hydrate: href, compileCache } });
+    const worker = new Worker(workerFile, { workerData: { hydrate: href, runtime, compileCache } });
     worker.unref(); // idle threads must not keep the process alive
     const slot = { worker, ready: false, job: null };
     slots.add(slot);
@@ -305,7 +300,8 @@ const createPool = ({ href, size, maxQueue, timeout, compileCache, warm, times }
 
 /**
  * @param {object} config
- * @param config.hydrate a hydrate app module, a path or URL to one, or a promise of either
+ * @param config.hydrate a hydrate app module, a path or URL to one, or a promise of either; for an app built with the stencilrs runtime (`stringRenderer: true`), the path or URL of its SSR entry
+ * @param [config.runtime] `'auto'` (default), `'stencil'` or `'stencilrs'`: what built the app. `'stencilrs'` renders with the runtime's string renderer (runtime-string.js, happy-dom for a page it cannot do) instead of Stencil's hydrate app; `'auto'` picks it for a path or URL with a `string/<entry>` build next to it. Islands need `'stencil'` (docs/runtime.md, "Express")
  * @param [config.engine] a `(path, locals, callback)` engine (`ejs.renderFile`, a consolidate engine, ...); omitted, views are plain HTML
  * @param [config.renderOptions] `renderToString` options for every render; a view overrides them through the `stencil` local
  * @param [config.onDiagnostic] called once per unique warning (default: `console.warn`)
@@ -319,7 +315,7 @@ const createPool = ({ href, size, maxQueue, timeout, compileCache, warm, times }
  * @param [config.renderTimeout] ms a pooled render may take (default 30000, 0 = no limit); past it the worker is replaced and the render fails with `ESTENCIL_TIMEOUT`
  * @returns an Express engine: `app.engine('ext', stencilEngine({ ... }))`, with `ready` (a promise: the app is loaded and warmed up; resolves at once without `warmup` or a pool; rejects when the app cannot load or a warm-up render fails, the engine stays usable after a failed warm-up) and `close()` (stops the workers)
  */
-export const stencilEngine = ({ hydrate, engine, renderOptions = {}, onDiagnostic, workers = 0, maxQueue = 100, renderTimeout = 30_000, compileCache = true, warmup = false, renderCache = false, islands = false, shadowStyleLinks, earlyHints = false } = {}) => {
+export const stencilEngine = ({ hydrate, engine, renderOptions = {}, onDiagnostic, workers = 0, maxQueue = 100, renderTimeout = 30_000, compileCache = true, warmup = false, renderCache = false, islands = false, shadowStyleLinks, earlyHints = false, runtime: runtimeOption = 'auto' } = {}) => {
   if (hydrate == null) throw new TypeError('stencilEngine: `hydrate` is required');
   const size = workers === 'auto' ? Math.max(1, availableParallelism() - 1) : workers;
   if (!Number.isInteger(size) || size < 0) throw new TypeError("stencilEngine: `workers` must be a non-negative integer or 'auto'");
@@ -331,6 +327,9 @@ export const stencilEngine = ({ hydrate, engine, renderOptions = {}, onDiagnosti
   if (!(renderCache === false || renderCache === true || (renderCache && typeof renderCache === 'object'))) throw new TypeError('stencilEngine: `renderCache` must be true, false or { max, maxBytes, ttl }');
   if (typeof earlyHints !== 'boolean') throw new TypeError('stencilEngine: `earlyHints` must be true or false');
   const islandsConfig = normalizeIslands(islands);
+  // Which runtime built the app: Stencil's hydrate app (mock-doc) or the stencilrs runtime's string renderer (express-string.js).
+  const runtime = resolveRuntime(hydrate, runtimeOption);
+  if (runtime === 'stencilrs' && islandsConfig) throw new TypeError("stencilEngine: `islands` needs a hydrate app of Stencil's runtime: islands render as fragments with their own hydration id ranges (`idBase`), which the stencilrs runtime's string renderer does not number. Use `runtime: 'stencil'`, or leave `islands` out");
   // Opt-in (docs/shadow-style-links.md): the per-root <style> of a declarative shadow DOM page becomes a <link> to a shared file in `engine.shadowStyles`.
   const links = normalizeShadowStyles(shadowStyleLinks);
   const shadowStyles = links?.store ?? null;
@@ -355,7 +354,7 @@ export const stencilEngine = ({ hydrate, engine, renderOptions = {}, onDiagnosti
   const fill = (path, locals) =>
     new Promise((ok, fail) => engine(path, locals, (err, html) => (err ? fail(err) : ok(String(html)))));
 
-  const load = () => (renderer ??= loadHydrate(hydrate).catch((e) => ((renderer = undefined), Promise.reject(e))));
+  const load = () => (renderer ??= loadHydrate(hydrate, runtime).catch((e) => ((renderer = undefined), Promise.reject(e))));
 
   // The warm-up renders, resolved on this thread (the views and the inner engine are here): a worker gets them as messages.
   function resolveWarmup() {
@@ -374,7 +373,7 @@ export const stencilEngine = ({ hydrate, engine, renderOptions = {}, onDiagnosti
     // A module object, a function or a promise cannot be sent to another thread: the worker imports the app itself.
     const href = hydrateHref(hydrate);
     if (!href) throw new TypeError('stencilEngine: with `workers`, `hydrate` must be a path or URL to the hydrate app (a module object cannot cross to a worker thread)');
-    pool = createPool({ href, size, maxQueue, timeout: renderTimeout, compileCache, warm: warming ? (warmItems = resolveWarmup()) : null, times: warmTimes });
+    pool = createPool({ href, runtime, size, maxQueue, timeout: renderTimeout, compileCache, warm: warming ? (warmItems = resolveWarmup()) : null, times: warmTimes });
     warmItems?.catch(() => {}); // the threads report it through `ready`, once they ask for it
   }
 
