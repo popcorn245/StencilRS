@@ -297,8 +297,10 @@ falls back when it uses:
 
 - slots of light-DOM (`encapsulation: 'none'`) components, scoped slots, or light children of a component in the page
   (relocation of nodes is not modelled);
-- an async or promise-returning lifecycle hook, signals, an `h()` vnode (non-template render), a `<table>`, `<select>`
-  or `<textarea>` in a template (the HTML parser restructures them), or markup the parser would change (a `<div>` in a
+- an async or promise-returning lifecycle hook, signals, an `h()` vnode (non-template render), a `<table>` in a
+  template that the parser would restructure (a row outside a `<tbody>`/`<thead>`/`<tfoot>`, text or another element in a
+  table or row, a part in a row that yields text; a table already in the parser's shape renders), a page's own `<table>`,
+  `<select>` or `<textarea>` in a template (the HTML parser restructures them), or markup the parser would change (a `<div>` in a
   `<p>`, an entity without a semicolon or an unknown one, a style value the DOM rewrites);
 - state changed after the first render (in `componentDidLoad`, a timer, a continuation), a timer or microtask started
   in a render, `writeTask`/`readTask`;

@@ -514,6 +514,62 @@ export class XVnode {
   'x-table': `import { Component, h } from '@stencil/core';
 @Component({ tag: 'x-table', encapsulation: { type: 'scoped' } })
 export class XTable { render() { return <table><tr><td>1</td></tr></table>; } }`,
+  'x-tablesimple': `import { Component, h } from '@stencil/core';
+@Component({ tag: 'x-tablesimple', styles: ':host{display:block}', encapsulation: { type: 'shadow' } })
+export class XTableSimple { render() { return <table><tbody><tr><td>1</td></tr></tbody></table>; } }`,
+  'x-tablefull': `import { Component, Prop, h } from '@stencil/core';
+@Component({ tag: 'x-tablefull', encapsulation: { type: 'scoped' } })
+export class XTableFull {
+  @Prop() v: string = 'a<b';
+  render() {
+    return <div><table class="data" aria-label={this.v}><caption>Cap</caption><colgroup><col span="2" /><col class="c" /></colgroup><thead><tr><th scope="col">A</th><th>{this.v}</th></tr></thead><tbody><tr><td>1</td><td class={this.v}>{this.v}</td></tr><tr><td><table><tbody><tr><td>n</td></tr></tbody></table></td><td><x-leaf a="z" b="y"></x-leaf></td></tr></tbody><tfoot><tr><td colspan="2">end</td></tr></tfoot></table><p>after</p></div>;
+  }
+}`,
+  'x-tablerows': `import { Component, Prop, h } from '@stencil/core';
+@Component({ tag: 'x-tablerows', styles: 'td{color:red}', encapsulation: { type: 'shadow' } })
+export class XTableRows {
+  @Prop() n: number = 3;
+  render() {
+    const rows = Array.from({ length: this.n }, (_, i) => i);
+    return <table><thead><tr><th>#</th><th>sq</th></tr></thead><tbody>{rows.map((i) => <tr key={i}><td>{i}</td><td class={i % 2 ? 'odd' : 'even'}>{i * i}</td></tr>)}</tbody></table>;
+  }
+}`,
+  'x-tableempty': `import { Component, Prop, h } from '@stencil/core';
+@Component({ tag: 'x-tableempty', encapsulation: { type: 'scoped' } })
+export class XTableEmpty {
+  @Prop() on: boolean = false;
+  render() { return <table><tbody>{this.on && <tr><td>x</td></tr>}{null}</tbody></table>; }
+}`,
+  'x-tablenotbody': `import { Component, h } from '@stencil/core';
+@Component({ tag: 'x-tablenotbody', encapsulation: { type: 'scoped' } })
+export class XTableNoTbody { render() { return <table><thead><tr><th>a</th></tr></thead><tr><td>1</td></tr></table>; } }`,
+  'x-tabletext': `import { Component, h } from '@stencil/core';
+@Component({ tag: 'x-tabletext', encapsulation: { type: 'scoped' } })
+export class XTableText { render() { return <table><tbody><tr><td>1</td></tr>stray</tbody></table>; } }`,
+  'x-tablediv': `import { Component, h } from '@stencil/core';
+@Component({ tag: 'x-tablediv', encapsulation: { type: 'scoped' } })
+export class XTableDiv { render() { return <table><div>a</div><tbody><tr><td>1</td></tr></tbody></table>; } }`,
+  'x-tablecomp': `import { Component, h } from '@stencil/core';
+@Component({ tag: 'x-tablecomp', encapsulation: { type: 'scoped' } })
+export class XTableComp { render() { return <table><tbody><tr><x-leaf a="1" b="2"></x-leaf></tr></tbody></table>; } }`,
+  'x-tabletextpart': `import { Component, Prop, h } from '@stencil/core';
+@Component({ tag: 'x-tabletextpart', encapsulation: { type: 'scoped' } })
+export class XTableTextPart {
+  @Prop() v: string = 'x';
+  render() { return <table><tbody><tr>{this.v}</tr></tbody></table>; }
+}`,
+  'x-tablebadlist': `import { Component, h } from '@stencil/core';
+@Component({ tag: 'x-tablebadlist', encapsulation: { type: 'scoped' } })
+export class XTableBadList { render() { return <table><tbody>{['a', 'b'].map((r) => <div>{r}</div>)}</tbody></table>; } }`,
+  'x-tablecells': `import { Component, h } from '@stencil/core';
+@Component({ tag: 'x-tablecells', encapsulation: { type: 'scoped' } })
+export class XTableCells { render() { return <table><tbody><tr>{['a', 'b'].map((r) => <td>{r}</td>)}</tr></tbody></table>; } }`,
+  'x-tablerowsindiv': `import { Component, h } from '@stencil/core';
+@Component({ tag: 'x-tablerowsindiv', encapsulation: { type: 'scoped' } })
+export class XTableRowsInDiv { render() { return <div>{['a', 'b'].map((r) => <tr><td>{r}</td></tr>)}</div>; } }`,
+  'x-tablerowroot': `import { Component, h } from '@stencil/core';
+@Component({ tag: 'x-tablerowroot', encapsulation: { type: 'scoped' } })
+export class XTableRowRoot { render() { return <tr><td>1</td></tr>; } }`,
   'x-select': `import { Component, h } from '@stencil/core';
 @Component({ tag: 'x-select', encapsulation: { type: 'scoped' } })
 export class XSelect { render() { return <select><option value="1">1</option></select>; } }`,
@@ -650,6 +706,19 @@ export const PAGES = [
   ['FALLBACK a signal in a part', '<ssr-live></ssr-live>', undefined, 'signal'],
   ['FALLBACK a dynamic tag (vnode)', '<x-vnode></x-vnode>', undefined, 'tag'],
   ['FALLBACK a table in a template', '<x-table></x-table>', undefined, 'table'],
+  ['a table with an explicit tbody, in a shadow root', '<x-tablesimple></x-tablesimple>'],
+  ['a table with caption, colgroup, thead, tbody, tfoot, nested table, parts', '<x-tablefull></x-tablefull><x-tablefull v="q"></x-tablefull>'],
+  ['a list of rows in a tbody', '<x-tablerows></x-tablerows><x-tablerows n="0"></x-tablerows><x-tablerows n="5"></x-tablerows>'],
+  ['a tbody whose part is empty or a row', '<x-tableempty></x-tableempty><x-tableempty on></x-tableempty>'],
+  ['FALLBACK a table without tbody (rows in the table)', '<x-tablenotbody></x-tablenotbody>', undefined, '<tr> in <table>'],
+  ['FALLBACK text in a table', '<x-tabletext></x-tabletext>', undefined, 'text in a table'],
+  ['FALLBACK a div in a table', '<x-tablediv></x-tablediv>', undefined, '<div> in <table>'],
+  ['FALLBACK a component in a row', '<x-tablecomp></x-tablecomp>', undefined, '<x-leaf> in <tr>'],
+  ['FALLBACK a text part in a row', '<x-tabletextpart></x-tabletextpart>', undefined, 'text in a table'],
+  ['FALLBACK a list of divs in a tbody', '<x-tablebadlist></x-tablebadlist>', undefined, 'outside the parent'],
+  ['a list of cells in a row', '<x-tablecells></x-tablecells>'],
+  ['FALLBACK rows in a div', '<x-tablerowsindiv></x-tablerowsindiv>', undefined, 'outside the parent'],
+  ['FALLBACK a row as the root of a template', '<x-tablerowroot></x-tablerowroot>', undefined, 'outside the parent'],
   ['FALLBACK a select in a template', '<x-select></x-select>', undefined, 'select'],
   ['FALLBACK a textarea in a template', '<x-textarea></x-textarea>', undefined, 'textarea'],
   ['FALLBACK <div> inside <p>', '<x-pnest></x-pnest>', undefined, '<p>'],

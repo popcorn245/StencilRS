@@ -13,7 +13,7 @@
 // the happy-dom renderer's, so anything it cannot reproduce exactly is a fallback:
 //   - a `<slot>` outside shadow DOM (slot relocation), light children inside a light-DOM component,
 //   - an async hook, a timer or microtask started by a hook, state or props changed after the first render,
-//   - signals, `h()` vnodes, dynamic tags, `<table>`, `<select>`, `<textarea>`, `<template>`, `<math>`, and
+//   - signals, `h()` vnodes, dynamic tags, a `<table>` the parser would restructure (see `tableShape`), `<select>`, `<textarea>`, `<template>`, `<math>`, and
 //     elements and properties whose DOM behaviour is not reproduced (`runtime-string-dom.js` lists the DOM),
 //   - a hook that touches the DOM, however it does so: while a page renders, every DOM global (`window`,
 //     `document`, `HTMLElement`, ...) is an accessor that falls back, and so is any element member read from a
@@ -323,6 +323,33 @@ const esc = (s, attr) => {
   s = s.replace(/&/g, '&amp;');
   return attr ? s.replace(/"/g, '&quot;') : s.replace(/</g, '&lt;').replace(/>/g, '&gt;');
 };
+// Tables. The HTML parser keeps a table as written only when it is already in the shape it would build itself; a
+// template in that shape is the plain case, any other (a row outside a section, text or another element in a table, a
+// cell outside a row) is restructured or foster-parented, and falls back. `tableShape` is the check on a start tag; a
+// part inside a section or a row is checked when its value is built (`hc`, `tt`, `build`). The parts of a template
+// with a row, cell or section at its top level (an item of a list in a `<tbody>`) are checked against where it goes.
+const TABLE_TAGS = new Set('table caption colgroup col thead tbody tfoot tr td th'.split(' '));
+const TABLE_STRUCT = new Set('table colgroup thead tbody tfoot tr'.split(' '));
+// The parent a top-level table tag needs, as the context name of its hole: 'table', 'colgroup', 'tbody' (any section), 'tr'.
+const TABLE_NEEDS = { caption: 'table', colgroup: 'table', thead: 'table', tbody: 'table', tfoot: 'table', col: 'colgroup', tr: 'tbody', td: 'tr', th: 'tr' };
+// The context a hole in `tag` has: what a value built there must be (see `build`).
+const HOLE_CTX = { thead: 'tbody', tbody: 'tbody', tfoot: 'tbody', tr: 'tr' };
+const isBlank = (nodes) => nodes.every((k) => k.t === 'c' || (k.t === 't' && k.data.trim() === ''));
+/** Checks that an element `tag` opened in `parent` (a stack entry, `{ kids }` at the top) keeps its place in the parser. */
+const tableShape = (tag, parent) => {
+  const pt = parent.tag;
+  if (TABLE_TAGS.has(tag)) {
+    let ok;
+    if (tag === 'table') ok = !TABLE_STRUCT.has(pt);
+    else if (tag === 'caption') ok = pt === undefined || (pt === 'table' && parent.kids.every((k) => k.t !== 'e'));
+    else if (tag === 'colgroup') ok = pt === undefined || (pt === 'table' && parent.kids.every((k) => k.t !== 'e' || k.tag === 'caption' || k.tag === 'colgroup'));
+    else if (tag === 'col') ok = pt === undefined || pt === 'colgroup';
+    else if (tag === 'tr') ok = pt === undefined || pt === 'thead' || pt === 'tbody' || pt === 'tfoot';
+    else if (tag === 'td' || tag === 'th') ok = pt === undefined || pt === 'tr';
+    else ok = pt === undefined || pt === 'table'; // thead, tbody, tfoot
+    if (!ok) fallback(`<${tag}> in ${pt === undefined ? 'the page' : `<${pt}>`} (the parser restructures it)`);
+  } else if (TABLE_STRUCT.has(pt)) fallback(`<${tag}> in <${pt}> (the parser moves it out of the table)`);
+};
 const attrStr = (attrs) => {
   let s = '';
   for (const [n, v] of attrs) s += v === '' ? ` ${n}` : ` ${n}="${escAttr(v)}"`;
@@ -330,7 +357,7 @@ const attrStr = (attrs) => {
 };
 
 /** html -> tree of { t: 'e' | 't' | 'c', ... }. The compiler's output is well formed; whatever is not is a fallback. */
-const parse = (html) => {
+const parse = (html, tables = false) => {
   const root = [];
   const stack = [{ kids: root }];
   const top = () => stack[stack.length - 1];
@@ -343,12 +370,16 @@ const parse = (html) => {
       let j = html.indexOf('<', i);
       if (j < 0) j = n;
       const raw = html.slice(i, j);
+      if (TABLE_STRUCT.has(top().tag) && raw.trim() !== '') fallback('text in a table (the parser moves it out)');
       top().kids.push({ t: 't', data: decode(raw) });
       i = j;
     } else if (html.startsWith('<!--', i)) {
       const j = html.indexOf('-->', i + 4);
       if (j < 0) fallback('an unclosed comment');
-      top().kids.push({ t: 'c', data: html.slice(i + 4, j) });
+      const data = html.slice(i + 4, j);
+      const par = top().tag;
+      if (data === 'rs' && (par === 'table' || par === 'colgroup')) fallback(`a part directly in <${par}>`);
+      top().kids.push({ t: 'c', data, par: HOLE_CTX[par] });
       i = j + 3;
     } else if (html.charCodeAt(i + 1) === 47) {
       const j = html.indexOf('>', i);
@@ -406,9 +437,12 @@ const parse = (html) => {
         else attrs.push([aname, decode(value)]);
       }
       const inSvg = svg > 0 || tag === 'svg';
+      if (tables && tag === 'svg' && !svg && TABLE_STRUCT.has(top().tag)) tableShape(tag, top());
       if (inSvg) {
         if (tag === 'foreignObject' || tag === 'title' || tag === 'desc' || tag === 'script' || tag === 'style') fallback(`<${tag}> in svg`);
-      } else if (!PLAIN.has(tag) && !tag.includes('-') && tag !== 'svg') fallback(`<${tag}> in a template`);
+      } else if (tables && TABLE_TAGS.has(tag)) tableShape(tag, top());
+      else if (!PLAIN.has(tag) && !tag.includes('-') && tag !== 'svg') fallback(`<${tag}> in a template`);
+      else if (tables && TABLE_STRUCT.has(top().tag)) tableShape(tag, top());
       if (!inSvg && stack.some((e) => e.tag === 'p') && CLOSES_P.has(tag)) fallback(`<${tag}> inside <p>`);
       if (!inSvg && tag === 'a' && stack.some((e) => e.tag === 'a')) fallback('<a> inside <a>');
       if (!inSvg && stack.some((e) => e.tag === 'button') && tag === 'button') fallback('<button> inside <button>');
@@ -438,7 +472,13 @@ const OPEN = 1, PART = 2, MARK = 3, TEXT = 4, CTXIN = 5, CTXOUT = 6;
 const compile = (tmpl, page) => {
   for (const [, type] of tmpl.parts) if (type === 7) fallback('<slot> outside shadow DOM (slot relocation)');
   // A template made of svg's children is parsed inside an <svg>, as the runtime does.
-  const tree = tmpl.svg ? parse(`<svg>${tmpl.html}</svg>`)[0].kids : parse(tmpl.html);
+  const tree = tmpl.svg ? parse(`<svg>${tmpl.html}</svg>`)[0].kids : parse(tmpl.html, !page);
+  // A table row, cell or section at the top level of a template needs a parent to match (`TABLE_NEEDS`); nothing else may be there.
+  let tt = '';
+  for (const nd of tree) if (nd.t === 'e' && !nd.svg && TABLE_NEEDS[nd.tag]) tt = tt || TABLE_NEEDS[nd.tag];
+  if (tt && !tree.every((nd) => nd.t === 'e' && TABLE_NEEDS[nd.tag] === tt)) fallback('a template mixing table rows or cells with other nodes');
+  const hc = []; // marked index -> the context of the hole
+
   // Marked nodes in document order (elements and comments, as the runtime's TreeWalker 129).
   let M = 0;
   const number = (nodes) => {
@@ -446,7 +486,10 @@ const compile = (tmpl, page) => {
       if (nd.t === 'e') {
         if (nd.rs) nd.m = M++;
         number(nd.kids);
-      } else if (nd.t === 'c' && nd.data === 'rs') nd.m = M++;
+      } else if (nd.t === 'c' && nd.data === 'rs') {
+        nd.m = M++;
+        if (nd.par) hc[nd.m] = nd.par;
+      }
     }
   };
   number(tree);
@@ -534,6 +577,8 @@ const compile = (tmpl, page) => {
   return {
     cH,
     c0,
+    tt,
+    hc,
     tops,
     // A template with no component and no attribute part writes the same text around its values every time (see `emitSimple`).
     simple: cmps.length === 0 && tmpl.parts.length <= 24 && tmpl.parts.every(([, type]) => type === 0 || type === 2 || type === 5),
@@ -808,9 +853,10 @@ const rescope = (tmpl, H) => {
   });
 };
 
-const build = (tmpl, vals, H, offset) => {
+const build = (tmpl, vals, H, offset, ctx = '') => {
   tmpl = rescope(tmpl, H);
   const s = tmpl.s !== null && tmpl.s.fb === undefined ? tmpl.s : compiled(tmpl, false);
+  if (s.tt !== ctx) fallback('a table row, cell or section outside the parent it needs, or something else where it goes');
   const parts = tmpl.parts;
   const base = H ? H.__seq : 0;
   const f = new Frame(s, H, base);
@@ -848,13 +894,14 @@ const build = (tmpl, vals, H, offset) => {
           f.ph[i] = '';
           f.pc[i] = 0;
         } else if (typeof v !== 'object') {
+          if (s.hc[m]) fallback('text in a table row or section');
           // A text. With a host it takes a claim, which `pc` holds above the count (1 or 2): `claim * 4 + count`.
           const str = typeof v === 'number' ? String(v) : escText(String(v));
           const c = str === '' ? 1 : 2;
           f.ph[i] = str;
           f.pc[i] = H ? (H.__seq++ << 2) | c : c;
         } else {
-          f.ph[i] = buildValue(v, H);
+          f.ph[i] = buildValue(v, H, false, s.hc[m]);
           f.pc[i] = CNT;
         }
         break;
@@ -913,7 +960,7 @@ const build = (tmpl, vals, H, offset) => {
 };
 
 /** What `NodePart.set` makes of a value: text (a string, already written), a template, or a list. */
-const buildValue = (v, H, conn = false) => {
+const buildValue = (v, H, conn = false, ctx = '') => {
   if (v == null || v === false || v === true) {
     CNT = 0;
     return '';
@@ -921,12 +968,13 @@ const buildValue = (v, H, conn = false) => {
   if (typeof v === 'object') {
     if (v.$h === 1) fallback('an h() vnode');
     if (v.$t !== undefined) {
-      const f = build(v.$t, v.v, H, 0);
+      const f = build(v.$t, v.v, H, 0, ctx);
       CNT = f.cnt;
       return f;
     }
-    if (Array.isArray(v)) return buildList(v, H, conn);
+    if (Array.isArray(v)) return buildList(v, H, conn, ctx);
   }
+  if (ctx) fallback('text in a table row or section');
   const s = escText(String(v));
   // text: its own claim, and a `<!--^t<n>-->` mark before it
   const n = H ? H.__seq++ : 0;
@@ -943,7 +991,7 @@ class Text {
 }
 
 /** `setList` on a first render: every entry claims a start text and a marker, then entries are built last to first. */
-const buildList = (items, H, conn) => {
+const buildList = (items, H, conn, ctx = '') => {
   const len = items.length;
   const list = new List(H);
   if (!len) {
@@ -965,7 +1013,7 @@ const buildList = (items, H, conn) => {
   if (lists) list.pieces = new Array(len);
   let total = 0;
   for (let i = len - 1; i >= 0; i--) {
-    const piece = buildValue(items[i], H, conn);
+    const piece = buildValue(items[i], H, conn, ctx);
     if (lists) {
       list.pieces[i] = piece;
       if (i > 0 && piece instanceof Frame) piece.el = list;
