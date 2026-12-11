@@ -112,8 +112,19 @@ graph throws the shells away and reloads the browser. The dev entry is `/src/ent
 
 ## Numbers (`examples/pages`, `node bench/bench.mjs`)
 
-A product page with 12 reviews: `@Page` (shell from disk, stock and delivery streamed) against the same page rendered whole by the string renderer per request, in the same Express process, interleaved
-rounds, medians (see the PR for the table). The page's size with the lean ids against `'lists'` is measured by the same script.
+A product page (12 reviews, a stock badge, a delivery estimate): `@Page` (shell from disk, holes streamed) against the same page rendered whole by the string renderer per request, in one Express process,
+6 interleaved rounds of 3 s, 32 connections, medians, on the container this was written in (one machine, no isolation; read it as a ratio, not as absolute numbers):
+
+| scenario | route | req/s | TTFB p50 | TTFB p99 |
+|---|---|---|---|---|
+| cpu (loaders answer at once) | whole page | 5608 | 5.08 ms | 12.7 ms |
+| | `@Page` | 5905 | 4.86 ms | 11.5 ms |
+| io (stock 20 ms, delivery 60 ms) | whole page | 517 | 61.9 ms | 73.5 ms |
+| | `@Page` | 523 | 0.64 ms | 7.1 ms |
+
+With nothing to wait for the two are within noise (+5 % req/s); the gain is when data is slow: the first byte no longer waits for it (about 97x lower TTFB), and total time is the same as the
+slowest loader. The page is 10.9 KB with the hole markup against 9.6 KB whole (comments, the state appendix, the swap script). Ids: on this page `compactIds: true` is 1259 B gzip against 1329 B for `'lists'`
+(5.6 % smaller); the penalty is page dependent, and the dense benchmark page of the first draft measured +45 %.
 
 ## Limits
 
