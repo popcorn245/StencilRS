@@ -1,0 +1,21 @@
+[package]
+name = "stencilrs_native"
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+[dependencies]
+stencilrs_transform = { path = "../../crates/stencilrs_transform", optional = true }
+taffy = "0.9"
+rquickjs = { version = "0.10", features = ["loader"] }
+jni = { version = "0.21", optional = true }
+
+[features]
+default = ["compile"]
+compile = ["dep:stencilrs_transform"]
+# The JNI entry points for native/android (build with `--no-default-features --features android`).
+android = ["dep:jni"]
