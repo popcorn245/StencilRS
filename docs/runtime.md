@@ -301,7 +301,7 @@ falls back when it uses:
   template that the parser would restructure (a row outside a `<tbody>`/`<thead>`/`<tfoot>`, text or another element in a
   table or row, a part in a row that yields text; a table already in the parser's shape renders),
   `<select>` or `<textarea>` in a template (the HTML parser restructures them), or markup the parser would change (a `<div>` in a
-  `<p>`, an entity without a semicolon or an unknown one, a style value the DOM rewrites: a value that is
+  `<p>`, an unknown entity or a semicolon-less one the string renderer cannot prove (`&copy 2020`, `&amp chips`, `&#38` and a bare `&b=2` are fine; `&foo`, `&page=2`, `&ampx` fall back), a style value the DOM rewrites: a value that is
   exactly `var(--name)` (and a one-token custom property) is written as is, but `var()` with a fallback, inside a longer
   value, `!important`, or next to another declaration of its shorthand family still falls back);
 - state changed after the first render (in `componentDidLoad`, a timer, a continuation), a timer or microtask started
