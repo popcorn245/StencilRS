@@ -14,7 +14,9 @@
 // the same in a `<!--^...-->` comment (see `parseMark`).
 // The client's first render looks the claimed nodes up and keeps them (hydration in place).
 //
-// One window per renderer, renders one at a time: the runtime keeps per-document state.
+// One window per process, shared by every happy-dom renderer, and renders one at a time: the runtime keeps per-document
+// state, and a component module is evaluated once per process, so it defines its tags in the first window it finds.
+// A second window would never see them (its pages would come out unrendered).
 
 import { pathToFileURL } from 'node:url';
 import { resolve } from 'node:path';
@@ -113,23 +115,39 @@ const warnDefined = (html) => {
   }
 };
 
+// The process's one happy-dom window, and the queue that gives each load and render of it the window to itself.
+let sharedWindow = null;
+let sharedQueue = Promise.resolve();
+const exclusive = (fn) => {
+  const run = sharedQueue.then(fn);
+  sharedQueue = run.catch(() => {});
+  return run;
+};
+
 async function createDomRenderer(load, { url = 'http://localhost/', settleRounds = 20, resumable = true, lazyDefine, compactIds = 'auto', hydrateChunk } = {}, isolate) {
   lazyDefine = lazyMode(lazyDefine);
-  const { Window } = await import('happy-dom');
-  // Script evaluation stays explicitly off (happy-dom's default today; pinned so a default change cannot enable it).
-  const window = new Window({ url, settings: { enableJavaScriptEvaluation: false } });
-  const uninstallLoad = installGlobals(window);
-  globalThis.__RS_SERVER__ = true;
-  try {
-    await load({ renderer: 'dom' });
-  } finally {
-    if (isolate) uninstallLoad();
-  }
+  const window = await exclusive(async () => {
+    if (!sharedWindow) {
+      const { Window } = await import('happy-dom');
+      // Script evaluation stays explicitly off (happy-dom's default today; pinned so a default change cannot enable it).
+      sharedWindow = new Window({ url, settings: { enableJavaScriptEvaluation: false } });
+    }
+    const w = sharedWindow;
+    w.happyDOM.setURL(url);
+    const uninstallLoad = installGlobals(w);
+    globalThis.__RS_SERVER__ = true;
+    try {
+      await load({ renderer: 'dom' });
+    } finally {
+      if (isolate) uninstallLoad();
+    }
+    return w;
+  });
 
   const document = window.document;
-  let queue = Promise.resolve();
   const renderPage = async (html, { resumable: resume = resumable, lazyDefine: ld = lazyDefine, compactIds: cid = compactIds, nonce, hydrateChunk: chunk = hydrateChunk } = {}) => {
     ld = lazyMode(ld);
+    window.happyDOM.setURL(url);
     cid = resolveCompactIds(cid, html);
     const nonceText = nonceAttr(nonce);
     // Fresh state per request: no styles or components left from the last one.
@@ -203,7 +221,7 @@ async function createDomRenderer(load, { url = 'http://localhost/', settleRounds
       uninstall();
     }
   };
-  return (html, opts) => (queue = queue.then(() => render(html, opts), () => render(html, opts)));
+  return (html, opts) => exclusive(() => render(html, opts));
 }
 
 /**
