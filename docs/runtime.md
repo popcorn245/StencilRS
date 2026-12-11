@@ -295,15 +295,30 @@ it like the DOM renderer's (same nodes kept, clicks work, resumable or not).
 `onFallback(reason, html)` is called, `render.fallbacks` counts them and `render.lastFallback` says why. The page
 falls back when it uses:
 
-- slots of light-DOM (`encapsulation: 'none'`) components, scoped slots, or light children of a component in the page
-  (relocation of nodes is not modelled);
-- an async or promise-returning lifecycle hook, signals, an `h()` vnode (non-template render), a `<table>`, `<select>`
-  or `<textarea>` in a template (the HTML parser restructures them), or markup the parser would change (a `<div>` in a
-  `<p>`, an entity without a semicolon or an unknown one, a style value the DOM rewrites);
+- slot relocation beyond the usual case: a light-DOM (scoped or `'none'`) component renders on the string path when it
+  has one default `<slot />` (no fallback content) right in its render, and the light children it is given are text or
+  plain elements (`<x-btn>Save</x-btn>`). Named or several slots, a conditional slot, a slot at the top of the template,
+  light children that are components, comments, parts or have a `slot` attribute, and light children of a component
+  that renders no slot for them, fall back;
+- an async or promise-returning lifecycle hook, signals, an `h()` vnode that is not a plain element (an event handler,
+  a ref, an object or DOM-property prop, a custom element, void, `<table>`, `<foreignObject>` or html tag in svg, or a
+  template as a child; a static tag with plain attributes and text or vnode children is supported), a `<table>` in a
+  template that the parser would restructure (a row outside a `<tbody>`/`<thead>`/`<tfoot>`, text or another element in a
+  table or row, a part in a row that yields text; a table already in the parser's shape renders),
+  `<select>` or `<textarea>` in a template (the HTML parser restructures them), or markup the parser would change (a `<div>` in a
+  `<p>`, an unknown entity or a semicolon-less one the string renderer cannot prove (`&copy 2020`, `&amp chips`, `&#38` and a bare `&b=2` are fine; `&foo`, `&page=2`, `&ampx` fall back), a style value the DOM rewrites: a value that is
+  exactly `var(--name)` (and a one-token custom property) is written as is, but `var()` with a fallback, inside a longer
+  value, `!important`, or next to another declaration of its shorthand family still falls back);
 - state changed after the first render (in `componentDidLoad`, a timer, a continuation), a timer or microtask started
   in a render, `writeTask`/`readTask`;
 - any hook or render that touches a DOM global (`document`, `window`, `typeof window`, `HTMLElement`...), a ref
-  element's members, or an event with listeners other than the emitter's own.
+  element's members, or an event with listeners other than the emitter's own. One thing of the host element is
+  answered: a shadow component's light children, read with `this.el.querySelector` / `querySelectorAll` / `children`
+  / `hasAttribute` / `getAttribute` (the "show a wrapper only if a named slot is filled" pattern). The selectors are
+  `simpleSelectors`' (a tag, `[attr]`, `[attr="v"]`, `:not([attr])`, comma lists) plus `.class` and `#id`; the result
+  may be tested, counted, and asked `hasAttribute` / `getAttribute` / `tagName` / `querySelector` / `children`. It falls
+  back for any other selector, any other member of a result, light children that have parts, svg or a component, a
+  light-DOM component, the host's `class`, and a query made before the host's light children are known.
 
 Refs and spreads on elements, svg templates, lists, `<Host>`, reflected props and light components without children
 are supported.
