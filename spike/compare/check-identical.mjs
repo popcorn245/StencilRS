@@ -13,7 +13,7 @@ import { PAGES, writeBundle } from '../../test/string-fixtures.mjs';
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const ref = process.argv[2] ?? 'github/next';
 const dir = mkdtempSync(join(tmpdir(), 'rs-base-'));
-for (const f of ['runtime-string.js', 'nonce.js', 'compact-ids.js', 'runtime-string-dom.js']) writeFileSync(join(dir, f), execFileSync('git', ['show', `${ref}:${f}`], { cwd: root, maxBuffer: 1 << 26 }));
+for (const f of ['runtime-string.js', 'nonce.js', 'compact-ids.js', 'runtime-string-dom.js', 'hydrate-chunk.js']) writeFileSync(join(dir, f), execFileSync('git', ['show', `${ref}:${f}`], { cwd: root, maxBuffer: 1 << 26 }));
 const baseUrl = pathToFileURL(join(dir, 'runtime-string.js')).href;
 const thisUrl = pathToFileURL(join(root, 'runtime-string.js')).href;
 const benchEntry = join(root, 'examples/starter/bench/dist-load-stencilrs-server/string/entry-server.js');

@@ -1226,7 +1226,16 @@ const build = (tmpl, vals, H, offset, ctx = '') => {
       case 1:
         if (v !== undefined) {
           // A member of a component is set through its setter, and leaves no attribute change.
-          if (inst !== undefined && name in inst.constructor.__meta.members) {
+          const meta = inst !== undefined ? inst.constructor.__meta : undefined;
+          const x = meta !== undefined ? meta.slotOf[name] : undefined;
+          const mem = x !== undefined ? meta.members[name] : undefined;
+          if (mem !== undefined && (inst.__f & CONNECTED_ONCE) === 0) {
+            // A member before the first connect: its setter only stores the parsed value, which is done here without the accessor.
+            if (H !== null && v !== null && (typeof v === 'object' || typeof v === 'function')) H.__live++;
+            const flags = mem[0];
+            const val = v === null && typeof inst.__v[x] === 'string' ? '' : v;
+            inst.__v[x] = flags & PROP ? parseProp(val, flags) : val;
+          } else if (inst !== undefined && name in inst.constructor.__meta.members) {
             if (H !== null && v !== null && (typeof v === 'object' || typeof v === 'function')) H.__live++;
             const cur = inst[name];
             inst[name] = v === null && typeof cur === 'string' ? '' : v;
@@ -1907,7 +1916,13 @@ const renderComponent = (host) => {
       RENDERING = host;
       let out;
       try {
-        if (host.render instanceof AsyncFunction) fallback('an async render');
+        // Whether `render` is async: asked once per function (it is the class's, the same for every instance).
+        const rf = host.render;
+        if (rf !== meta.$rf) {
+          meta.$rf = rf;
+          meta.$ra = rf instanceof AsyncFunction;
+        }
+        if (meta.$ra) fallback('an async render');
         try {
           out = host.render();
         } catch (e) {
@@ -1963,7 +1978,7 @@ const renderComponent = (host) => {
   let inner = content;
   if (content.length === 1 && typeof content[0] === 'string') {
     inner = content[0];
-    content.length = 0;
+    content.pop();
     POOL.push(content);
   }
   if (shadow) {
@@ -2312,6 +2327,9 @@ const number = (w, page, resume, ld, cid, nonce = '', preload = '', o = null) =>
   const OUT = [page.root.styles.join('')];
   let next = 0;
   let stateless = 0;
+  let lastTag = null;
+  let lastType = null;
+  let lastNow = false;
   // Walks the pieces in document order; a marker's slot in OUT becomes what it stands for.
   const walk = (list) => {
     for (let n = 0; n < list.length; n++) {
@@ -2335,9 +2353,22 @@ const number = (w, page, resume, ld, cid, nonce = '', preload = '', o = null) =>
           let now = false;
           if (state) {
             const entry = stateEntry(host);
-            for (const type of host.__evs || []) {
-              if (DELEGATED.has(type)) types.add(type);
-              else if (ELEMENT_ON.has(`on${type}`)) now = true;
+            const evs = host.__evs;
+            if (evs !== null) {
+              for (let e = 0; e < evs.length; e++) {
+                const type = evs[e];
+                // The events of the host before this one, as they were seen: the same answer.
+                if (type === lastType) {
+                  if (lastNow) now = true;
+                  continue;
+                }
+                lastType = type;
+                if (DELEGATED.has(type)) {
+                  types.add(type);
+                  lastNow = false;
+                } else lastNow = ELEMENT_ON.has(`on${type}`);
+                if (lastNow) now = true;
+              }
             }
             if (entry === null) {
               now = true;
@@ -2345,7 +2376,10 @@ const number = (w, page, resume, ld, cid, nonce = '', preload = '', o = null) =>
             } else if (entry) state[id] = entry;
           }
           const tag = host.constructor.__meta.tag;
-          seen.add(tag);
+          if (tag !== lastTag) {
+            seen.add(tag);
+            lastTag = tag;
+          }
           if (now) eager.add(tag);
           OUT.push(` s-rs${bare ? '' : `="${id}"`}${now ? ' s-rh' : ''}`);
           break;
