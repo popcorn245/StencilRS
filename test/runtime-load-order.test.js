@@ -63,7 +63,7 @@ async function open(body) {
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
   const files = {
-    '/runtime.js': readFileSync(new URL('../runtime.js', import.meta.url), 'utf8'),
+    '/runtime.js': readFileSync(new URL('../runtime.js', import.meta.url), 'utf8'), '/runtime-hydrate.js': readFileSync(new URL('../runtime-hydrate.js', import.meta.url), 'utf8'),
     // Everything is defined in one task, lo-group first and lo-item last.
     '/all.js': Object.keys(SRC).map((t) => `import './${t}.js';`).join(''),
     ...Object.fromEntries(Object.entries(SRC).map(([t, src]) => [`/${t}.js`, compile(src, `${t}.tsx`)])),

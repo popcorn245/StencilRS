@@ -22,6 +22,7 @@
 //
 // The data this file needs about the DOM (event names, which attributes are properties) is generated from
 // happy-dom: `node scripts/gen-string-dom.mjs`.
+import { hydrateChunkTag } from './hydrate-chunk.js';
 import { nonceAttr } from './nonce.js';
 import { resolveCompactIds } from './compact-ids.js';
 import { DOM_GLOBALS, ELEMENT_METHODS, ENTITIES, ELEMENT_ON, ELEMENT_PROPS, TAG_PROPS, WINDOW_ON } from './runtime-string-dom.js';
@@ -1624,14 +1625,14 @@ export const lazyMode = (v) => {
  * page uses something this renderer does not model (runtime-server.js's `createRenderer(load, { renderer: 'string' })`
  * catches it and renders that page with happy-dom).
  */
-export async function createStringRenderer(load, { resumable = true, url = 'http://localhost/', lazyDefine, compactIds = 'auto' } = {}) {
+export async function createStringRenderer(load, { resumable = true, url = 'http://localhost/', lazyDefine, compactIds = 'auto', hydrateChunk } = {}) {
   lazyDefine = lazyMode(lazyDefine);
   BASE_URL = url;
   globalThis.__RS_SERVER__ = true;
   await load();
   if (!tags.size) throw new Error('stencilrs: the string renderer found no components. The server bundle must import its runtime from @popcorn245/stencilrs/runtime/string (build it with `stringRenderer: true`), and from this copy of the package.');
 
-  const run = (html, resume, ld, cid, nonce) => {
+  const run = (html, resume, ld, cid, nonce, preload) => {
     cid = resolveCompactIds(cid, html);
     FELL = null;
     let tmpl = pageCache.get(html);
@@ -1647,7 +1648,7 @@ export async function createStringRenderer(load, { resumable = true, url = 'http
       const f = build(tmpl, [], null, 0);
       const w = [];
       emitFrame(f, w);
-      const out = number(w, page, resume, ld, cid, nonce);
+      const out = number(w, page, resume, ld, cid, nonce, preload);
       if (ld && resume && MAYBE_DEFINED) warnDefined(out);
       if (FELL !== null) throw new Fallback(FELL);
       // What a component's `disconnectedCallback` does when the page is thrown away.
@@ -1666,14 +1667,14 @@ export async function createStringRenderer(load, { resumable = true, url = 'http
       disarm(st);
     }
   };
-  const render = async (html, { resumable: resume = resumable, lazyDefine: ld = lazyDefine, compactIds: cid = compactIds, nonce } = {}) => {
-    const { html: out, ctx } = run(html, resume, lazyMode(ld), cid, nonceAttr(nonce));
+  const render = async (html, { resumable: resume = resumable, lazyDefine: ld = lazyDefine, compactIds: cid = compactIds, nonce, hydrateChunk: chunk = hydrateChunk } = {}) => {
+    const { html: out, ctx } = run(html, resume, lazyMode(ld), cid, nonceAttr(nonce), hydrateChunkTag(chunk));
     // Whatever a hook left for a microtask has happened by now; if it changed a component, the page is stale.
     await new Promise((r) => setImmediate(r));
     if (ctx.late) throw new Fallback(ctx.late);
     return out;
   };
-  render.sync = (html, opts = {}) => run(html, opts.resumable ?? resumable, lazyMode(opts.lazyDefine === undefined ? lazyDefine : opts.lazyDefine), opts.compactIds ?? compactIds, nonceAttr(opts.nonce)).html;
+  render.sync = (html, opts = {}) => run(html, opts.resumable ?? resumable, lazyMode(opts.lazyDefine === undefined ? lazyDefine : opts.lazyDefine), opts.compactIds ?? compactIds, nonceAttr(opts.nonce), hydrateChunkTag(opts.hydrateChunk === undefined ? hydrateChunk : opts.hydrateChunk)).html;
   return render;
 }
 
@@ -1687,7 +1688,7 @@ const positional = (state, n) => {
 /** The numbering pass: the markers among the pieces of the markup become ids, `s-rs`, list skips and the state script. */
 /** What an elided mark writes when the list is not kept as the server left it (see `RC.elv`): a string as it is, else the comments of a start. */
 const elvText = (v) => (typeof v === 'string' ? v : v > 0 ? `<!--^${v - 1}--><!--^t${v}-->` : `<!--^t${-v}-->`);
-const number = (w, page, resume, ld, cid, nonce = '') => {
+const number = (w, page, resume, ld, cid, nonce = '', preload = '') => {
   const bare = cid === true || cid === 'ids';
   const state = resume ? {} : null;
   const types = new Set();
@@ -1768,6 +1769,8 @@ const number = (w, page, resume, ld, cid, nonce = '') => {
   walk(w);
   // What a list that is not kept as the server left it (or not regular) writes in full; kept lists were blanked above (-1).
   for (let e = 0; e < elAt.length; e++) if (elAt[e] >= 0) OUT[elAt[e]] = elvText(page.elv[e]);
+  // A page with hosts is hydrated by the client's hydration chunk: fetched alongside the runtime.
+  if (next && preload) OUT[0] = preload + OUT[0];
   if (state) {
     const e = [...types].join(',');
     const json = JSON.stringify(bare ? positional(state, next) : state);

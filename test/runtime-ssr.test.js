@@ -44,7 +44,7 @@ async function hydrateInChromium(html) {
   const page = await browser.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
-  const files = { '/runtime.js': readFileSync(new URL('../runtime.js', import.meta.url), 'utf8') };
+  const files = { '/runtime.js': readFileSync(new URL('../runtime.js', import.meta.url), 'utf8'), '/runtime-hydrate.js': readFileSync(new URL('../runtime-hydrate.js', import.meta.url), 'utf8') };
   const sources = compiledSources('/runtime.js');
   for (const tag in sources) files[`/${tag}.js`] = sources[tag];
   await page.route('http://rs.test/**', (route) => {
@@ -121,7 +121,7 @@ test('client: a component rendering into another one\'s slots hydrates in place,
     const page = await browser.newPage();
     const errors = [];
     page.on('pageerror', (e) => errors.push(e.message));
-    const files = { '/runtime.js': readFileSync(new URL('../runtime.js', import.meta.url), 'utf8') };
+    const files = { '/runtime.js': readFileSync(new URL('../runtime.js', import.meta.url), 'utf8'), '/runtime-hydrate.js': readFileSync(new URL('../runtime-hydrate.js', import.meta.url), 'utf8') };
     const sources = compiledSources('/runtime.js');
     for (const tag in sources) files[`/${tag}.js`] = sources[tag];
     await page.route('http://rs.test/**', (route) => {
@@ -169,7 +169,7 @@ test('client: resuming hydrates nothing on load, then only what an event reaches
     const page = await browser.newPage();
     const errors = [];
     page.on('pageerror', (e) => errors.push(e.message));
-    const files = { '/runtime.js': readFileSync(new URL('../runtime.js', import.meta.url), 'utf8') };
+    const files = { '/runtime.js': readFileSync(new URL('../runtime.js', import.meta.url), 'utf8'), '/runtime-hydrate.js': readFileSync(new URL('../runtime-hydrate.js', import.meta.url), 'utf8') };
     const sources = compiledSources('/runtime.js');
     for (const tag in sources) files[`/${tag}.js`] = sources[tag];
     await page.route('http://rs.test/**', (route) => {
@@ -302,7 +302,7 @@ async function servePage(browser, html) {
   const page = await browser.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
-  const files = { '/runtime.js': readFileSync(new URL('../runtime.js', import.meta.url), 'utf8') };
+  const files = { '/runtime.js': readFileSync(new URL('../runtime.js', import.meta.url), 'utf8'), '/runtime-hydrate.js': readFileSync(new URL('../runtime-hydrate.js', import.meta.url), 'utf8') };
   files['/runtime-hot.js'] = readFileSync(new URL('../runtime-hot.js', import.meta.url), 'utf8');
   const sources = compiledSources('/runtime.js');
   for (const tag in sources) files[`/${tag}.js`] = sources[tag];

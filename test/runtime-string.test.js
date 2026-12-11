@@ -43,6 +43,20 @@ test('string renderer: every fixture page is byte-identical to happy-dom, or fal
   assert.ok(identical > 40 && fell > 25, `${identical} identical, ${fell} fell back`);
 });
 
+test('string renderer: hydrateChunk starts a page that has components with the modulepreload of the hydration chunk (per renderer, per render), and nothing else changes', async () => {
+  const [, html] = PAGES.find(([, h]) => h.includes('<'));
+  const plain = await strRender(html);
+  assert.match(plain, /s-rs/, 'sanity: the page has hosts');
+  const link = '<link rel="modulepreload" href="/assets/runtime-hydrate-x.js">';
+  assert.equal(await strRender(html, { hydrateChunk: '/assets/runtime-hydrate-x.js' }), link + plain);
+  assert.equal(strRender.sync(html, { hydrateChunk: '/assets/runtime-hydrate-x.js' }), link + plain);
+  const bound = await createStringRenderer(strBundle.load, { lazyDefine: null, hydrateChunk: '/assets/runtime-hydrate-x.js' });
+  assert.equal(await bound(html), link + plain);
+  assert.equal(await bound(html, { hydrateChunk: null }), plain, 'off per render');
+  assert.equal(await strRender('<p>no components</p>', { hydrateChunk: '/h.js' }), await strRender('<p>no components</p>'), 'nothing to hydrate: no link');
+  assert.match(await strRender(html, { hydrateChunk: '/a"b<c.js' }), /^<link rel="modulepreload" href="\/a&quot;b&lt;c\.js">/);
+});
+
 test('string renderer: a page renders the same after a fallback', async () => {
   const html = '<x-attrs></x-attrs><x-lightplain n="2"></x-lightplain>';
   const a = await strRender(html);
@@ -300,7 +314,7 @@ test('client: the string output hydrates keeping every server node, resumes, and
     const page = await browser.newPage();
     const errors = [];
     page.on('pageerror', (e) => errors.push(e.message));
-    const files = { '/runtime.js': readFileSync(join(root, 'runtime.js'), 'utf8') };
+    const files = { '/runtime.js': readFileSync(join(root, 'runtime.js'), 'utf8'), '/runtime-hydrate.js': readFileSync(join(root, 'runtime-hydrate.js'), 'utf8') };
     for (const [tag, code] of Object.entries(sources())) files[`/${tag}.js`] = code.replaceAll('"@popcorn245/stencilrs/runtime"', '"/runtime.js"');
     await page.route('http://rs.test/**', (route) => {
       const path = new URL(route.request().url()).pathname;

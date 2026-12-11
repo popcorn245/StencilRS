@@ -51,13 +51,26 @@ export declare function createRenderer(
      * See docs/spike-html-weight.md.
      */
     compactIds?: boolean | 'ids' | 'lists' | 'auto';
+    /**
+     * The URL of the client build's hydration chunk (`hydrateChunkHref`; only a build with the Vite plugin's `lazyHydration: true` has one): a page with server-rendered components starts with
+     * `<link rel="modulepreload" href="...">` for it, so the browser fetches it with the runtime instead of after it. Without it the
+     * chunk still loads, one round trip later. A fragment with no components writes no link. Also a per-render option. See docs/runtime.md, "Hydration chunk".
+     */
+    hydrateChunk?: string | null | false;
     /** `renderer: 'string'`: called with the reason, for each page rendered by the happy-dom renderer instead. */
     onFallback?: (reason: string, html: string) => void;
   },
 ): Promise<
-  ((html: string, options?: { resumable?: boolean; /** Per render, see `lazyDefine` above. */ lazyDefine?: 'wake' | 'idle' | null | false; /** Per render, see `compactIds` above. */ compactIds?: boolean | 'ids' | 'lists' | 'auto'; /** A CSP nonce (base64 or base64url only, else a TypeError) for the inline event-queue script of a resumable render. The `rs/state` data block carries none (not executed, so CSP does not apply). Per render: fresh per response. */ nonce?: string }) => Promise<string>) & {
+  ((html: string, options?: { resumable?: boolean; /** Per render, see `lazyDefine` above. */ lazyDefine?: 'wake' | 'idle' | null | false; /** Per render, see `compactIds` above. */ compactIds?: boolean | 'ids' | 'lists' | 'auto'; /** A CSP nonce (base64 or base64url only, else a TypeError) for the inline event-queue script of a resumable render. The `rs/state` data block carries none (not executed, so CSP does not apply). Per render: fresh per response. */ nonce?: string; /** Per render, see `hydrateChunk` above. */ hydrateChunk?: string | null | false }) => Promise<string>) & {
     /** `renderer: 'string'`: how many pages fell back to the happy-dom renderer, and why the last one did. */
     fallbacks?: number;
     lastFallback?: string | null;
   }
 >;
+
+/**
+ * The URL of the hydration chunk of a production browser build (`runtime: 'stencilrs'`, `lazyHydration: true`), for the `hydrateChunk` option: from the
+ * `stencilrs-hydrate.json` the build writes next to its output, or the `components.json` of a `hydrateClient` build (a path or the parsed
+ * object), under `base` (where the output directory is served; default `/`). `null` for a build without the chunk (one made without `lazyHydration: true`, or with `runtimeFeatures: 'client'`).
+ */
+export declare function hydrateChunkHref(manifest: string | { file?: string; hydrate?: string }, base?: string): string | null;

@@ -25,7 +25,7 @@ test('style objects: !important is applied with priority, toggles back, and is r
     const page = await browser.newPage();
     const errors = [];
     page.on('pageerror', (e) => errors.push(e.message));
-    const files = { '/runtime.js': readFileSync(new URL('../runtime.js', import.meta.url), 'utf8'), '/c.js': code.replaceAll('"@popcorn245/stencilrs/runtime"', '"/runtime.js"') };
+    const files = { '/runtime.js': readFileSync(new URL('../runtime.js', import.meta.url), 'utf8'), '/runtime-hydrate.js': readFileSync(new URL('../runtime-hydrate.js', import.meta.url), 'utf8'), '/c.js': code.replaceAll('"@popcorn245/stencilrs/runtime"', '"/runtime.js"') };
     await page.route('http://rs.test/**', (route) => {
       const path = new URL(route.request().url()).pathname;
       if (path === '/') return route.fulfill({ contentType: 'text/html', body: '<!doctype html><style>.t{color:blue!important;float:right!important;-webkit-transform:none!important;padding-left:1px!important}</style><st-imp></st-imp>' });

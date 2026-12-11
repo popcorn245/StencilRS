@@ -106,7 +106,7 @@ try {
 test('client: one sheet per component and mode, the element\'s mode picks, each mode has its own scope classes', { skip: !chromium && 'playwright not installed' }, async () => {
   const dir = mkdtempSync(join(tmpdir(), 'rs-modes-'));
   void dir;
-  const files = { '/runtime.js': (await import('node:fs')).readFileSync(new URL('../runtime.js', import.meta.url), 'utf8') };
+  const files = { '/runtime.js': (await import('node:fs')).readFileSync(new URL('../runtime.js', import.meta.url), 'utf8'), '/runtime-hydrate.js': (await import('node:fs')).readFileSync(new URL('../runtime-hydrate.js', import.meta.url), 'utf8') };
   for (const [tag, enc] of SLOT_TAGS) {
     files[`/${tag}.js`] = compile(tag, enc)
       .replace(/import (\w+) from "[^"]*\.(ios|md)\.css\?[^"]*";/g, (_, id, mode) => `const ${id} = () => ${JSON.stringify(`.${mode}-${tag}{color:red}${enc === 'scoped' ? `.sc-${tag}-${mode}{color:blue}.sc-${tag}-${mode}-h{display:block}` : ''}`)};`)
@@ -161,7 +161,7 @@ test('hydration: server-rendered mode styles are adopted per mode and the server
   const html = await render(PAGE + '<mode-sl><b>a</b></mode-sl>');
   globalThis.__rsMode = undefined;
   assert.match(html, /sty-id="mode-sh-ios"/);
-  const files = { '/runtime.js': readFileSync(new URL('../runtime.js', import.meta.url), 'utf8') };
+  const files = { '/runtime.js': readFileSync(new URL('../runtime.js', import.meta.url), 'utf8'), '/runtime-hydrate.js': readFileSync(new URL('../runtime-hydrate.js', import.meta.url), 'utf8') };
   for (const [tag, enc] of SLOT_TAGS) {
     files[`/${tag}.js`] = compile(tag, enc)
       .replace(/import (\w+) from "[^"]*\.(ios|md)\.css\?[^"]*";/g, (_, id, mode) => `const ${id} = () => ${JSON.stringify(`.${mode}-${tag}{color:red}${enc === 'scoped' ? `.sc-${tag}-${mode}{color:blue}.sc-${tag}-${mode}-h{display:block}` : ''}`)};`)

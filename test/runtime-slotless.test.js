@@ -45,7 +45,7 @@ async function open(html, fn) {
     const page = await browser.newPage();
     const errors = [];
     page.on('pageerror', (e) => errors.push(e.message));
-    const files = { '/runtime.js': readFileSync(new URL('../runtime.js', import.meta.url), 'utf8') };
+    const files = { '/runtime.js': readFileSync(new URL('../runtime.js', import.meta.url), 'utf8'), '/runtime-hydrate.js': readFileSync(new URL('../runtime-hydrate.js', import.meta.url), 'utf8') };
     for (const tag in compiled) files[`/${tag}.js`] = compiled[tag];
     await page.route('http://rs.test/**', (route) => {
       const path = new URL(route.request().url()).pathname;
