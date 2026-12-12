@@ -10,6 +10,7 @@
 //! that does not parse is left alone.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::LazyLock;
 
 use fancy_regex::Regex;
 use oxc::allocator::Allocator;
@@ -25,8 +26,20 @@ use oxc::span::{SourceType, Span};
 
 /// Stencil's cheap pre-check; also decides the oddities (`import D, { Build }` is never folded).
 const BUILD_IMPORT: &str = r#"\bimport\s*\{[^}]*\bBuild\b[^}]*\}\s*from\s*['"]@stencil/core"#;
-const STENCIL_CORE_IMPORT: &str =
-    r"^@stencil/core(?:/runtime(?:/(?:client(?:/(?:standalone|lazy))?|server))?)?$";
+static BUILD_IMPORT_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(BUILD_IMPORT).expect("valid BUILD_IMPORT regex"));
+
+fn is_stencil_core_import(s: &str) -> bool {
+    matches!(
+        s,
+        "@stencil/core"
+            | "@stencil/core/runtime"
+            | "@stencil/core/runtime/client"
+            | "@stencil/core/runtime/client/standalone"
+            | "@stencil/core/runtime/client/lazy"
+            | "@stencil/core/runtime/server"
+    )
+}
 
 /// Fold the flags in `flags` (name to value). `None` when nothing was folded.
 pub fn fold_build_flags(
@@ -34,14 +47,15 @@ pub fn fold_build_flags(
     file_name: &str,
     flags: &HashMap<String, bool>,
 ) -> Option<String> {
-    let build_import = Regex::new(BUILD_IMPORT).ok()?;
-    if !build_import.is_match(code).unwrap_or(false) {
+    if flags.is_empty() || !code.contains("Build") || !code.contains("@stencil/core") {
+        return None;
+    }
+    if !BUILD_IMPORT_RE.is_match(code).unwrap_or(false) {
         return None;
     }
     let allocator = Allocator::default();
     let parsed = Parser::new(&allocator, code, source_type(file_name)).parse();
 
-    let core = Regex::new(STENCIL_CORE_IMPORT).ok()?;
     let mut specifiers = HashSet::new(); // start of each `Build` import's local name
     let mut locals = HashSet::new();
     for stmt in &parsed.program.body {
@@ -49,7 +63,7 @@ pub fn fold_build_flags(
             continue;
         };
         if import.import_kind == ImportOrExportKind::Type
-            || !core.is_match(import.source.value.as_str()).unwrap_or(false)
+            || !is_stencil_core_import(import.source.value.as_str())
         {
             continue;
         }

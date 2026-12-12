@@ -132,6 +132,11 @@ impl Resolver {
         }
     }
 
+    /// Whether this resolver collects `ModuleSummary::defs` (`complexType`).
+    pub(crate) fn has_defs(&self) -> bool {
+        self.defs
+    }
+
     /// Every file this resolver's answers came from: the modules read and the tsconfigs looked at.
     /// A result computed with it is valid while none of them changes.
     pub fn deps(&self) -> Vec<Dep> {
@@ -363,25 +368,69 @@ impl Resolver {
 
 /// `./x` → `./x.ts`, `./x.tsx`, `./x.d.ts`, `./x/index.ts`, … (and `./x.js` → `./x.ts`).
 fn resolve_file(base: &Path) -> Option<PathBuf> {
-    let s = base.to_string_lossy().to_string();
-    let stem = s.strip_suffix(".js").unwrap_or(&s).to_owned();
-    let candidates = [
-        s.clone(),
-        format!("{stem}.ts"),
-        format!("{stem}.tsx"),
-        format!("{stem}.d.ts"),
-        format!("{stem}/index.ts"),
-        format!("{stem}/index.d.ts"),
-        format!("{stem}/index.tsx"),
-    ];
-    candidates
-        .into_iter()
-        .map(PathBuf::from)
-        .find(|p| p.is_file() && p.extension().is_some_and(|e| e == "ts" || e == "tsx"))
+    resolve_file_with_deps(base, None)
+}
+
+fn resolve_file_with_deps(base: &Path, collect_deps: Option<&mut Vec<Dep>>) -> Option<PathBuf> {
+    let key = clean(base);
+    if let Some((hit, deps)) = cache::resolved_file(&key) {
+        if let Some(out) = collect_deps {
+            out.extend(deps.iter().cloned());
+        }
+        return hit;
+    }
+    let s = key.to_string_lossy();
+    let stem = s.strip_suffix(".js").unwrap_or(&s);
+    let mut deps = Vec::with_capacity(4);
+    let mut check = |cand: PathBuf| -> Option<PathBuf> {
+        let dep = Dep::of(&cand);
+        let exists = dep.stamp.is_some();
+        deps.push(dep);
+        exists.then_some(cand)
+    };
+    let mut found = if key.extension().is_some_and(|e| e == "ts" || e == "tsx") {
+        check(key.clone())
+    } else {
+        None
+    };
+    if found.is_none() {
+        let stem_path = Path::new(stem);
+        let candidates = [
+            PathBuf::from(format!("{stem}.ts")),
+            PathBuf::from(format!("{stem}.tsx")),
+            PathBuf::from(format!("{stem}.d.ts")),
+            stem_path.join("index.ts"),
+            stem_path.join("index.d.ts"),
+            stem_path.join("index.tsx"),
+        ];
+        for cand in candidates {
+            if let Some(hit) = check(cand) {
+                found = Some(hit);
+                break;
+            }
+        }
+    }
+    let arc_deps = Arc::new(deps);
+    if let Some(out) = collect_deps {
+        out.extend(arc_deps.iter().cloned());
+    }
+    cache::store_resolved_file(&key, found.clone(), arc_deps);
+    found
 }
 
 /// The declaration file of `specifier` in the nearest `node_modules` above `from`.
 fn resolve_package(from: &Path, specifier: &str) -> Option<PathBuf> {
+    let from = clean(from);
+    if let Some(hit) = cache::resolved_package(&from, specifier) {
+        return hit;
+    }
+    let mut deps = Vec::new();
+    let found = resolve_package_uncached(&from, specifier, &mut deps);
+    cache::store_resolved_package(&from, specifier, found.clone(), Arc::new(deps));
+    found
+}
+
+fn resolve_package_uncached(from: &Path, specifier: &str, deps: &mut Vec<Dep>) -> Option<PathBuf> {
     let mut parts = specifier.split('/');
     let first = parts.next()?;
     let name = if first.starts_with('@') {
@@ -395,12 +444,28 @@ fn resolve_package(from: &Path, specifier: &str) -> Option<PathBuf> {
     } else {
         format!("./{}", rest.join("/"))
     };
-    let dir = from
-        .ancestors()
-        .map(|d| d.join("node_modules").join(&name))
-        .find(|d| d.join("package.json").is_file())?;
-    let pkg: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(dir.join("package.json")).ok()?).ok()?;
+    let mut found_pkg: Option<(PathBuf, PathBuf, Dep)> = None;
+    for ancestor in from.ancestors() {
+        let dir = ancestor.join("node_modules").join(&name);
+        let pkg_path = dir.join("package.json");
+        let dep = Dep::of(&pkg_path);
+        let exists = dep.stamp.is_some();
+        deps.push(dep.clone());
+        if exists {
+            found_pkg = Some((dir, pkg_path, dep));
+            break;
+        }
+    }
+    let (dir, pkg_path, pkg_dep) = found_pkg?;
+    let pkg = if let Some(cached) = cache::pkg_json(&pkg_path) {
+        cached
+    } else {
+        let parsed: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&pkg_path).ok()?).ok()?;
+        let arc = Arc::new(parsed);
+        cache::store_pkg_json(&pkg_path, arc.clone(), pkg_dep);
+        arc
+    };
     // `exports["./sub"]` (a string, or a conditions object with `types`).
     let from_exports = pkg.get("exports").and_then(|e| e.get(&sub)).and_then(|e| {
         e.as_str().map(str::to_owned).or_else(|| {
@@ -425,10 +490,10 @@ fn resolve_package(from: &Path, specifier: &str) -> Option<PathBuf> {
     candidates.into_iter().find_map(|c| {
         let c = clean(&c);
         // A `.js` entry stands for the `.d.ts` beside it.
-        resolve_file(&c).or_else(|| {
+        resolve_file_with_deps(&c, Some(deps)).or_else(|| {
             let s = c.to_string_lossy();
             let stem = s.rsplit_once('.').map_or(&*s, |(a, _)| a);
-            resolve_file(Path::new(&format!("{stem}.d.ts")))
+            resolve_file_with_deps(Path::new(&format!("{stem}.d.ts")), Some(deps))
         })
     })
 }
@@ -785,40 +850,99 @@ fn clean(path: &Path) -> PathBuf {
     out
 }
 
+fn abs_path(file: &str) -> PathBuf {
+    let p = Path::new(file);
+    if p.is_absolute() {
+        p.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .map(|c| c.join(p))
+            .unwrap_or_else(|_| p.to_path_buf())
+    }
+}
+
 /// Whether the tsconfig that governs `file` turns on `strictNullChecks` (directly or through
-/// `strict`) and `stableTypeOrdering`, following `extends` through relative paths. Cached per
-/// folder, and read again when any tsconfig it looked at (or looked for) changes.
+/// `strict`) and `stableTypeOrdering`, following `extends` through relative paths. Cached by both
+/// resolved `tsconfig.json` file path and every walked directory, so sibling subdirectories read
+/// and parse the shared `tsconfig.json` once.
 fn tsconfig_options(file: &str) -> (bool, bool, Arc<Vec<Dep>>) {
-    let abs = std::env::current_dir()
-        .map(|c| c.join(file))
-        .unwrap_or_else(|_| PathBuf::from(file));
+    let abs = abs_path(file);
     let Some(start) = abs.parent() else {
         return (false, false, Arc::default());
     };
-    if let Some(hit) = cache::tsconfig(start) {
+    let (strict, stable, _, deps) = tsconfig_for_dir(start);
+    (strict, stable, deps)
+}
+
+fn tsconfig_for_dir(start: &Path) -> (bool, bool, Option<PathBuf>, Arc<Vec<Dep>>) {
+    if let Some(hit) = cache::tsconfig_dir(start) {
         return hit;
     }
-    let mut deps = Vec::new();
-    let mut options = Options::default();
+    let mut walked: Vec<(PathBuf, Dep)> = Vec::new();
     let mut dir = Some(start);
-    while let Some(d) = dir {
+    let (strict, stable, tsconfig_dir, tail_deps) = loop {
+        let Some(d) = dir else {
+            break (false, false, None, Arc::default());
+        };
+        if !walked.is_empty()
+            && let Some(hit) = cache::tsconfig_dir(d)
+        {
+            break hit;
+        }
         let candidate = d.join("tsconfig.json");
         let dep = Dep::of(&candidate);
-        let found = dep.stamp.is_some();
-        deps.push(dep);
-        if found {
-            tsconfig_chain(&candidate, 0, &mut deps, &mut options);
-            break;
+        if dep.stamp.is_some() {
+            let (strict, stable, file_deps) = if let Some(hit) = cache::tsconfig_file(&candidate) {
+                hit
+            } else {
+                let mut deps = vec![dep];
+                let mut options = Options::default();
+                tsconfig_chain(&candidate, 0, &mut deps, &mut options);
+                let strict = options.strict.unwrap_or(false);
+                let stable = options.stable.unwrap_or(false);
+                let deps = Arc::new(deps);
+                cache::store_tsconfig_file(&candidate, strict, stable, deps.clone());
+                (strict, stable, deps)
+            };
+            let found_dir = d.to_owned();
+            cache::store_tsconfig_dir(
+                &found_dir,
+                strict,
+                stable,
+                Some(found_dir.clone()),
+                file_deps.clone(),
+            );
+            break (strict, stable, Some(found_dir), file_deps);
         }
+        walked.push((d.to_owned(), dep));
         dir = d.parent();
+    };
+    if walked.is_empty() {
+        if tsconfig_dir.is_none() {
+            cache::store_tsconfig_dir(start, strict, stable, None, tail_deps.clone());
+        }
+        return (strict, stable, tsconfig_dir, tail_deps);
     }
-    let (strict, stable) = (
-        options.strict.unwrap_or(false),
-        options.stable.unwrap_or(false),
-    );
-    let deps = Arc::new(deps);
-    cache::store_tsconfig(start, strict, stable, deps.clone());
-    (strict, stable, deps)
+    let mut result_deps = tail_deps.clone();
+    for i in (0..walked.len()).rev() {
+        let mut d_deps = Vec::with_capacity((walked.len() - i) + tail_deps.len());
+        for (_, absent) in &walked[i..] {
+            d_deps.push(absent.clone());
+        }
+        d_deps.extend(tail_deps.iter().cloned());
+        let arc_deps = Arc::new(d_deps);
+        cache::store_tsconfig_dir(
+            &walked[i].0,
+            strict,
+            stable,
+            tsconfig_dir.clone(),
+            arc_deps.clone(),
+        );
+        if i == 0 {
+            result_deps = arc_deps;
+        }
+    }
+    (strict, stable, tsconfig_dir, result_deps)
 }
 
 /// The compiler options read from a tsconfig and what it extends; the nearest one to set an
@@ -1239,15 +1363,9 @@ fn rest_prev_is_ident(text: &str, at: usize) -> bool {
 }
 
 fn find_tsconfig_dir(file: &str) -> Option<PathBuf> {
-    let abs = std::env::current_dir().ok()?.join(file);
-    let mut dir = abs.parent();
-    while let Some(d) = dir {
-        if d.join("tsconfig.json").is_file() {
-            return Some(d.to_owned());
-        }
-        dir = d.parent();
-    }
-    None
+    let abs = abs_path(file);
+    let start = abs.parent()?;
+    tsconfig_for_dir(start).2
 }
 
 impl Resolver {

@@ -9,6 +9,7 @@ const F_HYDRATE = typeof __RS_FEAT_HYDRATE__ === 'undefined' || !!__RS_FEAT_HYDR
 const F_RESUME = F_HYDRATE && (typeof __RS_FEAT_RESUME__ === 'undefined' || !!__RS_FEAT_RESUME__);
 const F_LIGHT = typeof __RS_FEAT_LIGHT__ === 'undefined' || !!__RS_FEAT_LIGHT__;
 const F_SIGNALS = typeof __RS_FEAT_SIGNALS__ === 'undefined' || !!__RS_FEAT_SIGNALS__;
+const F_VNODE = typeof __RS_FEAT_VNODE__ === 'undefined' || !!__RS_FEAT_VNODE__;
 /* eslint-enable no-undef */
 
 /** The instance of a template over the server's nodes (the claimed ones), in place of a clone of it. */
@@ -27,13 +28,31 @@ export const adopt = (tmpl, host) => {
   ins(top[0].parentNode, start, top[0]);
   top.unshift(start);
   const marked = tmpl.markShape.map((shape) => claim(host, shape, null));
-  const parts = tmpl.parts.map(([m, type, name]) => makePart(type, marked[m], name, marked[m].namespaceURI === SVG_NS, host));
+  const parts = tmpl.parts.map(([m, type, name]) => makePart(type, marked[m], name, tmpl.hasSvg && marked[m].namespaceURI === SVG_NS, host));
   let topParts = null;
   tmpl.parts.forEach(([m], i) => {
     const p = parts[i];
     if (tmpl.topMark[m] && (p instanceof NodePart || (F_LIGHT && p instanceof SlotPart))) (topParts ||= new Map()).set(p.m, p);
   });
-  return { tmpl, frag: document.createDocumentFragment(), parts, start, end: top[top.length - 1], top, topParts };
+  return { tmpl, frag: null, parts, start, end: top[top.length - 1], top, topParts };
+};
+
+/** Whether two part values render the same: templates, vnodes, arrays and plain objects by content. */
+export const same = (a, b) => {
+  if (a === b) return true;
+  if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') return Number.isNaN(a) && Number.isNaN(b);
+  if (Array.isArray(a)) {
+    if (!Array.isArray(b) || a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) if (!same(a[i], b[i])) return false;
+    return true;
+  }
+  if (a.$t !== undefined) return a.$t === b.$t && a.k === b.k && same(a.v, b.v);
+  if (F_VNODE && a.$h === 1) return b.$h === 1 && a.tag === b.tag && a.k === b.k && same(a.props, b.props) && same(a.children, b.children);
+  if (Object.getPrototypeOf(a) !== Object.prototype || Object.getPrototypeOf(b) !== Object.prototype) return false;
+  const ka = Object.keys(a);
+  if (ka.length !== Object.keys(b).length) return false;
+  for (const k of ka) if (!same(a[k], b[k])) return false;
+  return true;
 };
 
 /* Methods of NodePart that are features of their own, outside the class so that a build without them drops them. */
@@ -92,33 +111,6 @@ const parseMark = (d) => {
  * removed, whichever host gets to it first. Another component's element is not entered unless
  * it holds slotted content (`r:s`), since none of this host's nodes can be inside otherwise.
  */
-/**
- * A regular list (`^t6~2005:502*500`, compactIds): the server wrote the marks of its first entry only, and its element
- * claims, starts and markers are arithmetic: entry `i` has start `a + 2i`, marker `a + 2i + 1`, and the first
- * element's claim numbers minus `q * i`, with `q` the claims each entry took (the list spans `a` to `last`, `a + 2 * len`
- * of them starts and markers). Writes them back as the server writes them for a list that is not regular, so the marks
- * are read as usual. Anything that is not that shape is left as it is (the claims then do not match, and the host renders again).
- */
-const expandList = (parent, n, m) => {
-  const a = +m.n;
-  const len = m.e;
-  const q = (m.r - a + 1) / len - 2;
-  const first = n.nextSibling;
-  const marker = first && first.nextSibling;
-  const base = first && first.nodeType === 1 && first.getAttribute('r:n');
-  if (!base || !marker || marker.nodeType !== 8 || !(q > 0)) return;
-  const xs = base.split(',').map(Number);
-  let el = marker.nextSibling;
-  for (let i = 1; i < len; i++) {
-    if (!el || el.nodeType !== 1) return;
-    const next = el.nextSibling;
-    el.setAttribute('r:n', xs.map((x) => x - q * i).join(','));
-    ins(parent, document.createComment(`^t${a + 2 * i}`), el);
-    ins(parent, document.createComment(`^${a + 2 * i + 1}`), next);
-    el = next;
-  }
-};
-
 const scan = (root, id, first = null, stop = null) => {
   const map = new Map();
   const logical = [];
@@ -143,21 +135,70 @@ const scan = (root, id, first = null, stop = null) => {
     }
     if (l === id) logical.push(n);
   };
+  const visitEl = (el) => {
+    const sr = sid(el);
+    if ((sr === null || sr === id) && !(el instanceof Base)) visit(el);
+    else if (el.hasAttribute('r:s') || el.__rss) {
+      // Another component holding slotted content: only marks with this one's id count.
+      const was = mine;
+      mine = false;
+      visit(el);
+      mine = was;
+    }
+  };
+  /**
+   * A regular list (`^t6~2005:502*500`, compactIds): the server wrote the marks of its first entry only, and its element
+   * claims, starts and markers are arithmetic: entry `i` has start `a + 2i`, marker `a + 2i + 1`, and the first
+   * element's claim numbers minus `q * i`, with `q` the claims each entry took (the list spans `a` to `last`, `a + 2 * len`
+   * of them starts and markers). Populates `map` directly without writing/reading temporary `r:n` attributes or `^t` comments.
+   * Anything that is not that shape is left as it is (returns null; the claims then do not match, and the host renders again).
+   */
+  const expandList = (parent, n, m, a) => {
+    const len = m.e;
+    const q = (m.r - a + 1) / len - 2;
+    const firstEl = n.nextSibling;
+    const marker = firstEl && firstEl.nextSibling;
+    const base = firstEl && firstEl.nodeType === 1 && firstEl.getAttribute('r:n');
+    if (!mine || !base || !marker || marker.nodeType !== 8 || marker.data.charCodeAt(0) !== 94 || !(q > 0)) return null;
+    const els = new Array(len - 1);
+    let cur = marker.nextSibling;
+    for (let i = 0; i < len - 1; i++) {
+      if (!cur || cur.nodeType !== 1) return null;
+      els[i] = cur;
+      cur = cur.nextSibling;
+    }
+    const xs = base.split(',').map(Number);
+    // Entry 0: start text node (replacing `n`), first element, and its marker comment.
+    const s0 = ins(parent, document.createTextNode(''), firstEl);
+    s0.__rsMark = m;
+    detach(n);
+    read(s0, m.n, m.l);
+    read(firstEl, base, firstEl.getAttribute('r:l'));
+    visitEl(firstEl);
+    const mm = parseMark(marker.data);
+    read(marker, mm.n, mm.l);
+    // Entries 1..len-1: insert start text + marker comment directly and fill `map` numerically.
+    let last = marker;
+    const xlen = xs.length;
+    for (let i = 1; i < len; i++) {
+      const e = els[i - 1];
+      const next = e.nextSibling;
+      map.set(a + 2 * i, ins(parent, document.createTextNode(''), e));
+      const off = q * i;
+      for (let k = 0; k < xlen; k++) map.set(xs[k] - off, e);
+      visitEl(e);
+      last = ins(parent, document.createComment(''), next);
+      map.set(a + 2 * i + 1, last);
+    }
+    return last;
+  };
   const visit = (parent, from, until) => {
     for (let n = from || parent.firstChild; n && n !== until; n = n.nextSibling) {
       if (n.nodeType === 1) {
         const ids = n.getAttribute('r:n');
         const l = n.getAttribute('r:l');
         if (ids !== null || l !== null) read(n, ids, l);
-        const sr = sid(n);
-        if ((sr === null || sr === id) && !(n instanceof Base)) visit(n);
-        else if (n.hasAttribute('r:s') || n.__rss) {
-          // Another component holding slotted content: only marks with this one's id count.
-          const was = mine;
-          mine = false;
-          visit(n);
-          mine = was;
-        }
+        visitEl(n);
       } else if (n.nodeType === 8 && n.data.charCodeAt(0) === 94 /* ^ */) {
         const m = parseMark(n.data);
         if (m.r !== null && n !== from) {
@@ -179,7 +220,16 @@ const scan = (root, id, first = null, stop = null) => {
             }
           }
         }
-        if (m.e && m.r !== null && own(m.n) !== null) expandList(parent, n, m);
+        if (m.e && m.r !== null) {
+          const a = own(m.n);
+          if (a !== null) {
+            const last = expandList(parent, n, m, a);
+            if (last) {
+              n = last;
+              continue;
+            }
+          }
+        }
         if (m.t) {
           let text = n.nextSibling;
           if (!text || text.nodeType !== 3 || text.__rsMark !== undefined) text = ins(parent, document.createTextNode(''), n.nextSibling);
@@ -218,10 +268,13 @@ export const sid = (el) => {
   return el.__sid ?? null;
 };
 
-const MARK_ATTRS = ['r:n', 'r:e'];
 /** After hydration: the host's own marks go. */
 const unmark = (map, logical) => {
-  for (const n of map.values()) if (n.nodeType === 1) for (const a of MARK_ATTRS) n.removeAttribute(a);
+  for (const n of map.values()) {
+    if (n.nodeType !== 1) continue;
+    if (n.hasAttribute('r:n')) n.removeAttribute('r:n');
+    if (n.hasAttribute('r:e')) n.removeAttribute('r:e');
+  }
   for (const n of logical) {
     if (n.nodeType !== 1) continue;
     n.removeAttribute('r:l');
@@ -271,11 +324,15 @@ export const rehydrate = (host, shadow, id) => {
 
 const SIGNALS = Symbol.for('stencilrs.signals.patched');
 // The page's state script: found on the first server-rendered component, parsed on first use.
-let stateEl, pageState;
+let stateEl, pageState, stateIsArray, stateHasX;
 const hasState = () => {
   if (stateEl === undefined) {
     stateEl = document.querySelector('script[type="rs/state"]');
-    if (stateEl) for (const type of (stateEl.getAttribute('e') || '').split(',')) if (type) waitTypes.add(type);
+    if (stateEl) {
+      stateIsArray = stateEl.textContent.charCodeAt(0) === 91;
+      stateHasX = stateEl.hasAttribute('x');
+      for (const type of (stateEl.getAttribute('e') || '').split(',')) if (type) waitTypes.add(type);
+    }
     const early = document.__rsq;
     if (early) {
       // The page's inline catcher (runtime-server.js) held the events from before this script
@@ -349,21 +406,26 @@ const wakeFor = (type, path) => {
   }
   if (up) for (let i = up.length - 1; i >= 0; i--) resumeEl(up[i]);
 };
-const onWake = (e) => wakeFor(e.type, e.composedPath());
+const onWake = (e) => {
+  if (!waiting.size && !pending.size) return;
+  wakeFor(e.type, e.composedPath());
+};
 // Lazy define (opt-in, `ld` on the state script: "wake" or "idle"): a tag whose every instance on the
 // page waits isn't registered until something needs it: an event on one of its instances (`wakeFor`), a
 // template or element the client renders with the tag (`ensureDefined` in `prepare` and the node
 // part), or, with "idle", when the browser has nothing else to do. Until then its instances stay
 // plain HTMLElements, as the server wrote them.
 const pending = new Map();
-let lazyMode, lazyTags;
+let lazyMode, lazyTags, pendingSel = null;
 const ensureDefined = (tag) => {
   const Cstr = pending.get(tag);
   if (Cstr) {
     pending.delete(tag);
+    pendingSel = null;
     unshim(tag);
     if (!pending.size) watchAdded(false);
     customElements.define(tag, Cstr);
+    undelegate();
   }
 };
 const defineIdle = () => {
@@ -438,11 +500,13 @@ const unshim = (tag) => {
 let observer = null, watching = false;
 const wokenBy = (nodes) => {
   for (const n of nodes) {
+    if (!pending.size) return;
     if (n.nodeType !== 1) continue;
     if (pending.has(n.localName)) ensureDefined(n.localName);
+    if (!n.firstElementChild) continue;
     // One selector of every tag still held back, read again after each define.
     while (pending.size) {
-      const el = n.querySelector([...pending.keys()].join(','));
+      const el = n.querySelector((pendingSel ||= [...pending.keys()].join(',')));
       if (!el) break;
       ensureDefined(el.localName);
     }
@@ -458,7 +522,10 @@ const watchAdded = (on) => {
   const start = () => {
     if (!watching || observer) return;
     observer = new MutationObserver((records) => {
-      for (const r of records) wokenBy(r.addedNodes);
+      for (const r of records) {
+        if (!pending.size) return;
+        wokenBy(r.addedNodes);
+      }
     });
     observer.observe(document, { childList: true, subtree: true });
   };
@@ -478,6 +545,7 @@ const deferDefine = (Cstr, tag, meta) => {
   hasState(); // takes over from the inline catcher (events replay once the tag is defined)
   delegate();
   pending.set(tag, Cstr);
+  pendingSel = null;
   shim(tag, methodsOf(Cstr, meta));
   if (!watching) watchAdded(true);
   if (lazyMode === 'idle' && pending.size === 1) defineIdle();
@@ -487,6 +555,11 @@ const delegate = () => {
   if (delegating) return;
   delegating = true;
   for (const type of waitTypes) document.addEventListener(type, onWake, { capture: true, passive: true });
+};
+const undelegate = () => {
+  if (!delegating || waiting.size || pending.size) return;
+  delegating = false;
+  for (const type of waitTypes) document.removeEventListener(type, onWake, true);
 };
 /** Wakes the waiting components with a handler for an event `el` is about to dispatch. */
 const wakeAncestors = (el, type) => {
@@ -503,8 +576,7 @@ const canResume = (el, id) => {
   // markup and renders again if that does not match.
   // The one mixed case is a page of bare ids (an array) that has an appendix for the hosts of its dynamic parts, whose ids are written out.
   if (!hasState()) return false;
-  const array = stateEl.textContent.charCodeAt(0) === 91;
-  if ((el.__sid !== undefined) !== array && !(array && stateEl.hasAttribute('x'))) return false;
+  if ((el.__sid !== undefined) !== stateIsArray && !(stateIsArray && stateHasX)) return false;
   const wait = !el.hasAttribute('s-rh') && classCanWait(el.constructor);
   el.__ps = id;
   if (!wait) loadStateOf(el);
@@ -522,7 +594,13 @@ function loadStateOf(el) {
   const id = el.__ps;
   el.__ps = undefined;
   const s = stateOf(id, el.__sid === undefined);
-  if (s) for (const k in s) el.__v.set(k, s[k]);
+  if (s) {
+    const slotOf = el.constructor.__meta.slotOf;
+    for (const k in s) {
+      const x = slotOf[k];
+      if (x !== undefined) el.__v[x] = s[k];
+    }
+  }
 }
 
 function resumeEl(el) {
@@ -530,6 +608,7 @@ function resumeEl(el) {
   el.__lazy = false;
   if (el.__ps !== undefined) loadStateOf(el);
   waiting.delete(sid(el));
+  undelegate();
   el.__load();
 }
 
@@ -580,7 +659,7 @@ export function hydrateEl(el, id, meta) {
     el.__adoptMap = null;
   }
   unmark(map, logical);
-  el.removeAttribute('r:e');
+  if (el.hasAttribute('r:e')) el.removeAttribute('r:e');
   if (el.hasAttribute('r:s')) {
     el.__rss = true;
     el.removeAttribute('r:s');

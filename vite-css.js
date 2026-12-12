@@ -24,37 +24,56 @@ import { createStore } from './vite-css-store.js';
 const STENCIL_CSS_RE = /\.(?:css|scss|sass|less|styl)\?[^/]*\btag=/;
 export const STENCIL_CSS_PREFIX = '\0stencil-css:';
 
+let reqCwd = null;
+let reqInst = null;
+const projectRequire = () => {
+  const cwd = process.cwd();
+  if (cwd !== reqCwd) {
+    reqCwd = cwd;
+    reqInst = createRequire(join(cwd, 'noop.js'));
+  }
+  return reqInst;
+};
+
 const packageExists = (name) => {
   for (let dir = process.cwd(); ; dir = dirname(dir)) {
     if (existsSync(join(dir, 'node_modules', name, 'package.json'))) return true;
     if (dirname(dir) === dir) break;
   }
   try {
-    createRequire(join(process.cwd(), 'noop.js')).resolve(`${name}/package.json`);
+    projectRequire().resolve(`${name}/package.json`);
     return true;
   } catch {
     return false;
   }
 };
 
+const packageVersionCache = new Map();
+
 /**
  * The installed version of a package as the project (or, with `from`, that package) resolves it; null when unknown.
  * Found by walking up from the package's entry point: a package's `exports` may hide its package.json from `resolve`.
  */
 const packageVersion = (name, from) => {
+  const key = `${process.cwd()}\0${name}\0${from ?? ''}`;
+  if (packageVersionCache.has(key)) return packageVersionCache.get(key);
+  let version = null;
   try {
-    let req = createRequire(join(process.cwd(), 'noop.js'));
+    let req = projectRequire();
     if (from) req = createRequire(req.resolve(`${from}/package.json`));
     for (let dir = dirname(req.resolve(name)); ; dir = dirname(dir)) {
       try {
         const pkg = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8'));
-        if (pkg.name === name) return pkg.version ?? null;
+        if (pkg.name === name) {
+          version = pkg.version ?? null;
+          break;
+        }
       } catch {}
-      if (dirname(dir) === dir) return null;
+      if (dirname(dir) === dir) break;
     }
-  } catch {
-    return null;
-  }
+  } catch {}
+  packageVersionCache.set(key, version);
+  return version;
 };
 
 /**
@@ -64,7 +83,7 @@ const packageVersion = (name, from) => {
  */
 const importFromProject = async (name) => {
   try {
-    const mod = await import(pathToFileURL(createRequire(join(process.cwd(), 'noop.js')).resolve(name)).href);
+    const mod = await import(pathToFileURL(projectRequire().resolve(name)).href);
     // The CommonJS build (what `require.resolve` finds): its exports are the default, not named exports.
     return mod.default && typeof mod.default === 'object' ? { ...mod.default, ...mod } : mod;
   } catch {
@@ -79,7 +98,7 @@ const importFromProject = async (name) => {
 let stencilOptimizeCss;
 const loadStencilOptimizeCss = () =>
   (stencilOptimizeCss ??= (async () => {
-    const pkg = createRequire(join(process.cwd(), 'noop.js')).resolve('@stencil/core/package.json');
+    const pkg = projectRequire().resolve('@stencil/core/package.json');
     return (await import(pathToFileURL(join(dirname(pkg), 'dist/compiler/index.mjs')).href)).optimizeCss;
   })());
 
@@ -269,43 +288,51 @@ export function createCssPipeline(options = {}) {
   const sassMemo = new Map(); // key -> { css, deps, depHashes }
   const outputMemo = new Map(); // key -> { code, deps }
   let targets; // lightningcss' targets, resolved once
-  const resolveTargets = async () => {
+  let targetsPromise;
+  const resolveTargets = () => {
     if (targets !== undefined) return targets;
     if (!targetsOption) return (targets = null);
     if (typeof targetsOption === 'object' && !Array.isArray(targetsOption)) return (targets = targetsOption);
-    const explicit = targetsOption !== STENCIL_CSS_TARGETS;
-    // The resolved targets are a function of the query and of the browserslist, caniuse-lite and lightningcss versions (the
-    // browser data ships in caniuse-lite): kept on disk under that key, so a build does not load browserslist and its data (~40 ms).
-    const versions = [packageVersion('browserslist'), packageVersion('caniuse-lite', 'browserslist'), packageVersion('lightningcss')];
-    const cacheFile = diskCache && versions.every(Boolean) ? join(diskCache, '..', 'targets', `${sha('targets', ...versions, JSON.stringify(targetsOption))}.json`) : null;
-    if (cacheFile) {
-      try {
-        return (targets = JSON.parse(readFileSync(cacheFile, 'utf8')));
-      } catch {}
-    }
-    try {
-      const mod = await importFromProject('browserslist');
-      const browserslist = typeof mod === 'function' ? mod : mod.default;
-      targets = mods.lightningcss.browserslistToTargets(browserslist(targetsOption));
+    return (targetsPromise ??= (async () => {
+      const explicit = targetsOption !== STENCIL_CSS_TARGETS;
+      // The resolved targets are a function of the query and of the browserslist, caniuse-lite and lightningcss versions (the
+      // browser data ships in caniuse-lite): kept on disk under that key, so a build does not load browserslist and its data (~40 ms).
+      const versions = [packageVersion('browserslist'), packageVersion('caniuse-lite', 'browserslist'), packageVersion('lightningcss')];
+      const cacheFile = diskCache && versions.every(Boolean) ? join(diskCache, '..', 'targets', `${sha('targets', ...versions, JSON.stringify(targetsOption))}.json`) : null;
       if (cacheFile) {
         try {
-          mkdirSync(dirname(cacheFile), { recursive: true });
-          const tmp = `${cacheFile}.${process.pid}.tmp`;
-          writeFileSync(tmp, JSON.stringify(targets));
-          renameSync(tmp, cacheFile);
+          return (targets = JSON.parse(readFileSync(cacheFile, 'utf8')));
         } catch {}
       }
-    } catch (err) {
-      if (explicit) throw new Error(`[stencilrs] css.targets needs the browserslist package: ${err.message}`);
-      targets = null; // no browserslist here: no targets, as before
-    }
-    return targets;
+      try {
+        const mod = await importFromProject('browserslist');
+        const browserslist = typeof mod === 'function' ? mod : mod.default;
+        targets = mods.lightningcss.browserslistToTargets(browserslist(targetsOption));
+        if (cacheFile) {
+          try {
+            mkdirSync(dirname(cacheFile), { recursive: true });
+            const tmp = `${cacheFile}.${process.pid}.tmp`;
+            writeFileSync(tmp, JSON.stringify(targets));
+            renameSync(tmp, cacheFile);
+          } catch {}
+        }
+      } catch (err) {
+        if (explicit) {
+          targetsPromise = undefined;
+          throw new Error(`[stencilrs] css.targets needs the browserslist package: ${err.message}`);
+        }
+        targets = null; // no browserslist here: no targets, as before
+      }
+      return targets;
+    })());
   };
   // Sass: `sass-embedded` when the project has it (a native compiler process: stylesheets compile concurrently, off the main
   // thread), else `sass` (compiles synchronously, one at a time).
-  const sassPackage = packageExists('sass-embedded') ? 'sass-embedded' : 'sass';
-  const has = { sass: packageExists('sass-embedded') || packageExists('sass'), less: packageExists('less'), postcss: packageExists('postcss') && packageExists('postcss-load-config'), lightningcss: packageExists('lightningcss') };
+  const hasSassEmbedded = packageExists('sass-embedded');
+  const sassPackage = hasSassEmbedded ? 'sass-embedded' : 'sass';
+  const has = { sass: hasSassEmbedded || packageExists('sass'), less: packageExists('less'), postcss: packageExists('postcss') && packageExists('postcss-load-config'), lightningcss: packageExists('lightningcss') };
   const mods = {};
+  const loadingMods = {};
   // sass-embedded, unless it does not load (its platform binary is missing): then `sass`, if installed. Imported once; the
   // plugin starts it early (`preloadSass`) so the first stylesheet does not wait for the module to load.
   let sassModule;
@@ -314,6 +341,12 @@ export function createCssPipeline(options = {}) {
       if (sassPackage === 'sass' || !packageExists('sass')) throw err;
       return importFromProject('sass');
     }));
+  const loadMod = (name) => {
+    if (name in mods) return Promise.resolve(mods[name]);
+    return (loadingMods[name] ??= (name === 'sass' ? loadSassModule() : importFromProject(name))
+      .then((m) => (mods[name] = m))
+      .catch(() => (mods[name] = null)));
+  };
   const need = async (ext) => {
     const names = [];
     const wantsSass = has.sass && (ext === 'scss' || ext === 'sass');
@@ -321,21 +354,16 @@ export function createCssPipeline(options = {}) {
     else if (has.less && ext === 'less') names.push('less');
     if (has.postcss) names.push('postcss', 'postcss-load-config');
     if (has.lightningcss) names.push('lightningcss');
-    for (const name of names) {
-      if (name in mods) continue;
-      try {
-        if (name === 'sass') mods.sass = await loadSassModule();
-        else mods[name] = await importFromProject(name);
-      } catch {
-        mods[name] = null;
-      }
-    }
+    const missing = names.filter((n) => !(n in mods));
+    if (missing.length) await Promise.all(missing.map(loadMod));
     return names.every((n) => mods[n]);
   };
 
   // sass-embedded: one compiler process, shared; at most `availableParallelism()` compilations in flight. It is started on
-  // the first compilation and stopped by `dispose` (a running one keeps the process alive); a compilation after `dispose` starts a new one.
+  // the first compilation (or warmed by `preloadSass(true)` during builds) and stopped by `dispose` (a running one keeps the
+  // process alive); a compilation after `dispose` starts a new one.
   let asyncCompiler = null;
+  let compilerGen = 0;
   const maxConcurrent = Math.max(1, availableParallelism());
   let running = 0;
   const waiting = [];
@@ -367,11 +395,11 @@ export function createCssPipeline(options = {}) {
     return { css: result.css, deps };
   };
   let sassVersion;
-  const compileSass = async (source, filePath, indented) => {
+  const compileSass = async (source, filePath, indented, sourceHash = null) => {
     if (!memCache || sassOptionsKey === null) return await compileSassUncached(source, filePath, indented);
     sassVersion ??= String(mods.sass.info).split('\t')[1] ?? String(mods.sass.info); // 'dart-sass\t1.99.0\t...' and 'sass-embedded\t1.99.0\t...' alike: the cache does not depend on which package compiled
-    // The key: the file, its content, the syntax, Sass' version and options. The entry also holds the hash of each file Sass loaded.
-    const key = sha('sass', sassVersion, sassOptionsKey, indented, toRel(filePath), source);
+    // The key: the file, its content hash, the syntax, Sass' version and options. The entry also holds the hash of each file Sass loaded.
+    const key = sha('sass', sassVersion, sassOptionsKey, indented, toRel(filePath), sourceHash ?? sha(source));
     let hit = sassMemo.get(key);
     if (!hit && sassStore) hit = sassStore.get(key);
     if (hit && depsCurrent(hit.depHashes)) {
@@ -408,15 +436,15 @@ export function createCssPipeline(options = {}) {
    * @stencil/unplugin's `loadStencilCss`, without the final-output cache.
    * @returns `{ code, deps }`, or null to leave the stylesheet to @stencil/unplugin
    */
-  const loadUncached = async (id, isDev, known = null) => {
-    const { file, tag, encapsulation, mode } = parseStencilCssId(id);
-    if (!existsSync(file)) return { code: 'export default () => ""', deps: [] };
+  const loadUncached = async (id, isDev, known = null, sourceHash = null, parsed = null) => {
+    const { file, tag, encapsulation, mode } = parsed ?? parseStencilCssId(id);
+    if (known === null && !existsSync(file)) return { code: 'export default () => ""', deps: [] };
     const ext = extname(file).slice(1);
     if (!(await need(ext))) return null;
     let css = known ?? readSource(file); // `known`: what `load` just read
     let deps = [];
     let sassKey = null;
-    if (has.sass && (ext === 'scss' || ext === 'sass')) ({ css, deps, key: sassKey } = await compileSass(css, file, ext === 'sass'));
+    if (has.sass && (ext === 'scss' || ext === 'sass')) ({ css, deps, key: sassKey } = await compileSass(css, file, ext === 'sass', sourceHash));
     else if (has.less && ext === 'less') ({ css, deps } = await compileLess(css, file));
     // Everything after Sass is a function of the CSS it produced and of the id: reuse the whole output while both are unchanged.
     const outKey = sassKey ? sha(sassKey, id, isDev) : null;
@@ -523,20 +551,23 @@ export function createCssPipeline(options = {}) {
     }
     return (versionsKey = parts.join(','));
   };
-  const finalKey = (id, isDev, file, source) => {
+  const finalKey = (parsed, isDev, sourceHash) => {
     if (!memCache || transformOption || has.postcss) return null;
+    const { file, tag, encapsulation, mode } = parsed;
     const ext = extname(file).slice(1);
     if ((ext === 'scss' || ext === 'sass') && sassOptionsKey === null) return null;
     const versions = chainVersions();
     if (versions === null) return null;
-    const { tag, encapsulation, mode } = parseStencilCssId(id);
     const minify = minifyOption ?? (isDev ? false : 'whitespace');
-    return sha('css', OWN_KEY(), versions, ext, toRel(file), source, tag, encapsulation, mode, isDev, minify, JSON.stringify(targetsOption), ext === 'scss' || ext === 'sass' ? sassOptionsKey : '');
+    return sha('css', OWN_KEY(), versions, ext, toRel(file), sourceHash, tag, encapsulation, mode, isDev, minify, JSON.stringify(targetsOption), ext === 'scss' || ext === 'sass' ? sassOptionsKey : '');
   };
   const load = async function load(id, isDev) {
-    const { file } = parseStencilCssId(id);
-    const source = existsSync(file) ? readSource(file) : null;
-    const key = source === null ? null : finalKey(id, isDev, file, source);
+    const parsed = parseStencilCssId(id);
+    const { file } = parsed;
+    if (!existsSync(file)) return { code: 'export default () => ""', deps: [] };
+    const source = readSource(file);
+    const sourceHash = memCache ? sha(source) : null;
+    const key = sourceHash === null ? null : finalKey(parsed, isDev, sourceHash);
     if (key) {
       let hit = finalMemo.get(key);
       const disk = !hit && finalStore?.get(key);
@@ -546,7 +577,7 @@ export function createCssPipeline(options = {}) {
         return hit.out;
       }
     }
-    const out = await loadUncached(id, isDev, source);
+    const out = await loadUncached(id, isDev, source, sourceHash, parsed);
     if (key && out) {
       const depHashes = out.deps.map((d) => [toRel(d), fileHash(d)]);
       finalMemo.set(key, { out, depHashes });
@@ -561,15 +592,31 @@ export function createCssPipeline(options = {}) {
   };
   /**
    * Starts importing the Sass package without waiting for it (the plugin calls this once the project is known to have Sass
-   * stylesheets). Only the module is loaded: no compiler process starts, nothing keeps the process alive.
+   * stylesheets). With `warmCompiler` (builds, which call `dispose`), also warms `sass-embedded`'s async compiler process.
    */
-  load.preloadSass = () => {
+  load.preloadSass = (warmCompiler = false) => {
     // Not when the disk cache already holds stylesheets: a build that hits every one never loads Sass, and one that misses
     // starts the import at its first miss (`need`).
     try {
       if (finalStore?.populated) return;
     } catch {}
-    if (has.sass) loadSassModule().catch(() => {}); // a failure surfaces in `need`, as without the preload
+    if (!has.sass) return;
+    const gen = compilerGen;
+    const p = loadSassModule();
+    if (warmCompiler) {
+      p.then((mod) => {
+        if (gen !== compilerGen || !mod || !String(mod.info).startsWith('sass-embedded')) return;
+        if (!asyncCompiler) {
+          const c = mod.initAsyncCompiler();
+          c.catch(() => {
+            if (asyncCompiler === c) asyncCompiler = null;
+          });
+          asyncCompiler = c;
+        }
+      }).catch(() => {});
+    } else {
+      p.catch(() => {}); // a failure surfaces in `need`, as without the preload
+    }
   };
   /** Writes the cache entries made since the last call (one file per cache); also done when the process exits. */
   load.flush = () => {
@@ -583,9 +630,14 @@ export function createCssPipeline(options = {}) {
   };
   /** Stops the Sass compiler process (sass-embedded). A later compilation starts it again. */
   load.dispose = async () => {
+    compilerGen++;
     const compiler = asyncCompiler;
     asyncCompiler = null;
-    if (compiler) await (await compiler).dispose();
+    if (compiler) {
+      try {
+        await (await compiler).dispose();
+      } catch {}
+    }
   };
   return load;
 }

@@ -107,15 +107,16 @@ export function fastSerializeNodeToHtml(elm, serializationOptions = {}, original
     width += indent;
   };
 
-  const walk = (node) => {
+  const walk = (node, parentWs) => {
     const type = node.nodeType;
     const isShadowRoot = type === 11;
     if (type === 1 || isShadowRoot) {
       const tagName = isShadowRoot ? SHADOW_ROOT_TAG : getTagName(node);
       if (tagName === 'body') inBody = true;
+      const nodeWs = parentWs || WHITESPACE_SENSITIVE.has(node.nodeName);
       const ignoreTag = excludeTags != null && excludeTags.includes(tagName);
       if (ignoreTag === false) {
-        const sensitive = layout ? isWithinWhitespaceSensitive(node) : false;
+        const sensitive = layout ? nodeWs : false;
         if (newLines && !sensitive) {
           out += '\n';
           width = 0;
@@ -145,10 +146,14 @@ export function fastSerializeNodeToHtml(elm, serializationOptions = {}, original
         const attrsLength = attrs.length;
         // `attributes` is a Proxy over a MockAttributeMap; its array is the cheap way in.
         const items = attrs.__items;
+        let hasStyleAttr = false;
         for (let i = 0; i < attrsLength; i++) {
           const attr = items !== undefined ? items[i] : attrs.item(i);
           const attrName = attr.name;
-          if (attrName === 'style') continue;
+          if (attrName === 'style') {
+            hasStyleAttr = true;
+            continue;
+          }
           if (tag === 'template' && isShadowRoot && (attrName === 'shadowrootmode' || attrName === 'shadowrootdelegatesfocus' || attrName === 'shadowrootcustomelementregistry')) continue;
           const attrValue = attr.value;
           if (removeEmptyAttributes && attrValue === '' && REMOVE_EMPTY_ATTR.has(attrName)) continue;
@@ -191,8 +196,9 @@ export function fastSerializeNodeToHtml(elm, serializationOptions = {}, original
             width += attrValue.length + 3;
           }
         }
-        if (node.hasAttribute('style')) {
-          const cssText = node.style.cssText;
+        const styleObj = node.__style;
+        if (styleObj != null ? styleObj.length > 0 : hasStyleAttr && node.hasAttribute('style')) {
+          const cssText = (styleObj ?? node.style).cssText;
           if (lineWidth && width + cssText.length + 10 > approximateLineWidth) {
             out += `\nstyle="${escapeAttr(cssText)}">`;
             width = 0;
@@ -209,7 +215,7 @@ export function fastSerializeNodeToHtml(elm, serializationOptions = {}, original
         const shadowRoot = node.shadowRoot;
         if (shadowRoot != null && serializeShadowRoot !== false) {
           indent += indentSpaces;
-          walk(shadowRoot);
+          walk(shadowRoot, false);
           indent -= indentSpaces;
           const childNodes = getChildNodes(node);
           if (newLines && (childNodes.length === 0 || (childNodes.length === 1 && childNodes[0].nodeType === 3 && childNodes[0].nodeValue?.trim() === ''))) {
@@ -226,15 +232,17 @@ export function fastSerializeNodeToHtml(elm, serializationOptions = {}, original
             if (childNodeLength === 1 && childNodes[0].nodeType === 3 && (typeof childNodes[0].nodeValue !== 'string' || childNodes[0].nodeValue.trim() === '')) {
               // Only whitespace: the original writes nothing for it.
             } else {
-              const sensitive = layout ? isWithinWhitespaceSensitive(node) : false;
+              const sensitive = layout ? nodeWs : false;
               if (!sensitive && indenting && ignoreTag === false) indent += indentSpaces;
               // A hydrated Stencil component's own <template> (its declarative shadow root, from
               // parsed input) is replaced by a marker: the shadow root is serialized again above.
               let sId;
               let sIdRead = false;
+              // Children of `<template>` live under `node.content` (a detached fragment whose `parentNode` is null).
+              const childWs = tagName === 'template' ? false : nodeWs;
               for (let i = 0; i < childNodeLength; i++) {
                 const child = childNodes[i];
-                if (child.nodeName.toLowerCase() === 'template') {
+                if (child.nodeType === 1 && (child.nodeName === 'TEMPLATE' || child.nodeName.toLowerCase() === 'template')) {
                   if (!sIdRead) {
                     sId = node.attributes.getNamedItem(HYDRATE_ID);
                     sIdRead = true;
@@ -244,7 +252,7 @@ export function fastSerializeNodeToHtml(elm, serializationOptions = {}, original
                     continue;
                   }
                 }
-                walk(child);
+                walk(child, childWs);
               }
               if (ignoreTag === false) {
                 if (newLines && !sensitive) {
@@ -274,7 +282,7 @@ export function fastSerializeNodeToHtml(elm, serializationOptions = {}, original
       if (typeof text === 'string') {
         const trimmed = text.trim();
         if (trimmed === '') {
-          if (isWithinWhitespaceSensitive(node)) {
+          if (parentWs) {
             out += text;
             width += text.length;
           } else if (lineWidth && !inBody) {
@@ -287,7 +295,7 @@ export function fastSerializeNodeToHtml(elm, serializationOptions = {}, original
             } else out += ' ';
           }
         } else {
-          const sensitive = layout ? isWithinWhitespaceSensitive(node) : false;
+          const sensitive = layout ? parentWs : false;
           if (newLines && !sensitive) {
             out += '\n';
             width = 0;
@@ -298,14 +306,14 @@ export function fastSerializeNodeToHtml(elm, serializationOptions = {}, original
             const parent = node.parentNode;
             const parentTagName = parent != null && parent.nodeType === 1 ? parent.nodeName : null;
             if (typeof parentTagName === 'string' && NON_ESCAPABLE_CONTENT.has(parentTagName)) {
-              if (isWithinWhitespaceSensitive(node)) out += text;
+              if (parentWs) out += text;
               else {
                 out += trimmed;
                 length = trimmed.length;
               }
               width += length;
             } else {
-              if (layout ? sensitive : isWithinWhitespaceSensitive(node)) width += length;
+              if (parentWs) width += length;
               else {
                 if (/\s/.test(text.charAt(0))) text = ' ' + text.trimStart();
                 length = text.length;
@@ -329,7 +337,7 @@ export function fastSerializeNodeToHtml(elm, serializationOptions = {}, original
       const isHydrateAnnotation = value?.startsWith('r.') || value?.startsWith('o.') || value?.startsWith('s.') || value?.startsWith('t.');
       // `removeHtmlComments` keeps Stencil's own hydrate annotations.
       if (removeHtmlComments && !isHydrateAnnotation) return;
-      const sensitive = layout ? isWithinWhitespaceSensitive(node) : false;
+      const sensitive = layout ? parentWs : false;
       if (newLines && !sensitive) {
         out += '\n';
         width = 0;
@@ -340,7 +348,9 @@ export function fastSerializeNodeToHtml(elm, serializationOptions = {}, original
     } else if (type === 10) out += '<!doctype html>';
   };
 
+  const rootNode = !opts.fullDocument && elm.body ? elm.body : elm;
+  const baseWs = opts.outerHtml ? isWithinWhitespaceSensitive(elm.parentNode) : isWithinWhitespaceSensitive(rootNode);
   const children = !opts.fullDocument && elm.body ? Array.from(elm.body.childNodes) : opts.outerHtml ? [elm] : Array.from(getChildNodes(elm));
-  for (let i = 0, ii = children.length; i < ii; i++) walk(children[i]);
+  for (let i = 0, ii = children.length; i < ii; i++) walk(children[i], baseWs);
   return out.trim();
 }

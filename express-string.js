@@ -47,30 +47,45 @@ export const hasStringVariant = (href) => {
 const BODY_OPEN = /<body\b(?:"[^"]*"|'[^']*'|[^>"'])*>/i;
 const AFTER_HEAD = /<\/head\s*>/i;
 const AFTER_HTML = /<html\b(?:"[^"]*"|'[^']*'|[^>"'])*>/i;
+const BODY_RES = [BODY_OPEN, AFTER_HEAD, AFTER_HTML];
+const HEAD_END = Symbol('headEnd');
 
 /** `{ before, body, after }`: the document cut where its body's content starts and ends (HTML puts an unwritten `<body>` after `</head>`, or after `<html>`). */
 export const splitDocument = (html) => {
   let start = 0;
-  for (const re of [BODY_OPEN, AFTER_HEAD, AFTER_HTML]) {
-    const m = re.exec(html);
+  let headEnd;
+  for (let i = 0; i < BODY_RES.length; i++) {
+    const m = BODY_RES[i].exec(html);
     if (m) {
       start = m.index + m[0].length;
+      if (i === 1) headEnd = m.index;
+      else if (i === 2) headEnd = -1;
       break;
     }
   }
   let end = html.lastIndexOf('</body');
   if (end < start) end = html.lastIndexOf('</html');
   if (end < start) end = html.length;
-  return { before: html.slice(0, start), body: html.slice(start, end), after: html.slice(end) };
+  const parts = { before: html.slice(0, start), body: html.slice(start, end), after: html.slice(end) };
+  if (headEnd !== undefined) Object.defineProperty(parts, HEAD_END, { value: headEnd });
+  return parts;
 };
 
 // What a render starts with: the hydration chunk's modulepreload, then the `<style sty-id>` of the scoped and light components.
 const LEADING = /^(?:<link rel="modulepreload" href="[^"]*">)?(?:<style sty-id="[^"]*"[^>]*>[^<]*<\/style>)*/;
 
 /** The document `before` + the render `out` + `after`, with the render's leading `<link>` and `<style>` blocks put at the end of the `<head>` (the browser reads them first there). */
-export const assemble = ({ before, after }, out) => {
+export const assemble = (parts, out) => {
+  const { before, after } = parts;
   const lead = LEADING.exec(out)[0];
-  const head = lead ? before.search(/<\/head\s*>/i) : -1;
+  let head = -1;
+  if (lead) {
+    head = parts[HEAD_END];
+    if (head === undefined) {
+      head = before.search(AFTER_HEAD);
+      Object.defineProperty(parts, HEAD_END, { value: head });
+    }
+  }
   if (head < 0) return before + out + after;
   return before.slice(0, head) + lead + before.slice(head) + out.slice(lead.length) + after;
 };
@@ -81,6 +96,8 @@ export const assemble = ({ before, after }, out) => {
 // of the page count what components write, so the render and the hydration marks do not depend on them.
 const SCRIPT = /<script\b[^>]*>[\s\S]*?<\/script\s*>/gi;
 const STASH = 'stencilrs-script-';
+const RESTORE_RE = new RegExp(`<!--${STASH}(\\d+)-->`, 'g');
+const DOC_RE = /^\s*(?:<!--[\s\S]*?-->\s*)*<(?:!doctype\b|html[\s>])/i;
 const stashScripts = (markup) => {
   if (!markup.includes('<script') && !markup.includes('<SCRIPT')) return null;
   const scripts = [];
@@ -89,7 +106,7 @@ const stashScripts = (markup) => {
 };
 const restoreScripts = (out, scripts) => {
   let n = 0;
-  const back = out.replace(new RegExp(`<!--${STASH}(\\d+)-->`, 'g'), (_, i) => (n++, scripts[i]));
+  const back = out.replace(RESTORE_RE, (_, i) => (n++, scripts[i]));
   return n === scripts.length ? back : null; // a comment that did not come out as it went in: the caller renders the page whole
 };
 
@@ -106,7 +123,7 @@ export const loadStringRenderToString = async (href) => {
   const fell = new Map(); // body html -> why the string renderer gave it to happy-dom
   const render = await createRenderer(href, { renderer: 'string', onFallback: (why, html) => fell.set(html, why) });
   return async (html, options = {}) => {
-    const doc = options.fullDocument ?? /^\s*(?:<!--[\s\S]*?-->\s*)*<(?:!doctype\b|html[\s>])/i.test(html);
+    const doc = options.fullDocument ?? DOC_RE.test(html);
     if (options.idBase) throw new TypeError('stencilEngine: `idBase` is not supported by the stencilrs runtime: its hydration ids are numbered per render');
     const parts = doc ? splitDocument(html) : null;
     const whole = parts ? parts.body : html;
@@ -117,8 +134,17 @@ export const loadStringRenderToString = async (href) => {
     // A document is one render in document order: bare ids, as `'auto'` picks for a complete document. A fragment keeps 'auto' ('lists').
     if (parts && (call.compactIds === undefined || call.compactIds === 'auto')) call.compactIds = true;
     let rendered = markup;
-    let out = await render(markup, call);
-    if (stash && (out = restoreScripts(out, stash.scripts)) === null) out = await render((rendered = whole), call);
+    let out;
+    try {
+      out = await render(markup, call);
+      if (stash && (out = restoreScripts(out, stash.scripts)) === null) {
+        fell.delete(markup);
+        out = await render((rendered = whole), call);
+      }
+    } catch (e) {
+      fell.delete(rendered);
+      throw e;
+    }
     const diagnostics = [];
     const why = fell.get(rendered);
     if (why !== undefined) {
