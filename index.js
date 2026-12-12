@@ -76,16 +76,30 @@ export const analyze = (source, fileName, options = {}) =>
  * `compilerMeta` has each component's `static get COMPILER_META()` member text (one analysis, one generation; `complexTypes` stays as given).
  * `style: null` leaves styles out (Stencil's option; the default `'static'` keeps them).
  * @param {string} source module source (TS/TSX)
- * @param {{ file: string, componentExport?: 'customelement' | 'module' | 'lazy' | 'ssr' | null, componentMetadata?: 'compilerstatic' | 'result' | null, style?: 'static' | null, coreImportPath?: string, jsx?: 'classic' | 'automatic', jsxImportSource?: string, resolveImports?: boolean, complexTypes?: boolean, sourceMap?: boolean, transformAsBaseClass?: boolean, useDefineForClassFields?: boolean, pageServer?: boolean }} options
+ * @param {{ file: string, componentExport?: 'customelement' | 'module' | 'lazy' | 'ssr' | 'stencilrs' | null, componentMetadata?: 'compilerstatic' | 'result' | null, style?: 'static' | null, coreImportPath?: string, jsx?: 'classic' | 'automatic', jsxImportSource?: string, resolveImports?: boolean, complexTypes?: boolean, sourceMap?: boolean, transformAsBaseClass?: boolean, useDefineForClassFields?: boolean, pageServer?: boolean, ssrRender?: boolean }} options
  * @returns {{ code: string, map: string | null, compilerMeta: string[], components: object[], diagnostics: object[], baseClasses: string[] }}
  */
 export const transpile = (source, options) => JSON.parse(native.transpile(source, nativeOptions(options)));
 
+const SSR_RENDER_KEY = Symbol.for('stencilrs.ssrRenderDepth');
+/** Run `fn` with `ssrRender` defaulted to `enabled` for SSR `componentExport: 'stencilrs'` transpiles (used by `vite-string.js`). */
+export const withSsrRender = async (enabled, fn) => {
+  if (!enabled) return fn();
+  globalThis[SSR_RENDER_KEY] = (globalThis[SSR_RENDER_KEY] | 0) + 1;
+  try {
+    return await fn();
+  } finally {
+    globalThis[SSR_RENDER_KEY] = (globalThis[SSR_RENDER_KEY] | 0) - 1;
+  }
+};
+
 /** The options as the native binding names them (Stencil's `null` and `style: null` spellings). */
 function nativeOptions(options) {
   const { style, componentMetadata, ...rest } = options;
+  const ssrRender = options.ssrRender ?? (options.componentExport === 'stencilrs' && options.pageServer && (globalThis[SSR_RENDER_KEY] | 0) > 0 ? true : false);
   return {
     ...rest,
+    ...(ssrRender ? { ssrRender: true } : {}),
     ...(options.componentExport === null ? { componentExport: 'lazy' } : {}),
     ...(componentMetadata ? { componentMetadata, ...(componentMetadata === 'compilerstatic' ? { complexTypes: options.complexTypes ?? true } : {}) } : {}),
     ...(style === null ? { emitStyles: false } : {}),

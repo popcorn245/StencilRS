@@ -2079,49 +2079,103 @@ const ARM_STATE = { saved: null, proto: null };
 let ORIG = null; // the descriptors of the globals the host has (`undefined` for the others), when it has no DOM
 let OWN = null; // the indices of the globals ORIG has
 let TRAPS = null; // the object with all the traps, to sit between `globalThis` and its prototype
+let F_LEN = -1; // cached own DOM global indices when a foreign DOM shim is installed on globalThis
+let F_OWN = null;
+let F_DESC = null;
+const HAS_OWN = Object.prototype.hasOwnProperty;
+const ensureTraps = (n) => {
+  if (TRAPS === null) {
+    TRAPS = Object.create(Object.getPrototypeOf(globalThis));
+    for (let i = 0; i < n; i++) Object.defineProperty(TRAPS, DOM_GLOBALS[i], trapDescriptors[i]);
+  }
+};
 const arm = () => {
   const n = DOM_GLOBALS.length;
   // When another DOM renderer has installed its globals, they are shadowed for the render and put back.
   const foreign = 'document' in globalThis;
   let saved = null;
+  let ownList = null;
   let proto = null;
   if (foreign) {
-    saved = new Array(n);
-    for (let i = 0; i < n; i++) saved[i] = Object.getOwnPropertyDescriptor(globalThis, DOM_GLOBALS[i]);
+    ensureTraps(n);
+    const p = Object.getPrototypeOf(globalThis);
+    // Read all own descriptors BEFORE mutating globalThis's prototype so missing globals never trigger TRAPS.
+    const len = Object.getOwnPropertyNames(globalThis).length;
+    let rescan = F_OWN === null || len !== F_LEN;
+    let own = F_OWN;
+    let desc = F_DESC;
+    if (!rescan) {
+      for (let k = 0; k < own.length; k++) {
+        const d = Object.getOwnPropertyDescriptor(globalThis, DOM_GLOBALS[own[k]]);
+        if (d === undefined) {
+          rescan = true;
+          break;
+        }
+        desc[k] = d;
+      }
+    }
+    if (rescan) {
+      F_LEN = len;
+      own = F_OWN = [];
+      desc = F_DESC = [];
+      for (let i = 0; i < n; i++) {
+        if (HAS_OWN.call(globalThis, DOM_GLOBALS[i])) {
+          own.push(i);
+          desc.push(Object.getOwnPropertyDescriptor(globalThis, DOM_GLOBALS[i]));
+        }
+      }
+    }
+    if ((Object.getPrototypeOf(TRAPS) === p || Reflect.setPrototypeOf(TRAPS, p)) && Reflect.setPrototypeOf(globalThis, TRAPS)) {
+      proto = p;
+      ownList = own;
+      saved = desc;
+      for (let k = 0; k < ownList.length; k++) Reflect.defineProperty(globalThis, DOM_GLOBALS[ownList[k]], trapDescriptors[ownList[k]]);
+    } else {
+      saved = new Array(n);
+      for (let i = 0; i < n; i++) saved[i] = Object.getOwnPropertyDescriptor(globalThis, DOM_GLOBALS[i]);
+      for (let i = 0; i < n; i++) Reflect.defineProperty(globalThis, DOM_GLOBALS[i], trapDescriptors[i]);
+    }
   } else {
     if (ORIG === null) {
       ORIG = new Array(n);
       OWN = [];
       for (let i = 0; i < n; i++) if ((ORIG[i] = Object.getOwnPropertyDescriptor(globalThis, DOM_GLOBALS[i])) !== undefined) OWN.push(i);
-      TRAPS = Object.create(Object.getPrototypeOf(globalThis));
-      for (let i = 0; i < n; i++) Object.defineProperty(TRAPS, DOM_GLOBALS[i], trapDescriptors[i]);
+      ensureTraps(n);
     }
     const p = Object.getPrototypeOf(globalThis);
     if ((Object.getPrototypeOf(TRAPS) === p || Reflect.setPrototypeOf(TRAPS, p)) && Reflect.setPrototypeOf(globalThis, TRAPS)) proto = p;
+    if (proto === null) for (let i = 0; i < n; i++) Reflect.defineProperty(globalThis, DOM_GLOBALS[i], trapDescriptors[i]);
+    else for (let k = 0; k < OWN.length; k++) Reflect.defineProperty(globalThis, DOM_GLOBALS[OWN[k]], trapDescriptors[OWN[k]]);
   }
-  if (proto === null) for (let i = 0; i < n; i++) Reflect.defineProperty(globalThis, DOM_GLOBALS[i], trapDescriptors[i]);
-  else for (let k = 0; k < OWN.length; k++) Reflect.defineProperty(globalThis, DOM_GLOBALS[OWN[k]], trapDescriptors[OWN[k]]);
   for (let i = 0; i < TIMERS.length; i++) {
     const name = TIMERS[i];
     SAVED_TIMERS[i] = globalThis[name];
     globalThis[name] = TIMER_TRAPS[i];
   }
   ARM_STATE.saved = saved;
+  ARM_STATE.own = ownList;
   ARM_STATE.proto = proto;
   return ARM_STATE;
 };
 const disarm = (st) => {
   const n = DOM_GLOBALS.length;
-  const was = st.saved || ORIG;
   if (st.proto !== null) {
     Reflect.setPrototypeOf(globalThis, st.proto);
-    for (let k = 0; k < OWN.length; k++) Reflect.defineProperty(globalThis, DOM_GLOBALS[OWN[k]], was[OWN[k]]);
-  } else
+    if (st.own !== null) {
+      const own = st.own;
+      const desc = st.saved;
+      for (let k = 0; k < own.length; k++) Reflect.defineProperty(globalThis, DOM_GLOBALS[own[k]], desc[k]);
+    } else {
+      for (let k = 0; k < OWN.length; k++) Reflect.defineProperty(globalThis, DOM_GLOBALS[OWN[k]], ORIG[OWN[k]]);
+    }
+  } else {
+    const was = st.saved || ORIG;
     for (let i = 0; i < n; i++) {
       const d = was[i];
       if (d) Reflect.defineProperty(globalThis, DOM_GLOBALS[i], d);
       else Reflect.deleteProperty(globalThis, DOM_GLOBALS[i]);
     }
+  }
   for (let i = 0; i < TIMERS.length; i++) globalThis[TIMERS[i]] = SAVED_TIMERS[i];
 };
 
@@ -2334,10 +2388,142 @@ const BASE_KEY_COUNT = Object.keys(new Base()).length;
 const PURE_CTOR_RE = /^class\b[^{]*\{[\s\S]*?\bconstructor\s*\([^)]*\)\s*\{([^}]*)\}/;
 const PURE_STMT_RE = /^(?:\s*super\s*\([^)]*\)\s*;?|\s*this(?:\[["'][a-zA-Z_$][a-zA-Z0-9_$]*["']\]|\.[a-zA-Z_$][a-zA-Z0-9_$]*)\s*=\s*(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null|undefined|void\s+0|!0|!1)\s*;?)*\s*$/;
 const JSON_ESC = /["\\<\u0000-\u001f\ud800-\udfff]/;
+const SAFE_STR = /["&\\<>\u0000-\u001f\ud800-\udfff]/;
 const escJson = (v) => {
   const j = JSON.stringify(v);
   return j.includes('<') ? j.replace(/</g, '\\u003c') : j;
 };
+
+/** Compiled `__ssr` helpers (also exposed on `SpCtx` so compiled bundles need no extra imports). */
+export const __rs_ssrEsc = escText;
+export const __rs_ssrJson = (v) => {
+  if (typeof v === 'string') return JSON_ESC.test(v) ? escJson(v) : `"${v}"`;
+  if (typeof v === 'number') return Number.isFinite(v) ? `${v}` : null;
+  if (typeof v === 'boolean') return v ? 'true' : 'false';
+  if (v === null) return 'null';
+  return plain(v) ? escJson(v) : null;
+};
+const hasOwnSsr = (C) => C !== undefined && Object.prototype.hasOwnProperty.call(C, '__ssr') && typeof C.__ssr === 'function';
+export const __rs_ssrTag = (tag, props) => {
+  const C = tags.get(tag);
+  if (!hasOwnSsr(C)) return null;
+  if (props) {
+    const meta = C.__meta;
+    let ok = meta.$ssrOk;
+    if (ok === undefined) ok = meta.$ssrOk = Object.create(null);
+    let r = ok[props];
+    if (r === undefined) {
+      r = true;
+      const parts = props.split(',');
+      for (let i = 0; i < parts.length; i++) {
+        if (!(parts[i] in meta.members)) {
+          r = false;
+          break;
+        }
+      }
+      ok[props] = r;
+    }
+    if (!r) return null;
+  }
+  return C;
+};
+const ssrChildAttr = (C, cls) => {
+  const meta = C.__meta;
+  let cache = meta.$ssrCa;
+  if (cache === undefined) cache = meta.$ssrCa = Object.create(null);
+  let res = cache[cls];
+  if (res === undefined) {
+    const sc = meta.scoped ? (meta.$sc ||= { sid: meta.tag, cls: `sc-${meta.tag}`, op: ['c', `sc-${meta.tag}-h`], pair: null, co: `sc-${meta.tag}-h hydrated` }) : null;
+    res = cache[cls] = attrStr(applyOps([['class', cls]], sc ? [sc.op, HYDRATED] : ONLY_HYDRATED));
+  }
+  return res;
+};
+const ssrRootArgs = (C, attrs) => {
+  if (attrs.length === 0) return [null, undefined];
+  const meta = C.__meta;
+  const props = {};
+  for (let i = 0; i < attrs.length; i++) {
+    const [a, val] = attrs[i];
+    const nm = meta.attrs[a];
+    if (nm !== undefined) {
+      if (meta.deserializers[nm]) return null;
+      props[nm] = val;
+    }
+  }
+  const sc = meta.scoped ? (meta.$sc ||= { sid: meta.tag, cls: `sc-${meta.tag}`, op: ['c', `sc-${meta.tag}-h`], pair: null, co: `sc-${meta.tag}-h hydrated` }) : null;
+  return [props, attrStr(applyOps(attrs, sc ? [sc.op, HYDRATED] : ONLY_HYDRATED))];
+};
+class SpCtx {
+  constructor() {
+    this.S = SAFE_STR;
+    this.resume = false;
+    this.cid = false;
+    this.bare = false;
+    this.next = 0;
+    this.stateless = 0;
+    this.lastTag = null;
+    this.lastType = null;
+    this.lastNow = false;
+    this.lastEvs = null;
+    this.lastEvsNow = false;
+    this.buf = null;
+    this.state = null;
+    this.types = new Set();
+    this.seen = new Set();
+    this.eager = new Set();
+    this.styles = null;
+    this.done = null;
+    this.listen = null;
+  }
+  reset(resume, cid, bare, useBuf, page) {
+    this.resume = resume;
+    this.cid = cid;
+    this.bare = bare;
+    this.next = 0;
+    this.stateless = 0;
+    this.lastTag = null;
+    this.lastType = null;
+    this.lastNow = false;
+    this.lastEvs = null;
+    this.lastEvsNow = false;
+    this.buf = resume && useBuf ? (bare ? '0' : '') : null;
+    this.state = resume && !useBuf ? (bare ? ['0'] : []) : null;
+    if (this.types.size) this.types.clear();
+    if (this.seen.size) this.seen.clear();
+    if (this.eager.size) this.eager.clear();
+    this.styles = page.root.styles;
+    this.done = page.root.done;
+    this.listen = page.listen;
+    return this;
+  }
+  e(s) {
+    return escText(s);
+  }
+  ea(s) {
+    return escAttr(s);
+  }
+  j(v) {
+    return __rs_ssrJson(v);
+  }
+  js(s) {
+    return JSON_ESC.test(s) ? escJson(s) : `"${s}"`;
+  }
+  tag(t, p) {
+    return __rs_ssrTag(t, p);
+  }
+  ca(C, cls) {
+    return ssrChildAttr(C, cls);
+  }
+  sty(tag, style) {
+    this.done.add(tag);
+    this.styles.unshift(`<style sty-id="${tag}">${cssOf(style)}</style>`);
+  }
+}
+const SP_CTX = new SpCtx();
+const SP_ROOT = { styles: [], done: new Set() };
+const SP_PAGE = { hosts: [], lists: [], listen: null, resume: false, cid: false, elv: [], root: SP_ROOT, late: null, init: null, holes: null, place: false, inList: 0, pageHost: null };
+const NO_LATE = Object.freeze({ late: null });
+let SP_IN_USE = false;
 
 const spClassOk = (C) => {
   if (C === undefined) return false;
@@ -2515,6 +2701,7 @@ const spTmplInfo = (tmpl, s) => {
       const propSlots = [];
       const propFlags = [];
       const propIdx = [];
+      const propNames = [];
       if (ok && mp !== null) {
         for (let j = 0; j < mp.length; j++) {
           const [pi, type, name] = mp[j];
@@ -2523,9 +2710,10 @@ const spTmplInfo = (tmpl, s) => {
           propIdx.push(pi);
           propSlots.push(x);
           propFlags.push(meta.members[name][0]);
+          propNames.push(name);
         }
       }
-      if (ok) fastCmp = { C, meta, tag: op0.tag, attrs: op0.attrs, top: op0.top, m: op0.m, close: s.prog[1], propIdx, propSlots, propFlags };
+      if (ok) fastCmp = { C, meta, tag: op0.tag, attrs: op0.attrs, top: op0.top, m: op0.m, close: s.prog[1], propIdx, propSlots, propFlags, propNames };
     }
   }
   return (s.$sp = { byM, listEntry, fastCmp });
@@ -2663,8 +2851,36 @@ const spEmitList = (items, H, sp) => {
   const startStateless = sp.stateless;
   const fc = info0.fastCmp;
   if (fc !== null) {
-    const { C, meta, tag, attrs, top, m, close, propIdx, propSlots, propFlags } = fc;
+    const { C, meta, tag, attrs, top, m, close, propIdx, propSlots, propFlags, propNames } = fc;
     if (!spClassOk(C)) throw SP_BAIL;
+    if (hasOwnSsr(C)) {
+      const np = propIdx.length;
+      const sc = meta.scoped ? (meta.$sc ||= { sid: tag, cls: `sc-${tag}`, op: ['c', `sc-${tag}-h`], pair: null, co: `sc-${tag}-h hydrated` }) : null;
+      const ca = attrs.length === 0 ? undefined : attrStr(applyOps(attrs, sc ? [sc.op, HYDRATED] : ONLY_HYDRATED));
+      const cp = np > 0 ? {} : null;
+      const runSsr = (vals, base, emitMarks) => {
+        for (let j = 0; j < np; j++) {
+          const v = vals[propIdx[j]];
+          if (v !== null && (typeof v === 'object' || typeof v === 'function')) throw SP_BAIL;
+          cp[propNames[j]] = v;
+        }
+        const rn = emitMarks ? (m >= 0 ? ` r:n="${base + top},${base + s0.T + m}"` : ` r:n="${base + top}"`) : '';
+        const out = C.__ssr(cp, sp, rn, ca);
+        if (out === null) throw SP_BAIL;
+        return out;
+      };
+      const entry0 = runSsr(first.v, a + 2 * len + q * (len - 1), true);
+      let rest = '';
+      for (let i = 1; i < len; i++) {
+        const body = runSsr(items[i].v, a + 2 * len + q * (len - 1 - i), !elide);
+        if (elide) rest += body;
+        else rest += `<!--^t${a + 2 * i}-->${body}<!--^${a + 2 * i + 1}-->`;
+      }
+      if (elide && sp.stateless !== startStateless) throw SP_BAIL;
+      const cand = H.__live === liveBefore && sp.resume && H.__rc === 1;
+      const skip = cand && sp.stateless === startStateless ? (elide ? `~${last}:${total - 2 * (len - 1)}*${len}` : `~${last}:${total}`) : '';
+      return `<!--^t${a}${skip}-->${entry0}<!--^${a + 1}-->${rest}`;
+    }
     if (!tmpl0.prepared) {
       tmpl0.prepared = true;
       new C();
@@ -3016,69 +3232,79 @@ const spRenderHost = (host, sp, attrs, parentOps, rn, re) => {
 };
 
 const spTryRun = (tmpl, resume, ld, cid, nonce, preload) => {
+  if (SP_IN_USE) return null;
+  SP_IN_USE = true;
   const st = arm();
-  const page = (RC = {
-    hosts: [],
-    lists: [],
-    listen: Object.create(null),
-    resume,
-    cid,
-    elv: [],
-    root: { styles: [], done: new Set() },
-    late: null,
-    init: null,
-    holes: null,
-    place: false,
-    inList: 0,
-    pageHost: null,
-  });
+  if (SP_ROOT.styles.length) SP_ROOT.styles.length = 0;
+  if (SP_ROOT.done.size) SP_ROOT.done.clear();
   CTX = null;
   try {
     compiled(tmpl, true);
     const s = tmpl.s;
     if (!spPageOk(s)) return null;
     const bare = cid === true || cid === 'ids';
-    const sp = {
-      resume,
-      cid,
-      bare,
-      next: 0,
-      stateless: 0,
-      lastTag: null,
-      lastType: null,
-      lastNow: false,
-      lastEvs: null,
-      lastEvsNow: false,
-      state: resume ? (bare ? ['0'] : []) : null,
-      types: new Set(),
-      seen: new Set(),
-      eager: new Set(),
-      styles: page.root.styles,
-      done: page.root.done,
-      listen: page.listen,
-    };
+    let allRootSsr = true;
+    for (let i = 0; i < s.cmps.length; i++) {
+      const C = tags.get(s.cmps[i].tag);
+      if (!hasOwnSsr(C)) {
+        allRootSsr = false;
+        break;
+      }
+    }
+    // Pure `__ssr` trees never construct `Base` instances, so `lateChange` can never fire and `SP_PAGE`
+    // is safe to reuse; mixed trees allocate a per-render `page` so concurrent `await render()` calls
+    // cannot share `ctx.late`.
+    const page = (RC = allRootSsr
+      ? ((SP_PAGE.resume = resume), (SP_PAGE.cid = cid), (SP_PAGE.late = null), (SP_PAGE.listen = resume ? null : Object.create(null)), SP_PAGE)
+      : { hosts: [], lists: [], listen: Object.create(null), resume, cid, elv: [], root: SP_ROOT, late: null, init: null, holes: null, place: false, inList: 0, pageHost: null });
+    const sp = SP_CTX.reset(resume, cid, bare, allRootSsr, page);
     let body = '';
     const prog = s.prog;
-    for (let p = 0; p < prog.length; p++) {
-      const op = prog[p];
-      if (typeof op === 'string') {
-        body += op;
-      } else if (op.ci >= 0) {
-        const inst = newInstance(op.tag, op.attrs);
-        inst.__lt = s.cmps[op.ci];
-        body += spRenderHost(inst, sp, op.attrs, null, '', '');
-      } else {
-        body += op.str + '>';
+    if (allRootSsr && prog.length === 2 && typeof prog[0] !== 'string' && prog[0].ci === 0 && prog[0].attrs.length === 0 && typeof prog[1] === 'string' && prog[1].length === prog[0].tag.length + 3) {
+      const rendered = tags.get(prog[0].tag).__ssr(null, sp, '');
+      if (rendered === null) throw SP_BAIL;
+      body = rendered;
+    } else {
+      for (let p = 0; p < prog.length; p++) {
+        const op = prog[p];
+        if (typeof op === 'string') {
+          body += op;
+        } else if (op.ci >= 0) {
+          const C = tags.get(op.tag);
+          if (hasOwnSsr(C)) {
+            const args = ssrRootArgs(C, op.attrs);
+            if (args !== null) {
+              const rendered = C.__ssr(args[0], sp, '', args[1]);
+              if (rendered === null) throw SP_BAIL;
+              body += rendered;
+              const next = prog[p + 1];
+              const closeLen = op.tag.length + 3;
+              if (typeof next === 'string') {
+                if (next.length > closeLen) body += next.slice(closeLen);
+                p++;
+              }
+              continue;
+            }
+            if (allRootSsr) throw SP_BAIL;
+          }
+          const inst = newInstance(op.tag, op.attrs);
+          inst.__lt = s.cmps[op.ci];
+          body += spRenderHost(inst, sp, op.attrs, null, '', '');
+        } else {
+          body += op.str + '>';
+        }
       }
     }
     if (FELL !== null) throw new Fallback(FELL);
-    let head = sp.styles.join('');
+    let head = sp.styles.length ? sp.styles.join('') : '';
     if (sp.next && preload) head = preload + head;
     let tail = '';
     if (resume) {
-      const e = [...sp.types].join(',');
+      const e = sp.types.size === 0 ? '' : sp.types.size === 1 ? sp.types.values().next().value : [...sp.types].join(',');
       let json;
-      if (bare) {
+      if (sp.buf !== null) {
+        json = bare ? `[${sp.buf}]` : sp.buf ? `{${sp.buf.slice(1)}}` : '{}';
+      } else if (bare) {
         json = `[${sp.state.join(',')}]`;
       } else {
         let js = '';
@@ -3089,13 +3315,14 @@ const spTryRun = (tmpl, resume, ld, cid, nonce, preload) => {
         }
         json = `{${js}}`;
       }
-      tail += `<script type="rs/state" e="${e}"${ld ? ` ld="${ld}" lt="${[...sp.seen].filter((t) => !sp.eager.has(t))}"` : ''}>${json}</script>`;
+      const lt = ld ? (sp.eager.size === 0 ? [...sp.seen].join(',') : [...sp.seen].filter((t) => !sp.eager.has(t)).join(',')) : '';
+      tail += `<script type="rs/state" e="${e}"${ld ? ` ld="${ld}" lt="${lt}"` : ''}>${json}</script>`;
       if (e) tail += `<script${nonce}>(d=>{const q=[],t="${e}".split(","),f=e=>q.push([e,e.composedPath()]);for(const k of t)d.addEventListener(k,f,!0);d.__rsq={q,off(){for(const k of t)d.removeEventListener(k,f,!0)}};d.dispatchEvent(new Event("rsinit"))})(document)</script>`;
     }
     const out = head + body + tail;
     if (ld && resume && MAYBE_DEFINED) warnDefined(out);
     if (FELL !== null) throw new Fallback(FELL);
-    return { html: out, ctx: page, pure: true };
+    return { html: out, ctx: allRootSsr ? NO_LATE : page, pure: true };
   } catch (e) {
     if (e === SP_BAIL || e instanceof Fallback) return null;
     const fb = new Fallback(`${e && e.constructor && e.constructor.name}: ${e && e.message}`);
@@ -3105,6 +3332,7 @@ const spTryRun = (tmpl, resume, ld, cid, nonce, preload) => {
     RC = null;
     CTX = null;
     RENDERING = null;
+    SP_IN_USE = false;
     disarm(st);
   }
 };

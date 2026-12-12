@@ -440,11 +440,10 @@ export function stencilrs(options = {}) {
       featuresMod ??= await import('./runtime-features.js');
       featureScan ??= new featuresMod.FeatureScan();
       const { mode, features } = featureOption;
-      let chosen;
+      let chosen, opts = null;
       if (mode === 'all') chosen = featuresMod.allFeatures();
-      else if (mode === 'explicit') chosen = featuresMod.allFeatures(features);
       else {
-        const seen = new Set(); // 'auto' and 'client'
+        const seen = new Set(); // 'auto', 'client', and 'explicit' (for fine-grained internal runtime opts)
         const queue = [...[].concat(typeof buildInput === 'string' ? [buildInput] : Object.values(buildInput ?? {})), ...splitFiles.keys()];
         while (queue.length) {
           let id = queue.shift();
@@ -456,10 +455,13 @@ export function stencilrs(options = {}) {
           queue.push(...info.importedIds, ...info.dynamicallyImportedIds);
           for (const f of splitFiles.keys()) if (!seen.has(f)) queue.push(f); // `lazy`: components no module imports any more
         }
-        chosen = featuresMod.autoRuntimeFeatures(featureScan.features(seen), { client: mode === 'client', signals });
+        chosen = mode === 'explicit'
+          ? featuresMod.allFeatures(features)
+          : featuresMod.autoRuntimeFeatures(featureScan.features(seen), { client: mode === 'client', signals });
+        opts = featureScan.opts(seen, { vnode: chosen.vnode, light: chosen.light });
       }
       if (verbose) ctx.info?.(`[stencilrs] runtimeFeatures (${mode}): ${Object.entries(chosen).map(([k, v]) => `${k} ${v ? 'on' : 'off'}`).join(', ')}`);
-      return chosen;
+      return { chosen, opts };
     })();
     return featuresChosen;
   };
@@ -1031,8 +1033,8 @@ export function stencilrs(options = {}) {
       // `runtimeFeatures`: what each module of the build asks of the runtime (a compiled one is recorded again, from its metadata, below).
       if (featuresOn && !transformOpts?.ssr && !id.startsWith(BASE_PREFIX) && !OWN_RUNTIME_FILES.has(file) && /\.[cm]?[jt]sx?$/.test(file)) featureScan?.other(file, code);
       // `runtimeFeatures`: the runtime's own module gets its `__RS_FEAT_*__` constants as literals, before the bundler tree-shakes it.
-      if (featuresOn && !transformOpts?.ssr && code.includes('__RS_FEAT_') && /\.[cm]?js$/.test(file)) {
-        return chooseFeatures(this).then((chosen) => ({ code: featuresMod.applyRuntimeFeatures(code, chosen, { lazyHydration }), map: null }));
+      if (featuresOn && !transformOpts?.ssr && (code.includes('__RS_FEAT_') || code.includes('__RS_OPT_')) && /\.[cm]?js$/.test(file)) {
+        return chooseFeatures(this).then(({ chosen, opts }) => ({ code: featuresMod.applyRuntimeFeatures(code, chosen, { lazyHydration, opts }), map: null }));
       }
       // `foldRuntimeFlags`: the runtime's reads of `BUILD.x` become the literals, which the bundler cannot do through the object itself.
       if (!(ssr || transformOpts?.ssr) && STENCIL_DIST_RE.test(file)) {
@@ -1147,7 +1149,7 @@ export function stencilrs(options = {}) {
             if (featuresOn) {
               const refused = featuresMod.lightOffError(file, fine.components, featureOption.features);
               if (refused) this.error(`[stencilrs] ${refused}`);
-              featureScan?.compiled(file, { components: fine.components, code: fine.code, source: original });
+              featureScan?.compiled(file, { components: fine.components, code: fine.code, source: original, baseClasses: fine.baseClasses });
             }
             if (!fine.components.length) return null;
             for (const base of fine.baseClasses) {
@@ -1445,11 +1447,19 @@ export function stencilrs(options = {}) {
       if (error && !this.meta?.watchMode) await loadCss?.dispose();
       // 'auto' was decided from the modules loaded from the entries; every module is known now. One that needs a feature the choice left out
       // (something loaded another way) must not be built into a page that fails at run time.
-      if (featuresOn && !error && featureOption.mode !== 'all' && featureOption.mode !== 'explicit' && featuresChosen) {
-        const chosen = await featuresChosen;
-        const used = featureScan.features(this.getModuleIds());
-        const short = ['light', 'vnode', 'signals'].filter((k) => used[k] && !chosen[k]);
-        if (short.length) this.error(`[stencilrs] runtimeFeatures 'auto' left out ${short.join(', ')}, which modules of this build use (${short.map((k) => `${k}: ${used.files[k].slice(0, 3).join(', ')}`).join('; ')}), found after the runtime was built. Set runtimeFeatures explicitly (\`{ ${short.map((k) => `${k}: true`).join(', ')} }\`) or \`false\`.`);
+      if (featuresOn && !error && featureOption.mode !== 'all' && featuresChosen) {
+        const { chosen, opts } = await featuresChosen;
+        const ids = this.getModuleIds();
+        if (featureOption.mode !== 'explicit') {
+          const used = featureScan.features(ids);
+          const short = ['light', 'vnode', 'signals'].filter((k) => used[k] && !chosen[k]);
+          if (short.length) this.error(`[stencilrs] runtimeFeatures 'auto' left out ${short.join(', ')}, which modules of this build use (${short.map((k) => `${k}: ${used.files[k].slice(0, 3).join(', ')}`).join('; ')}), found after the runtime was built. Set runtimeFeatures explicitly (\`{ ${short.map((k) => `${k}: true`).join(', ')} }\`) or \`false\`.`);
+        }
+        if (opts) {
+          const usedOpts = featureScan.opts(ids, { vnode: chosen.vnode, light: chosen.light });
+          const miss = featuresMod.RUNTIME_OPTS.filter((k) => usedOpts[k] && !opts[k]);
+          if (miss.length) this.error(`[stencilrs] runtimeFeatures left out runtime capability ${miss.join(', ')}, needed by a module found after the runtime was built. Set \`runtimeFeatures: false\` to keep the whole runtime.`);
+        }
       }
       // `foldRuntimeFlags` computed the flags from the components its scan found. A module that uses the runtime and was not scanned (reached through an
       // alias, say) has its features missing from them, and the output is made already: say so, with the files.

@@ -278,12 +278,14 @@ pub fn generate(
         }
         // Decorators that are not Stencil's own: members, then the class's, after the class and
         // before `__rs_define` registers it (`docs/decorators.md`).
+        let mut has_custom_decs = false;
         if let Some(cls) = &name {
             let mut calls = custom_member_calls(class, source, &mut ed, cls, &is_custom);
 
             calls.extend(custom_class_call(class, source, cls, &is_custom));
             if !calls.is_empty() {
                 uses_decorate = true;
+                has_custom_decs = true;
                 after_classes.push((stmt_end, calls.join("\n")));
             }
             if let (Some(o), true) = (page_options, opts.page_server) {
@@ -292,6 +294,21 @@ pub fn generate(
         }
 
         let (Some(cmp), Some(name)) = (cmp, name) else { continue };
+        if opts.ssr_render && !has_custom_decs && page_options.is_none() {
+            let scope_cls = (cmp.encapsulation == Encapsulation::Scoped && !styles_of(cmp).is_empty())
+                .then(|| format!("sc-{}", cmp.tag_name));
+            if let Some(method) = crate::ssr::compile_component(
+                class,
+                &name,
+                cmp,
+                source,
+                scope_cls.as_deref(),
+                &jsx.host_name,
+                &jsx.fragment_name,
+            ) {
+                ed.insert(class.body.span.end - 1, method);
+            }
+        }
         if cmp.form_associated {
             ed.insert(class.body.span.start + 1, " static get formAssociated() { return true; } ");
         }

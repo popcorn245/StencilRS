@@ -35,7 +35,7 @@ use crate::jsdoc;
 use crate::locals::{LocalType, Locals};
 use crate::meta::*;
 use crate::prop_type::{classify_annotation, classify_initializer};
-use crate::resolve::Resolver;
+use crate::resolve::{Resolver, classify_annotation_targeted};
 use crate::scope_css::{scope_css, scope_id};
 use crate::types::{
     Registry, Ty, UNION_ORDER_LEFT_TO_STENCIL, UNION_ORDER_PROGRAM_REASON, Unsupported,
@@ -213,6 +213,14 @@ impl Ctx<'_> {
     /// Stencil throws: an exception, not a diagnostic. The first one wins.
     fn throw(&mut self, message: impl Into<String>) {
         self.thrown.get_or_insert_with(|| message.into());
+    }
+
+    fn classify_type(&self, ty: &TSType, locals: &Locals) -> PropType {
+        if let Some(resolver) = self.resolver.filter(|r| !r.has_defs()) {
+            classify_annotation_targeted(ty, locals, resolver, self.file)
+        } else {
+            classify_annotation(ty, locals)
+        }
     }
 
     /// A member's name: `[KEY]` as written, or (`resolve`, as `tsPropDeclName` does for
@@ -807,7 +815,7 @@ fn class_members(ctx: &mut Ctx, class: &Class, locals: &Locals) -> Members {
                     let opts = ctx.arg(call, 0, locals);
                     let (prop_type, original) = match &p.type_annotation {
                         Some(t) => (
-                            classify_annotation(&t.type_annotation, locals),
+                            ctx.classify_type(&t.type_annotation, locals),
                             ctx.text(t.type_annotation.span()).to_owned(),
                         ),
                         None => classify_initializer(p.value.as_ref(), locals, ctx.source),
@@ -1791,7 +1799,7 @@ fn getter_prop<'x, 'a>(
     };
     let field_type = |f: &PropertyDefinition| match &f.type_annotation {
         Some(t) => (
-            classify_annotation(&t.type_annotation, locals),
+            ctx.classify_type(&t.type_annotation, locals),
             ctx.text(t.type_annotation.span()).to_owned(),
         ),
         None => classify_initializer(f.value.as_ref(), locals, ctx.source),
@@ -1799,7 +1807,7 @@ fn getter_prop<'x, 'a>(
 
     let (prop_type, original) = match (&m.value.return_type, first_return) {
         (Some(t), _) => (
-            classify_annotation(&t.type_annotation, locals),
+            ctx.classify_type(&t.type_annotation, locals),
             ctx.text(t.type_annotation.span()).to_owned(),
         ),
         (None, Some(Some(Expression::StaticMemberExpression(e))))

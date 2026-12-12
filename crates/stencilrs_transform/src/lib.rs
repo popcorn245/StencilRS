@@ -25,6 +25,7 @@ mod prop_type;
 mod resolve;
 pub mod scope_css;
 mod sourcemap;
+mod ssr;
 mod types;
 mod union_order;
 

@@ -9,24 +9,36 @@
 //! Only owned, plain data is cached (never oxc ASTs or `Rc`s). Each cache is bounded; at the
 //! limit it is emptied, which costs a re-read, never a wrong answer.
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 use std::cell::RefCell;
+use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::time::{Duration, Instant, SystemTime};
 
+use crate::meta::PropType;
 use crate::resolve::{TypeSummary, ValueSummary};
 
 const MAX_MODULES: usize = 4096;
+const MAX_SHALLOW_MODULES: usize = 4096;
+const MAX_EXPORTED_TYPES: usize = 4096;
 const MAX_TSCONFIGS: usize = 1024;
 const MAX_RESOLVED_FILES: usize = 8192;
 const MAX_RESOLVED_PACKAGES: usize = 4096;
 const MAX_PKG_JSONS: usize = 1024;
 const MAX_TAG_INDEXES: usize = 64;
+const STAMP_SHARDS: usize = 16;
 /// How long "no component declares this tag" is believed before the project is walked again.
 const TAG_MISS_TTL: Duration = Duration::from_secs(1);
 /// Folders nested deeper than this under `src` are not walked.
 const MAX_TAG_DEPTH: u8 = 12;
+
+static NEXT_DEP_ID: AtomicU64 = AtomicU64::new(1);
+
+fn next_dep_id() -> u64 {
+    NEXT_DEP_ID.fetch_add(1, Ordering::Relaxed)
+}
 
 /// What a file looked like when it was read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -35,37 +47,72 @@ pub struct Stamp {
     len: u64,
 }
 
-/// Shared `stat()` cache scoped to one `transpileMany` batch (or one `transpile` call).
-/// Dropped as soon as the call/batch finishes so file edits between calls are always seen
+struct BatchStampsInner {
+    shards: [RwLock<FxHashMap<PathBuf, Option<Stamp>>>; STAMP_SHARDS],
+    /// Monotonic cache-entry `dep_id`s already verified fresh in this batch.
+    fresh_ids: RwLock<FxHashSet<u64>>,
+}
+
+impl Default for BatchStampsInner {
+    fn default() -> Self {
+        BatchStampsInner {
+            shards: std::array::from_fn(|_| RwLock::default()),
+            fresh_ids: RwLock::default(),
+        }
+    }
+}
+
+/// Shared `stat()` and freshness cache scoped to one `transpileMany` batch (or one `transpile`
+/// call). Dropped as soon as the call/batch finishes so file edits between calls are always seen
 /// immediately on the next call.
 #[derive(Clone, Default)]
-pub struct BatchStamps(Arc<RwLock<FxHashMap<PathBuf, Option<Stamp>>>>);
+pub struct BatchStamps(Arc<BatchStampsInner>);
+
+/// Per-thread mirror of the active `BatchStamps`, avoiding cross-thread `Arc` refcount bouncing
+/// and `RwLock` traffic on repeated lookups of the same files or dependency sets.
+struct LocalBatch {
+    shared: BatchStamps,
+    stamps: FxHashMap<PathBuf, Option<Stamp>>,
+    fresh_ids: FxHashSet<u64>,
+}
 
 thread_local! {
-    static ACTIVE_STAMPS: RefCell<Option<BatchStamps>> = const { RefCell::new(None) };
+    static ACTIVE_BATCH: RefCell<Option<LocalBatch>> = const { RefCell::new(None) };
 }
 
 /// Run `f` with `stamps` as the active thread-local stamp cache (used by `transpileMany` workers).
 pub fn with_batch_stamps<R>(stamps: &BatchStamps, f: impl FnOnce() -> R) -> R {
-    struct Guard(Option<BatchStamps>);
+    struct Guard(Option<LocalBatch>);
     impl Drop for Guard {
         fn drop(&mut self) {
-            ACTIVE_STAMPS.with(|cell| *cell.borrow_mut() = self.0.take());
+            ACTIVE_BATCH.with(|cell| *cell.borrow_mut() = self.0.take());
         }
     }
-    let prev = ACTIVE_STAMPS.with(|cell| cell.borrow_mut().replace(stamps.clone()));
+    let prev = ACTIVE_BATCH.with(|cell| {
+        cell.borrow_mut().replace(LocalBatch {
+            shared: stamps.clone(),
+            stamps: FxHashMap::default(),
+            fresh_ids: FxHashSet::default(),
+        })
+    });
     let _guard = Guard(prev);
     f()
 }
 
 /// Run `f` with a per-call stamp cache when no outer batch stamp cache is active.
 pub fn with_call_stamps<R>(f: impl FnOnce() -> R) -> R {
-    let already_active = ACTIVE_STAMPS.with(|cell| cell.borrow().is_some());
+    let already_active = ACTIVE_BATCH.with(|cell| cell.borrow().is_some());
     if already_active {
         return f();
     }
     let local = BatchStamps::default();
     with_batch_stamps(&local, f)
+}
+
+fn path_shard(path: &Path) -> usize {
+    let mut h = FxHasher::default();
+    path.as_os_str().hash(&mut h);
+    (h.finish() as usize) & (STAMP_SHARDS - 1)
 }
 
 fn stat_uncached(path: &Path) -> Option<Stamp> {
@@ -76,57 +123,131 @@ fn stat_uncached(path: &Path) -> Option<Stamp> {
     })
 }
 
+fn stamp_in_local(local: &mut LocalBatch, path: &Path) -> Option<Stamp> {
+    if let Some(&hit) = local.stamps.get(path) {
+        return hit;
+    }
+    let shard = &local.shared.0.shards[path_shard(path)];
+    if let Some(&hit) = shard.read().unwrap_or_else(|p| p.into_inner()).get(path) {
+        local.stamps.insert(path.to_owned(), hit);
+        return hit;
+    }
+    let val = stat_uncached(path);
+    shard
+        .write()
+        .unwrap_or_else(|p| p.into_inner())
+        .insert(path.to_owned(), val);
+    local.stamps.insert(path.to_owned(), val);
+    val
+}
+
 /// The stamp of a regular file, or `None` when there is none (missing, or not a file).
 pub fn stamp(path: &Path) -> Option<Stamp> {
-    let batch = ACTIVE_STAMPS.with(|cell| cell.borrow().clone());
-    if let Some(BatchStamps(map)) = batch {
-        if let Some(&hit) = map.read().unwrap_or_else(|p| p.into_inner()).get(path) {
-            return hit;
+    ACTIVE_BATCH.with(|cell| {
+        let mut borrow = cell.borrow_mut();
+        if let Some(local) = borrow.as_mut() {
+            return stamp_in_local(local, path);
         }
-        let val = stat_uncached(path);
-        map.write()
-            .unwrap_or_else(|p| p.into_inner())
-            .insert(path.to_owned(), val);
-        return val;
-    }
-    stat_uncached(path)
+        drop(borrow);
+        stat_uncached(path)
+    })
+}
+
+#[derive(Debug)]
+struct DepInner {
+    path: PathBuf,
+    stamp: Option<Stamp>,
+    report_path: String,
+    report_stamp: Option<String>,
 }
 
 /// A file a cached result was derived from. `stamp: None` records that the file was absent,
 /// so creating it later invalidates the result.
 #[derive(Clone, Debug)]
-pub struct Dep {
-    pub path: PathBuf,
-    pub stamp: Option<Stamp>,
-}
+pub struct Dep(Arc<DepInner>);
 
 impl Dep {
+    pub fn path(&self) -> &Path {
+        &self.0.path
+    }
+
+    pub fn stamp(&self) -> Option<Stamp> {
+        self.0.stamp
+    }
+
     /// The file as a build tool can compare it later: its path and a stamp string
     /// (`<mtime in ns>:<size>`, as `fs.statSync(path, { bigint: true })` reports them), or `None`
     /// when the file was absent.
     pub fn report(&self) -> (String, Option<String>) {
-        let stamp = self.stamp.map(|s| {
-            let ns = s
-                .mtime
-                .and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok())
-                .map(|d| d.as_nanos().to_string())
-                .unwrap_or_else(|| "none".into());
-            format!("{ns}:{}", s.len)
-        });
-        (self.path.to_string_lossy().replace('\\', "/"), stamp)
+        (self.0.report_path.clone(), self.0.report_stamp.clone())
     }
 
     /// The file as it is now.
     pub fn of(path: &Path) -> Dep {
-        Dep {
+        let s = stamp(path);
+        let raw = path.to_string_lossy();
+        let report_path = if raw.contains('\\') {
+            raw.replace('\\', "/")
+        } else {
+            raw.into_owned()
+        };
+        let report_stamp = s.map(|st| {
+            match st
+                .mtime
+                .and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok())
+            {
+                Some(d) => format!("{}:{}", d.as_nanos(), st.len),
+                None => format!("none:{}", st.len),
+            }
+        });
+        Dep(Arc::new(DepInner {
             path: path.to_owned(),
-            stamp: stamp(path),
-        }
+            stamp: s,
+            report_path,
+            report_stamp,
+        }))
     }
 }
 
-fn fresh(deps: &[Dep]) -> bool {
-    deps.iter().all(|d| stamp(&d.path) == d.stamp)
+fn fresh_id(id: u64, deps: &[Dep]) -> bool {
+    if deps.is_empty() {
+        return true;
+    }
+    ACTIVE_BATCH.with(|cell| {
+        let mut borrow = cell.borrow_mut();
+        let Some(local) = borrow.as_mut() else {
+            drop(borrow);
+            return deps.iter().all(|d| stat_uncached(d.path()) == d.stamp());
+        };
+        if local.fresh_ids.contains(&id) {
+            return true;
+        }
+        if local
+            .shared
+            .0
+            .fresh_ids
+            .read()
+            .unwrap_or_else(|p| p.into_inner())
+            .contains(&id)
+        {
+            local.fresh_ids.insert(id);
+            return true;
+        }
+        let ok = deps
+            .iter()
+            .all(|d| stamp_in_local(local, d.path()) == d.stamp());
+        if ok {
+            local.fresh_ids.insert(id);
+            local
+                .shared
+                .0
+                .fresh_ids
+                .write()
+                .unwrap_or_else(|p| p.into_inner())
+                .insert(id);
+        }
+        ok
+    })
 }
 
 fn read_map<K, V>(
@@ -148,19 +269,19 @@ fn write_map<K, V>(
 /// The exports of a module, shared between calls.
 #[derive(Clone)]
 pub struct Exports {
-    pub file: String,
+    pub file: Arc<str>,
     pub types: Arc<FxHashMap<String, TypeSummary>>,
     pub values: Arc<FxHashMap<String, ValueSummary>>,
 }
 
-#[derive(Clone)]
 struct ModuleEntry {
     exports: Exports,
     /// The module and every module its summary was merged from.
     deps: Arc<Vec<Dep>>,
+    dep_id: u64,
 }
 
-type Modules = OnceLock<RwLock<FxHashMap<PathBuf, ModuleEntry>>>;
+type Modules = OnceLock<RwLock<FxHashMap<PathBuf, Arc<ModuleEntry>>>>;
 
 static MODULES: Modules = OnceLock::new();
 /// Summaries of modules read as the entry point of a walk (nothing in progress), kept apart from
@@ -170,8 +291,8 @@ static ROOTS: Modules = OnceLock::new();
 
 fn lookup(map: &'static Modules, path: &Path) -> Option<(Exports, Arc<Vec<Dep>>)> {
     let entry = read_map(map).get(path)?.clone();
-    if fresh(&entry.deps) {
-        return Some((entry.exports, entry.deps));
+    if fresh_id(entry.dep_id, &entry.deps) {
+        return Some((entry.exports.clone(), entry.deps.clone()));
     }
     write_map(map).remove(path);
     None
@@ -182,7 +303,14 @@ fn store(map: &'static Modules, path: &Path, exports: Exports, deps: Arc<Vec<Dep
     if modules.len() >= MAX_MODULES {
         modules.clear();
     }
-    modules.insert(path.to_owned(), ModuleEntry { exports, deps });
+    modules.insert(
+        path.to_owned(),
+        Arc::new(ModuleEntry {
+            exports,
+            deps,
+            dep_id: next_dep_id(),
+        }),
+    );
 }
 
 /// The cached summary of the module at `path`, if none of the files it came from has changed.
@@ -203,32 +331,127 @@ pub fn store_root(path: &Path, exports: Exports, deps: Arc<Vec<Dep>>) {
     store(&ROOTS, path, exports, deps);
 }
 
-#[derive(Clone)]
+/// Shallow per-file type export index: local type declarations plus re-export edges without
+/// eagerly walking barrel re-exports.
+#[derive(Debug)]
+pub struct ShallowModule {
+    pub local_types: FxHashMap<String, (PropType, PropType)>,
+    /// `exported_name -> (specifier, original_name)` for `export { A as B } from './x'` and
+    /// `import { A as L } from './x'; export { L as B }`.
+    pub named_reexports: FxHashMap<String, (String, String)>,
+    /// `export * from './x'` specifiers in source order.
+    pub star_reexports: Vec<String>,
+    pub deps: Arc<Vec<Dep>>,
+}
+
+struct ShallowModuleEntry {
+    module: Arc<ShallowModule>,
+    dep_id: u64,
+}
+
+static SHALLOW_MODULES: OnceLock<RwLock<FxHashMap<PathBuf, Arc<ShallowModuleEntry>>>> =
+    OnceLock::new();
+
+pub fn shallow_module(path: &Path) -> Option<Arc<ShallowModule>> {
+    let entry = read_map(&SHALLOW_MODULES).get(path)?.clone();
+    if fresh_id(entry.dep_id, &entry.module.deps) {
+        return Some(entry.module.clone());
+    }
+    write_map(&SHALLOW_MODULES).remove(path);
+    None
+}
+
+pub fn store_shallow_module(path: &Path, module: Arc<ShallowModule>) {
+    let mut map = write_map(&SHALLOW_MODULES);
+    if map.len() >= MAX_SHALLOW_MODULES {
+        map.clear();
+    }
+    map.insert(
+        path.to_owned(),
+        Arc::new(ShallowModuleEntry {
+            module,
+            dep_id: next_dep_id(),
+        }),
+    );
+}
+
+struct ExportedTypeEntry {
+    /// `Some((flags, keyof))` when exported, `None` when the module exists but doesn't export it.
+    result: Option<(PropType, PropType)>,
+    deps: Arc<Vec<Dep>>,
+    dep_id: u64,
+}
+
+static EXPORTED_TYPES: OnceLock<
+    RwLock<FxHashMap<PathBuf, FxHashMap<String, Arc<ExportedTypeEntry>>>>,
+> = OnceLock::new();
+
+pub fn exported_type(
+    path: &Path,
+    name: &str,
+) -> Option<(Option<(PropType, PropType)>, Arc<Vec<Dep>>)> {
+    let entry = read_map(&EXPORTED_TYPES).get(path)?.get(name)?.clone();
+    if fresh_id(entry.dep_id, &entry.deps) {
+        return Some((entry.result, entry.deps.clone()));
+    }
+    let mut map = write_map(&EXPORTED_TYPES);
+    if let Some(inner) = map.get_mut(path) {
+        inner.remove(name);
+    }
+    None
+}
+
+pub fn store_exported_type(
+    path: &Path,
+    name: &str,
+    result: Option<(PropType, PropType)>,
+    deps: Arc<Vec<Dep>>,
+) {
+    let mut map = write_map(&EXPORTED_TYPES);
+    if map.len() >= MAX_EXPORTED_TYPES {
+        map.clear();
+    }
+    let inner = map.entry(path.to_owned()).or_default();
+    if inner.len() >= MAX_EXPORTED_TYPES {
+        inner.clear();
+    }
+    inner.insert(
+        name.to_owned(),
+        Arc::new(ExportedTypeEntry {
+            result,
+            deps,
+            dep_id: next_dep_id(),
+        }),
+    );
+}
+
 struct TsconfigFileEntry {
     strict: bool,
     stable: bool,
     /// This `tsconfig.json` and its `extends` chain.
     deps: Arc<Vec<Dep>>,
+    dep_id: u64,
 }
 
-#[derive(Clone)]
 struct TsconfigDirEntry {
     strict: bool,
     stable: bool,
     /// The directory holding the governing `tsconfig.json`, if any.
-    tsconfig_dir: Option<PathBuf>,
+    tsconfig_dir: Option<Arc<PathBuf>>,
     /// Every `tsconfig.json` looked for on the way up (absent ones too), and the `extends` chain.
     deps: Arc<Vec<Dep>>,
+    dep_id: u64,
 }
 
-static TSCONFIG_FILES: OnceLock<RwLock<FxHashMap<PathBuf, TsconfigFileEntry>>> = OnceLock::new();
-static TSCONFIG_DIRS: OnceLock<RwLock<FxHashMap<PathBuf, TsconfigDirEntry>>> = OnceLock::new();
+static TSCONFIG_FILES: OnceLock<RwLock<FxHashMap<PathBuf, Arc<TsconfigFileEntry>>>> =
+    OnceLock::new();
+static TSCONFIG_DIRS: OnceLock<RwLock<FxHashMap<PathBuf, Arc<TsconfigDirEntry>>>> = OnceLock::new();
 
 /// Parsed options for a specific `tsconfig.json` file (and its `extends` chain), if unchanged.
 pub fn tsconfig_file(path: &Path) -> Option<(bool, bool, Arc<Vec<Dep>>)> {
     let entry = read_map(&TSCONFIG_FILES).get(path)?.clone();
-    if fresh(&entry.deps) {
-        return Some((entry.strict, entry.stable, entry.deps));
+    if fresh_id(entry.dep_id, &entry.deps) {
+        return Some((entry.strict, entry.stable, entry.deps.clone()));
     }
     write_map(&TSCONFIG_FILES).remove(path);
     None
@@ -241,19 +464,25 @@ pub fn store_tsconfig_file(path: &Path, strict: bool, stable: bool, deps: Arc<Ve
     }
     files.insert(
         path.to_owned(),
-        TsconfigFileEntry {
+        Arc::new(TsconfigFileEntry {
             strict,
             stable,
             deps,
-        },
+            dep_id: next_dep_id(),
+        }),
     );
 }
 
 /// `strictNullChecks`, `stableTypeOrdering`, governing tsconfig dir, and deps for files in `dir`.
-pub fn tsconfig_dir(dir: &Path) -> Option<(bool, bool, Option<PathBuf>, Arc<Vec<Dep>>)> {
+pub fn tsconfig_dir(dir: &Path) -> Option<(bool, bool, Option<Arc<PathBuf>>, Arc<Vec<Dep>>)> {
     let entry = read_map(&TSCONFIG_DIRS).get(dir)?.clone();
-    if fresh(&entry.deps) {
-        return Some((entry.strict, entry.stable, entry.tsconfig_dir, entry.deps));
+    if fresh_id(entry.dep_id, &entry.deps) {
+        return Some((
+            entry.strict,
+            entry.stable,
+            entry.tsconfig_dir.clone(),
+            entry.deps.clone(),
+        ));
     }
     write_map(&TSCONFIG_DIRS).remove(dir);
     None
@@ -263,7 +492,7 @@ pub fn store_tsconfig_dir(
     dir: &Path,
     strict: bool,
     stable: bool,
-    tsconfig_dir: Option<PathBuf>,
+    tsconfig_dir: Option<Arc<PathBuf>>,
     deps: Arc<Vec<Dep>>,
 ) {
     let mut dirs = write_map(&TSCONFIG_DIRS);
@@ -272,80 +501,102 @@ pub fn store_tsconfig_dir(
     }
     dirs.insert(
         dir.to_owned(),
-        TsconfigDirEntry {
+        Arc::new(TsconfigDirEntry {
             strict,
             stable,
             tsconfig_dir,
             deps,
-        },
+            dep_id: next_dep_id(),
+        }),
     );
 }
 
-#[derive(Clone)]
 struct ResolvedPathEntry {
-    result: Option<PathBuf>,
+    result: Option<Arc<PathBuf>>,
     deps: Arc<Vec<Dep>>,
+    dep_id: u64,
 }
 
-static RESOLVED_FILES: OnceLock<RwLock<FxHashMap<PathBuf, ResolvedPathEntry>>> = OnceLock::new();
-static RESOLVED_PACKAGES: OnceLock<RwLock<FxHashMap<(PathBuf, String), ResolvedPathEntry>>> =
+static RESOLVED_FILES: OnceLock<RwLock<FxHashMap<PathBuf, Arc<ResolvedPathEntry>>>> =
     OnceLock::new();
+static RESOLVED_PACKAGES: OnceLock<
+    RwLock<FxHashMap<PathBuf, FxHashMap<String, Arc<ResolvedPathEntry>>>>,
+> = OnceLock::new();
 
-pub fn resolved_file(base: &Path) -> Option<(Option<PathBuf>, Arc<Vec<Dep>>)> {
+pub fn resolved_file(base: &Path) -> Option<(Option<Arc<PathBuf>>, Arc<Vec<Dep>>)> {
     let entry = read_map(&RESOLVED_FILES).get(base)?.clone();
-    if fresh(&entry.deps) {
-        return Some((entry.result, entry.deps));
+    if fresh_id(entry.dep_id, &entry.deps) {
+        return Some((entry.result.clone(), entry.deps.clone()));
     }
     write_map(&RESOLVED_FILES).remove(base);
     None
 }
 
-pub fn store_resolved_file(base: &Path, result: Option<PathBuf>, deps: Arc<Vec<Dep>>) {
+pub fn store_resolved_file(base: &Path, result: Option<Arc<PathBuf>>, deps: Arc<Vec<Dep>>) {
     let mut files = write_map(&RESOLVED_FILES);
     if files.len() >= MAX_RESOLVED_FILES {
         files.clear();
     }
-    files.insert(base.to_owned(), ResolvedPathEntry { result, deps });
+    files.insert(
+        base.to_owned(),
+        Arc::new(ResolvedPathEntry {
+            result,
+            deps,
+            dep_id: next_dep_id(),
+        }),
+    );
 }
 
-pub fn resolved_package(from: &Path, specifier: &str) -> Option<Option<PathBuf>> {
-    let key = (from.to_owned(), specifier.to_owned());
-    let entry = read_map(&RESOLVED_PACKAGES).get(&key)?.clone();
-    if fresh(&entry.deps) {
-        return Some(entry.result);
+pub fn resolved_package(from: &Path, specifier: &str) -> Option<Option<Arc<PathBuf>>> {
+    let entry = read_map(&RESOLVED_PACKAGES)
+        .get(from)?
+        .get(specifier)?
+        .clone();
+    if fresh_id(entry.dep_id, &entry.deps) {
+        return Some(entry.result.clone());
     }
-    write_map(&RESOLVED_PACKAGES).remove(&key);
+    let mut pkgs = write_map(&RESOLVED_PACKAGES);
+    if let Some(inner) = pkgs.get_mut(from) {
+        inner.remove(specifier);
+    }
     None
 }
 
 pub fn store_resolved_package(
     from: &Path,
     specifier: &str,
-    result: Option<PathBuf>,
+    result: Option<Arc<PathBuf>>,
     deps: Arc<Vec<Dep>>,
 ) {
     let mut pkgs = write_map(&RESOLVED_PACKAGES);
     if pkgs.len() >= MAX_RESOLVED_PACKAGES {
         pkgs.clear();
     }
-    pkgs.insert(
-        (from.to_owned(), specifier.to_owned()),
-        ResolvedPathEntry { result, deps },
+    let inner = pkgs.entry(from.to_owned()).or_default();
+    if inner.len() >= MAX_RESOLVED_PACKAGES {
+        inner.clear();
+    }
+    inner.insert(
+        specifier.to_owned(),
+        Arc::new(ResolvedPathEntry {
+            result,
+            deps,
+            dep_id: next_dep_id(),
+        }),
     );
 }
 
-#[derive(Clone)]
 struct PkgJsonEntry {
     json: Arc<serde_json::Value>,
     dep: Dep,
 }
 
-static PKG_JSONS: OnceLock<RwLock<FxHashMap<PathBuf, PkgJsonEntry>>> = OnceLock::new();
+static PKG_JSONS: OnceLock<RwLock<FxHashMap<PathBuf, Arc<PkgJsonEntry>>>> = OnceLock::new();
 
 pub fn pkg_json(path: &Path) -> Option<Arc<serde_json::Value>> {
     let entry = read_map(&PKG_JSONS).get(path)?.clone();
-    if stamp(&entry.dep.path) == entry.dep.stamp {
-        return Some(entry.json);
+    if stamp(entry.dep.path()) == entry.dep.stamp() {
+        return Some(entry.json.clone());
     }
     write_map(&PKG_JSONS).remove(path);
     None
@@ -356,7 +607,7 @@ pub fn store_pkg_json(path: &Path, json: Arc<serde_json::Value>, dep: Dep) {
     if pkgs.len() >= MAX_PKG_JSONS {
         pkgs.clear();
     }
-    pkgs.insert(path.to_owned(), PkgJsonEntry { json, dep });
+    pkgs.insert(path.to_owned(), Arc::new(PkgJsonEntry { json, dep }));
 }
 
 /// The component tags of the source files under one `src` folder.
