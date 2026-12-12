@@ -73,9 +73,16 @@ export const createShadowStyleStore = ({ base = SHADOW_STYLE_DEFAULTS.base, max 
   if (!base.startsWith('/') || !base.endsWith('/')) throw new TypeError('createShadowStyleStore: `base` must start and end with "/"');
   if (!(max >= 1)) throw new TypeError('createShadowStyleStore: `max` must be at least 1');
   const sheets = new Map(); // file name -> css, least recently used first
+  const headers = new Map(); // file name -> response headers object (with cached content-length)
   const memo = new Map(); // sty-id -> { css, file }: the last sheet of each id, so a repeat costs a string compare, not a hash
   const counts = { evictions: 0, written: 0, restored: 0, writeErrors: 0 };
   const built = loadManifest(manifest); // file name -> css of the build's sheets
+  const makeHeaders = (css) => ({
+    'content-type': 'text/css; charset=utf-8',
+    'cache-control': 'public, max-age=31536000, immutable',
+    'content-length': String(Buffer.byteLength(css, 'utf8')),
+  });
+  for (const [file, css] of built) headers.set(file, makeHeaders(css));
   if (dir) mkdirSync(dir, { recursive: true });
   const persist = (file, css) => {
     if (!dir) return;
@@ -88,8 +95,11 @@ export const createShadowStyleStore = ({ base = SHADOW_STYLE_DEFAULTS.base, max 
   };
   const put = (file, css) => {
     sheets.set(file, css);
+    if (!headers.has(file)) headers.set(file, makeHeaders(css));
     while (sheets.size > max) {
-      sheets.delete(sheets.keys().next().value);
+      const oldest = sheets.keys().next().value;
+      sheets.delete(oldest);
+      headers.delete(oldest);
       counts.evictions++;
     }
   };
@@ -135,7 +145,9 @@ export const createShadowStyleStore = ({ base = SHADOW_STYLE_DEFAULTS.base, max 
     }
     const css = get(file);
     if (css === undefined) return next ? next() : res.writeHead(404).end();
-    res.writeHead(200, { 'content-type': 'text/css; charset=utf-8', 'cache-control': 'public, max-age=31536000, immutable' }).end(css);
+    let h = headers.get(file);
+    if (h === undefined) headers.set(file, (h = makeHeaders(css)));
+    res.writeHead(200, h).end(css);
   };
   return { base, sheets, add, get, middleware, stats: () => ({ sheets: sheets.size, built: built.size, max, ...counts }) };
 };
@@ -168,7 +180,7 @@ export const externalizeShadowStyles = (html, store, { preload = false, minUses 
       let list = seen.get(id);
       if (list === undefined) seen.set(id, (list = []));
       let group = list.find((g) => g.css === css);
-      if (group === undefined) list.push((group = { id, css, uses: 0, file: null }));
+      if (group === undefined) list.push((group = { id, css, uses: 0, file: null, storedCss: null, replacement: null, guardFlag: null, base: null, pass: null }));
       group.uses++;
       const end = cssEnd + STYLE_CLOSE.length;
       (items ??= []).push({ start: pos, end, group });
@@ -181,6 +193,8 @@ export const externalizeShadowStyles = (html, store, { preload = false, minUses 
 
   // 2. Write each root's styles as links (or leave them), and record which sheets the page uses.
   const used = new Map(); // file -> { id, css, file }
+  const pass = {};
+  const base = store.base;
   let out = '';
   let last = 0;
   for (const { from, items } of roots) {
@@ -190,11 +204,23 @@ export const externalizeShadowStyles = (html, store, { preload = false, minUses 
         out += html.slice(start, end);
         continue;
       }
-      const guarded = guard && !NEEDS_FIRST.test(group.css);
-      group.file = store.add(group.id, guarded ? UNGUARD_CSS + group.css : group.css); // per piece: marks the sheet recently used again, and re-adds one that was evicted
-      if (!used.has(group.file)) used.set(group.file, { id: group.id, css: guarded ? UNGUARD_CSS + group.css : group.css, file: group.file });
-      if (guarded) out += `<style sty-id="${group.id}">${GUARD_CSS}</style>`;
-      out += `<link rel="stylesheet" href="${store.base}${group.file}" sty-id="${group.id}">`;
+      if (group.pass !== pass) {
+        group.pass = pass;
+        if (group.replacement === null || group.guardFlag !== guard || group.base !== base) {
+          const guarded = guard && !NEEDS_FIRST.test(group.css);
+          group.storedCss = guarded ? UNGUARD_CSS + group.css : group.css;
+          group.file = store.add(group.id, group.storedCss);
+          group.guardFlag = guard;
+          group.base = base;
+          group.replacement = guarded
+            ? `<style sty-id="${group.id}">${GUARD_CSS}</style><link rel="stylesheet" href="${base}${group.file}" sty-id="${group.id}">`
+            : `<link rel="stylesheet" href="${base}${group.file}" sty-id="${group.id}">`;
+        } else {
+          group.file = store.add(group.id, group.storedCss); // per piece: marks the sheet recently used again, and re-adds one that was evicted
+        }
+        if (!used.has(group.file)) used.set(group.file, { id: group.id, css: group.storedCss, file: group.file });
+      }
+      out += group.replacement;
     }
     last = items[items.length - 1].end;
   }

@@ -34,6 +34,7 @@ use oxc::span::SourceType;
 use serde::Serialize;
 
 pub use analyze::to_dash_case;
+pub use cache::{BatchStamps, with_batch_stamps};
 pub use codegen::{
     CodegenOptions2 as TranspileOptions, ComponentExport, ComponentMetadata,
     DEFAULT_CORE_IMPORT_PATH, Jsx, SSR_CORE_IMPORT_PATH, normalize,
@@ -122,6 +123,7 @@ pub fn analyze_with(
         resolver.as_ref(),
         file_name,
         complex_types,
+        true,
     );
     diagnostics.extend(analysis.diagnostics);
     AnalyzeResult {
@@ -163,17 +165,24 @@ fn ssr_reserved_attributes(components: &[ComponentMeta]) -> Vec<Diagnostic> {
 
 /// Analyse one component module and generate its code: `customelement` by default.
 pub fn transpile(source: &str, opts: &TranspileOptions) -> TranspileResult {
+    cache::with_call_stamps(|| transpile_inner(source, opts))
+}
+
+fn transpile_inner(source: &str, opts: &TranspileOptions) -> TranspileResult {
     let allocator = Allocator::default();
     let (parsed, mut diagnostics) = parse(&allocator, source, &opts.file);
     let resolver = opts
         .resolve_imports
         .then(|| resolve::Resolver::new(&opts.file, opts.complex_types));
+    let full_metadata =
+        opts.complex_types || opts.component_metadata == ComponentMetadata::CompilerStatic;
     let analysis = analyze::analyze_program(
         &parsed.program,
         source,
         resolver.as_ref(),
         &opts.file,
         opts.complex_types,
+        full_metadata,
     );
     diagnostics.extend(analysis.diagnostics);
     // Stencil reports this from its `ssr` output target (`validateSsrReservedAttributes`); the
@@ -198,9 +207,16 @@ pub fn transpile(source: &str, opts: &TranspileOptions) -> TranspileResult {
             map: None,
             meta: Vec::new(),
             meta_inputs: Vec::new(),
+            vdom: Default::default(),
         })
     } else {
-        codegen::generate(&parsed.program, source, &analysis.components, opts)
+        codegen::generate_with_resolver(
+            &parsed.program,
+            source,
+            &analysis.components,
+            opts,
+            resolver.as_ref(),
+        )
     };
     let (code, map, compiler_meta) = match generated {
         Ok(generated) => (generated.code, generated.map, generated.meta),

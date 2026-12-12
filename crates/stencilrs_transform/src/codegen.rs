@@ -19,7 +19,7 @@
 //! oxc strips the types and compiles the JSX, the way TypeScript's own emit does in Stencil.
 
 use rustc_hash::FxHashMap;
-use std::collections::HashMap;
+use std::cell::OnceCell;
 use std::path::{Path, PathBuf};
 
 use oxc::allocator::{Allocator, TakeIn};
@@ -40,7 +40,7 @@ use oxc::transformer::{JsxOptions, JsxRuntime, TransformOptions, Transformer, Ty
 use serde_json::Value;
 
 use crate::analyze::{Members, foreign_class_members, import_aliases, style_url_modes};
-use crate::compiler_meta::{self, MetaInput, VdomMeta, decorator_getters, scan_vdom};
+use crate::compiler_meta::{self, MetaInput, VdomMeta, decorator_getters, scan_vdom_program};
 use crate::consts::{Lit, enum_values, order_like_object_keys};
 use crate::edits::Edits;
 use crate::eval::property_key_name;
@@ -136,6 +136,8 @@ pub struct Generated {
     pub meta: Vec<String>,
     /// What `meta` is built from, per component class: its name, `has_modern_property_decls`, `has_heritage`.
     pub(crate) meta_inputs: Vec<(String, bool, bool)>,
+    /// Scanned vdom metadata per component class, collected directly from the transformed AST.
+    pub(crate) vdom: FxHashMap<String, VdomMeta>,
 }
 
 const KEEP_IMPORTS: [&str; 24] = [
@@ -219,20 +221,52 @@ pub fn generate(
     components: &[ComponentMeta],
     opts: &CodegenOptions2,
 ) -> Result<Generated, String> {
+    generate_with_resolver(program, source, components, opts, None)
+}
+
+pub(crate) fn generate_with_resolver(
+    program: &Program,
+    source: &str,
+    components: &[ComponentMeta],
+    opts: &CodegenOptions2,
+    existing_resolver: Option<&Resolver>,
+) -> Result<Generated, String> {
     if opts.component_export == ComponentExport::Stencilrs {
         return crate::fine::generate(program, source, components, opts);
     }
     if opts.component_metadata == ComponentMetadata::None {
-        return generate_pass(program, source, components, opts, None);
+        return generate_pass(
+            program,
+            source,
+            components,
+            opts,
+            None,
+            existing_resolver,
+            false,
+            false,
+        );
     }
     if opts.component_metadata == ComponentMetadata::Result {
-        // The code is the plain pass; the facts about its `h()` calls are read off it, and the getters made from them.
-        let mut generated = generate_pass(program, source, components, opts, None)?;
-        for (name, has_modern_property_decls, has_heritage) in std::mem::take(&mut generated.meta_inputs) {
+        // The code is the plain pass; the facts about its `h()` calls are read directly off the
+        // transformed AST before printing, and the getters made from them.
+        let mut generated = generate_pass(
+            program,
+            source,
+            components,
+            opts,
+            None,
+            existing_resolver,
+            true,
+            false,
+        )?;
+        let vdom_map = std::mem::take(&mut generated.vdom);
+        for (name, has_modern_property_decls, has_heritage) in
+            std::mem::take(&mut generated.meta_inputs)
+        {
             let Some(cmp) = components.iter().find(|c| c.component_class_name == name) else {
                 continue;
             };
-            let vdom = scan_vdom(&generated.code, &name);
+            let vdom = vdom_map.get(&name).cloned().unwrap_or_default();
             generated.meta.push(compiler_meta::getter(&MetaInput {
                 cmp,
                 vdom: &vdom,
@@ -244,8 +278,8 @@ pub fn generate(
         return Ok(generated);
     }
     // The metadata holds facts about the vdom calls, which Stencil reads off the `h()` calls its
-    // JSX transform wrote. So: generate once, read those calls from the output, then again with
-    // the metadata in the class.
+    // JSX transform wrote. So: transform once (skipping JS printing), read those calls directly
+    // from the transformed AST, then generate again with the metadata in the class.
     let first = generate_pass(
         program,
         source,
@@ -255,26 +289,33 @@ pub fn generate(
             ..opts.clone()
         },
         None,
+        existing_resolver,
+        true,
+        true,
     )?;
-    let vdom: FxHashMap<String, VdomMeta> = components
-        .iter()
-        .map(|c| {
-            (
-                c.component_class_name.clone(),
-                scan_vdom(&first.code, &c.component_class_name),
-            )
-        })
-        .collect();
-    generate_pass(program, source, components, opts, Some(&vdom))
+    generate_pass(
+        program,
+        source,
+        components,
+        opts,
+        Some(&first.vdom),
+        existing_resolver,
+        false,
+        false,
+    )
 }
 
 /// One run of the generator; `vdom` is the facts for `COMPILER_META` when it is added.
+#[allow(clippy::too_many_arguments)]
 fn generate_pass(
     program: &Program,
     source: &str,
     components: &[ComponentMeta],
     opts: &CodegenOptions2,
     vdom: Option<&FxHashMap<String, VdomMeta>>,
+    existing_resolver: Option<&Resolver>,
+    scan_vdom: bool,
+    skip_codegen: bool,
 ) -> Result<Generated, String> {
     let mut ed = Edits::new(source);
     let ssr = opts.component_export == ComponentExport::Ssr;
@@ -342,22 +383,31 @@ fn generate_pass(
     }
 
     // Enums, emitted the way TypeScript does.
-    let locals = Locals::collect(program);
-    for stmt in &program.body {
-        match stmt {
-            Statement::TSEnumDeclaration(e) => {
-                if let Some(lowered) = lower_enum(e, false, &locals) {
-                    ed.replace(e.span.start, e.span.end, lowered);
-                }
-            }
-            Statement::ExportDeclaration(x) => {
-                if let Declaration::TSEnumDeclaration(e) = &x.declaration {
-                    if let Some(lowered) = lower_enum(e, true, &locals) {
-                        ed.replace(x.span.start, x.span.end, lowered);
+    let has_enum = program.body.iter().any(|stmt| match stmt {
+        Statement::TSEnumDeclaration(e) => !e.declare && !e.r#const,
+        Statement::ExportDeclaration(x) => {
+            matches!(&x.declaration, Declaration::TSEnumDeclaration(e) if !e.declare && !e.r#const)
+        }
+        _ => false,
+    });
+    if has_enum {
+        let locals = Locals::collect(program);
+        for stmt in &program.body {
+            match stmt {
+                Statement::TSEnumDeclaration(e) => {
+                    if let Some(lowered) = lower_enum(e, false, &locals) {
+                        ed.replace(e.span.start, e.span.end, lowered);
                     }
                 }
+                Statement::ExportDeclaration(x) => {
+                    if let Declaration::TSEnumDeclaration(e) = &x.declaration {
+                        if let Some(lowered) = lower_enum(e, true, &locals) {
+                            ed.replace(x.span.start, x.span.end, lowered);
+                        }
+                    }
+                }
+                _ => {}
             }
-            _ => {}
         }
     }
 
@@ -378,11 +428,16 @@ fn generate_pass(
         .iter()
         .map(|d| aliases.get(d).cloned().unwrap_or_else(|| (*d).to_owned()))
         .collect();
-    let resolver = opts
-        .resolve_imports
-        .then(|| Resolver::new(&opts.file, true));
+    let lazy_resolver: OnceCell<Resolver> = OnceCell::new();
     let members_of = |class: &Class| {
-        foreign_class_members(class, program, source, &opts.file, resolver.as_ref())
+        let r = if !opts.resolve_imports {
+            None
+        } else if let Some(r) = existing_resolver.filter(|r| r.has_defs()) {
+            Some(r)
+        } else {
+            Some(lazy_resolver.get_or_init(|| Resolver::new(&opts.file, true)))
+        };
+        foreign_class_members(class, program, source, &opts.file, r, true)
     };
     let mut bases = BaseClasses {
         ed: &mut ed,
@@ -952,7 +1007,25 @@ fn generate_pass(
     }
 
     let (edited, offsets) = ed.apply_mapped();
-    let (js, printed_map, anchors) = strip_types_and_jsx(&edited, opts)?;
+    let scan_names: Vec<&str> = if scan_vdom {
+        components
+            .iter()
+            .map(|c| c.component_class_name.as_str())
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let (js, printed_map, anchors, scanned_vdom) =
+        strip_types_and_jsx(&edited, opts, &scan_names, skip_codegen)?;
+    if skip_codegen {
+        return Ok(Generated {
+            code: String::new(),
+            map: None,
+            meta: Vec::new(),
+            meta_inputs,
+            vdom: scanned_vdom,
+        });
+    }
 
     let apis: Vec<&str> = runtime_apis
         .iter()
@@ -987,6 +1060,7 @@ fn generate_pass(
         map,
         meta: Vec::new(),
         meta_inputs,
+        vdom: scanned_vdom,
     })
 }
 
@@ -2055,14 +2129,19 @@ fn fmt_num(v: f64) -> String {
 /// Strip TypeScript and compile JSX with oxc, as TypeScript's emit does for Stencil.
 /// With `opts.source_map`, also oxc's map from the output back to `edited`, and where its
 /// class member positions should point instead (`MemberAnchors`).
+/// When `scan_vdom_for` is non-empty, scans each named component class on the transformed AST
+/// right before printing (eliminating a 3rd parse). When `skip_codegen` is true, skips printing.
 pub(crate) fn strip_types_and_jsx(
     edited: &str,
     opts: &CodegenOptions2,
+    scan_vdom_for: &[&str],
+    skip_codegen: bool,
 ) -> Result<
     (
         String,
         Option<oxc_sourcemap::SourceMap<'static>>,
         rustc_hash::FxHashMap<u32, u32>,
+        FxHashMap<String, VdomMeta>,
     ),
     String,
 > {
@@ -2148,6 +2227,13 @@ pub(crate) fn strip_types_and_jsx(
             program.body[..=i].rotate_right(1);
         }
     }
+    let mut vdom = FxHashMap::default();
+    for &name in scan_vdom_for {
+        vdom.insert(name.to_owned(), scan_vdom_program(&program, name));
+    }
+    if skip_codegen {
+        return Ok((String::new(), None, anchors.map, vdom));
+    }
     let options = CodegenOptions {
         source_map_path: opts.source_map.then(|| PathBuf::from(&opts.file)),
         ..CodegenOptions::default()
@@ -2157,6 +2243,7 @@ pub(crate) fn strip_types_and_jsx(
         printed.code,
         printed.map.map(|m| m.into_owned()),
         anchors.map,
+        vdom,
     ))
 }
 

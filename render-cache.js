@@ -30,14 +30,58 @@ const sortKeys = (_k, v) => {
 export const renderCacheKey = (html, options) => {
   let opts;
   try {
-    opts = JSON.stringify(options ?? {}, sortKeys);
+    if (options == null) {
+      opts = '{}';
+    } else if (typeof options === 'object' && !Array.isArray(options) && typeof options.toJSON !== 'function') {
+      const keys = Object.keys(options);
+      const n = keys.length;
+      if (n === 0) {
+        opts = '{}';
+      } else {
+        let flat = true;
+        let sorted = true;
+        let prev = '';
+        for (let i = 0; i < n; i++) {
+          const k = keys[i];
+          const v = options[k];
+          const t = typeof v;
+          if (t === 'function' || t === 'symbol' || t === 'bigint') return null;
+          if (v !== null && t === 'object') {
+            flat = false;
+            break;
+          }
+          if (k < prev) sorted = false;
+          prev = k;
+        }
+        if (flat) {
+          if (sorted) {
+            opts = JSON.stringify(options);
+          } else {
+            keys.sort();
+            const out = {};
+            for (let i = 0; i < n; i++) out[keys[i]] = options[keys[i]];
+            opts = JSON.stringify(out);
+          }
+        } else {
+          opts = JSON.stringify(options, sortKeys);
+        }
+      }
+    } else {
+      opts = JSON.stringify(options, sortKeys);
+    }
   } catch {
     return null;
   }
   return createHash('sha256').update(opts).update('\0').update(html).digest('base64');
 };
 
-const hasError = (result) => (result?.diagnostics ?? []).some((d) => d.level === 'error');
+const EMPTY_DIAGNOSTICS = Object.freeze([]);
+const hasError = (result) => {
+  const d = result?.diagnostics;
+  if (!d || d.length === 0) return false;
+  for (let i = 0; i < d.length; i++) if (d[i].level === 'error') return true;
+  return false;
+};
 
 /**
  * @param {(html: string, options?: object) => Promise<{ html: string, diagnostics?: object[] }>} renderToString
@@ -70,7 +114,7 @@ export const createRenderCache = (renderToString, config = true) => {
     }
   };
   // What a caller gets is a copy: mutating `diagnostics` of one response does not change the next.
-  const give = (r) => ({ ...r, diagnostics: r.diagnostics?.map((d) => ({ ...d })) });
+  const give = (r) => ({ ...r, diagnostics: r.diagnostics ? (r.diagnostics.length ? r.diagnostics.map((d) => ({ ...d })) : EMPTY_DIAGNOSTICS) : undefined });
 
   const render = (html, options, { cache = true, ttl = o.ttl } = {}) => {
     if (!cache) {

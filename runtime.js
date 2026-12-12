@@ -79,14 +79,19 @@ const prepare = (tmpl) => {
   const walker = document.createTreeWalker(content, 129 /* elements and comments */);
   const order = [];
   let i = 0;
+  let hasSvg = tmpl.svg;
   for (let n = walker.nextNode(); n; n = walker.nextNode(), i++) {
     if (n.nodeType === 8 ? n.data === MARK : n.hasAttribute(MARK)) {
       order.push(i);
-      if (n.nodeType === 1) n.removeAttribute(MARK);
+      if (n.nodeType === 1) {
+        n.removeAttribute(MARK);
+        if (!hasSvg && n.namespaceURI === SVG_NS) hasSvg = true;
+      }
     }
   }
   tmpl.el = content;
   tmpl.order = order;
+  tmpl.hasSvg = hasSvg;
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -118,7 +123,7 @@ const claim = (host, shape, make) => {
 };
 const adopting = (host) => F_HYDRATE && !!(host && host.__adoptMap);
 
-const instantiate = (orig, host) => {
+const instantiate = (orig, host, trackTop) => {
   const tmpl = F_LIGHT ? rescope(orig, host) : orig;
   if (!tmpl.el) prepare(tmpl);
   if (F_HYDRATE && adopting(host)) {
@@ -127,7 +132,7 @@ const instantiate = (orig, host) => {
     inst.tmpl = orig;
     return inst;
   }
-  const inst = cloneInstance(tmpl, host);
+  const inst = cloneInstance(tmpl, host, trackTop);
   inst.h = host;
   inst.tmpl = orig;
   if (SERVER && host) {
@@ -187,28 +192,39 @@ const pick = (frag, order) => {
   return marked;
 };
 
-const cloneInstance = (tmpl, host) => {
+/** Whether a template placed before `marker` could have its top-level nodes relocated by another light-DOM host. */
+const needsTop = (marker, host) => {
+  if (marker.__lp !== undefined) return true;
+  const p = marker.parentNode;
+  return !!p && p !== host && !p.__flat && (p.nodeType === 11 ? !p.host : p.nodeType === 1 && p.localName.includes('-'));
+};
+
+const cloneInstance = (tmpl, host, trackTop) => {
   const frag = document.importNode(tmpl.el, true);
   const marked = pick(frag, tmpl.order);
-  const parts = tmpl.parts.map(([m, type, name]) => makePart(type, marked[m], name, marked[m].namespaceURI === SVG_NS, host));
+  const hasSvg = tmpl.hasSvg;
+  const parts = tmpl.parts.map(([m, type, name]) => makePart(type, marked[m], name, hasSvg && marked[m].namespaceURI === SVG_NS, host));
   // An empty text node first, so the instance is a contiguous range from `start` to `end`
   // (a hole at either edge inserts its content inside it).
   const start = document.createTextNode('');
   frag.insertBefore(start, frag.firstChild);
-  // The top-level nodes and holes, for when a slotting host scatters them (see `place`).
-  const top = Array.from(frag.childNodes);
+  // The top-level nodes and holes, for when a slotting host scatters them (see `place`), or when the server claims them.
+  const top = (F_LIGHT && trackTop) || (SERVER && host) ? Array.from(frag.childNodes) : null;
   let topParts = null;
-  for (const p of parts) if ((p instanceof NodePart || (F_LIGHT && p instanceof SlotPart)) && p.m.parentNode === frag) (topParts ||= new Map()).set(p.m, p);
+  if (F_LIGHT && trackTop) {
+    for (const p of parts) if ((p instanceof NodePart || p instanceof SlotPart) && p.m.parentNode === frag) (topParts ||= new Map()).set(p.m, p);
+  }
   return { tmpl, frag, parts, start, end: frag.lastChild, top, topParts, marked };
+};
+
+const setPart = (p, v, host) => {
+  if (F_SIGNALS && (p.$s !== undefined || (v !== null && typeof v === 'object' && v.$t === undefined && !Array.isArray(v) && isSignal(v)))) bind(p, v, host);
+  else p.set(v);
 };
 
 const update = (inst, values, offset = 0) => {
   const parts = inst.parts;
-  for (let i = 0; i < parts.length; i++) {
-    const v = values[i + offset];
-    if (F_SIGNALS && (bound || (v !== null && typeof v === 'object' && isSignal(v)))) bind(parts[i], v, inst.h);
-    else parts[i].set(v);
-  }
+  for (let i = 0; i < parts.length; i++) setPart(parts[i], values[i + offset], inst.h);
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -227,8 +243,6 @@ const update = (inst, values, offset = 0) => {
 
 let sig = F_SIGNALS ? globalThis.__RS_SIGNALS__ || null : null;
 if (F_SIGNALS) globalThis.__RS_BIND__ = (s) => (sig = s);
-/** Whether any part was ever bound: until then, parts take their values without a look. */
-let bound = false;
 const subscribes = (v) => typeof v.peek === 'function' && typeof v.subscribe === 'function';
 const isSignal = (v) => subscribes(v) || (sig !== null && sig.is(v));
 const follow = (p) => {
@@ -313,10 +327,9 @@ const join = (s, p) => {
   };
 };
 const bind = (p, v, host) => {
-  if (v !== null && typeof v === 'object' && isSignal(v)) {
+  if (v !== null && typeof v === 'object' && v.$t === undefined && !Array.isArray(v) && isSignal(v)) {
     if (p.$s === v) return;
     if (p.$u) p.$u();
-    bound = true;
     p.$s = v;
     if (host) {
       (host.__sb ||= new Set()).add(p);
@@ -411,7 +424,7 @@ const entryNodes = (e, out) => {
   return out;
 };
 const removeEntry = (e) => {
-  if (F_SIGNALS && bound) unbindAll(e.part, e.part.host);
+  if (F_SIGNALS && e.part.host?.__sb?.size) unbindAll(e.part, e.part.host);
   if (F_LIGHT && e.start.__lp !== undefined) for (const n of entryNodes(e, [])) drop(n);
   else removeRange(e.start, e.part.m);
 };
@@ -461,6 +474,42 @@ const makePart = (type, node, name, svg, host) => {
   }
 };
 
+const keyOf = (item) => (item != null && item.k != null ? item.k : undefined);
+const mountEntries = (host, items, lo, hi, next, anchor, parent, adopt, slotted) => {
+  if (!SERVER && !adopt && !slotted) {
+    const df = document.createDocumentFragment();
+    if (parent && parent.nodeType === 1 && !parent.localName.includes('-')) df.__flat = true;
+    const inSvg = F_VNODE && parent && parent.namespaceURI === SVG_NS;
+    for (let i = lo; i <= hi; i++) {
+      const item = items[i];
+      const start = document.createTextNode('');
+      const m = document.createComment('');
+      const part = new NodePart(m, host);
+      df.appendChild(start);
+      df.appendChild(m);
+      if (!inSvg) part.set(item);
+      next[i] = { k: keyOf(item), start, part };
+    }
+    ins(parent, df, anchor);
+    if (inSvg) for (let i = lo; i <= hi; i++) next[i].part.set(items[i]);
+    return;
+  }
+  for (let i = lo; i <= hi; i++) {
+    const start = claim(host, 3, () => document.createTextNode(''));
+    next[i] = { k: keyOf(items[i]), start, part: new NodePart(claim(host, 8, () => document.createComment('')), host) };
+  }
+  let ref = anchor;
+  for (let i = hi; i >= lo; i--) {
+    const e = next[i];
+    if (!adopt) {
+      place(e.start, ref);
+      place(e.part.m, ref);
+    }
+    e.part.set(items[i]);
+    ref = e.start;
+  }
+};
+
 /** A child hole: text, a template, a node, a list of those, or nothing. Content sits before the marker. */
 class NodePart {
   constructor(marker, host) {
@@ -476,7 +525,7 @@ class NodePart {
   }
   clear() {
     if (F_HYDRATE && this.defer) H.undefer(this);
-    if (F_SIGNALS && bound) unbindIn(this, this.host);
+    if (F_SIGNALS && this.host?.__sb?.size) unbindIn(this, this.host);
     if (this.inst) {
       if (F_LIGHT && this.inst.start.__lp !== undefined) for (const n of instNodes(this.inst, [])) drop(n);
       else removeRange(this.inst.start, this.inst.end);
@@ -496,9 +545,17 @@ class NodePart {
     }
   }
   set(v) {
+    if (this.text !== null && !this.defer && (typeof v === 'string' || typeof v === 'number')) {
+      if (v !== this.v) {
+        this.v = v;
+        const s = typeof v === 'string' ? v : String(v);
+        if (this.text.data !== s) this.text.data = s;
+      }
+      return;
+    }
     if (v === this.v && (v === null || typeof v !== 'object')) return;
     if (F_HYDRATE && this.defer) {
-      if (same(v, this.defer.v)) return;
+      if (H.same(v, this.defer.v)) return;
       H.undefer(this);
     }
     if (v == null || v === false || v === true) {
@@ -512,9 +569,9 @@ class NodePart {
         update(this.inst, v.v);
       } else {
         this.clear();
-        const inst = instantiate(v.$t, this.host);
+        const inst = instantiate(v.$t, this.host, F_LIGHT && needsTop(this.m, this.host));
         update(inst, v.v);
-        place(inst.frag, this.m);
+        if (inst.frag !== null) place(inst.frag, this.m);
         this.inst = inst;
       }
     } else if (Array.isArray(v)) {
@@ -538,7 +595,7 @@ class NodePart {
         this.node = v;
       }
     } else {
-      const s = String(v);
+      const s = typeof v === 'string' ? v : String(v);
       if (this.text) {
         if (this.text.data !== s) this.text.data = s;
       } else {
@@ -554,55 +611,128 @@ class NodePart {
   /** Items are matched by `key` when they have one, by position otherwise. */
   setList(items) {
     const host = this.host;
-    const a = SERVER && host ? host.__seq : 0;
-    const live = SERVER && host ? host.__live | 0 : 0;
+    const newLen = items.length;
+    const old = this.list;
+    const oldLen = old ? old.length : 0;
+    if (newLen === 0) {
+      if (oldLen) for (let j = 0; j < oldLen; j++) removeEntry(old[j]);
+      this.list = [];
+      return;
+    }
     const parent = this.m.parentNode;
-    const old = this.list || [];
-    const byKey = new Map();
-    for (let i = 0; i < old.length; i++) byKey.set(old[i].k, i);
-    const next = new Array(items.length);
-    const from = new Int32Array(items.length); // old index of each new entry, -1 when new
-    const used = new Uint8Array(old.length);
-    for (let i = 0; i < items.length; i++) {
-      const item = items[i];
-      const k = item != null && item.k != null ? item.k : `\0${i}`;
-      const j = byKey.get(k);
-      if (j !== undefined && !used[j]) {
-        used[j] = 1;
+    const adopt = adopting(host);
+    const slotted = F_LIGHT && this.m.__lp !== undefined;
+    // Fast path (a): initial mount (`oldLen === 0`).
+    if (oldLen === 0) {
+      const a = SERVER && host ? host.__seq : 0;
+      const live = SERVER && host ? host.__live | 0 : 0;
+      const next = new Array(newLen);
+      mountEntries(host, items, 0, newLen - 1, next, this.m, parent, adopt, slotted);
+      this.list = next;
+      // On the server: the claims a first render of this list took, when nothing in it has to run
+      // on the client. The serializer writes them on the marker, so a client can skip the list.
+      if (SERVER && host && (host.__live | 0) === live) {
+        this.m.__rsr = [a, host.__seq - 1];
+        next[0].start.__rsdOf = this.m;
+      }
+      return;
+    }
+    // Fast path (b): common prefix & suffix trim before allocating Map/typed arrays/lis.
+    let head = 0;
+    while (head < oldLen && head < newLen && old[head].k === keyOf(items[head])) head++;
+    // Exact in-place update (all keys/positions unchanged).
+    if (head === oldLen && head === newLen) {
+      for (let i = 0; i < newLen; i++) old[i].part.set(items[i]);
+      return;
+    }
+    let oldEnd = oldLen - 1;
+    let newEnd = newLen - 1;
+    while (oldEnd >= head && newEnd >= head) {
+      const ek = old[oldEnd].k;
+      const ik = keyOf(items[newEnd]);
+      if (ek === undefined ? (ik === undefined && oldEnd === newEnd) : ek === ik) {
+        oldEnd--;
+        newEnd--;
+      } else break;
+    }
+    // Pure tail/middle/head deletion (no new entries, no moves).
+    if (head > newEnd) {
+      for (let j = head; j <= oldEnd; j++) removeEntry(old[j]);
+      if (oldEnd === oldLen - 1) {
+        old.length = newLen;
+        for (let i = 0; i < newLen; i++) old[i].part.set(items[i]);
+        return;
+      }
+      const next = new Array(newLen);
+      for (let i = 0; i < head; i++) (next[i] = old[i]).part.set(items[i]);
+      const shift = oldLen - newLen;
+      for (let i = head; i < newLen; i++) (next[i] = old[i + shift]).part.set(items[i]);
+      this.list = next;
+      return;
+    }
+    // Pure insertion (append, prepend, or middle insert: no removals, no moves).
+    if (head > oldEnd) {
+      const next = new Array(newLen);
+      for (let i = 0; i < head; i++) (next[i] = old[i]).part.set(items[i]);
+      mountEntries(host, items, head, newEnd, next, oldEnd + 1 < oldLen ? old[oldEnd + 1].start : this.m, parent, adopt, slotted);
+      const shift = newLen - oldLen;
+      for (let i = newEnd + 1; i < newLen; i++) (next[i] = old[i - shift]).part.set(items[i]);
+      this.list = next;
+      return;
+    }
+    // General middle reconciliation (only over `head..oldEnd` vs `head..newEnd`).
+    const midOldLen = oldEnd - head + 1;
+    const midNewLen = newEnd - head + 1;
+    let byKey = null;
+    for (let j = head; j <= oldEnd; j++) if (old[j].k !== undefined) (byKey ||= new Map()).set(old[j].k, j);
+    const next = new Array(newLen);
+    for (let i = 0; i < head; i++) next[i] = old[i];
+    const suffixShift = oldLen - newLen;
+    for (let i = newEnd + 1; i < newLen; i++) next[i] = old[i + suffixShift];
+    const from = new Int32Array(midNewLen); // old index of each middle entry, -1 when new
+    const used = new Uint8Array(midOldLen);
+    let maxFrom = -1;
+    let moved = false;
+    for (let m = 0; m < midNewLen; m++) {
+      const i = head + m;
+      const k = keyOf(items[i]);
+      let j;
+      if (k !== undefined) j = byKey ? byKey.get(k) : undefined;
+      else if (i <= oldEnd && old[i].k === undefined) j = i;
+      if (j !== undefined && !used[j - head]) {
+        used[j - head] = 1;
         next[i] = old[j];
-        from[i] = j;
+        from[m] = j;
+        if (j < maxFrom) moved = true;
+        else maxFrom = j;
       } else {
-        const start = claim(this.host, 3, () => document.createTextNode(''));
-        next[i] = { k, start, part: new NodePart(claim(this.host, 8, () => document.createComment('')), this.host) };
-        from[i] = -1;
+        const start = claim(host, 3, () => document.createTextNode(''));
+        next[i] = { k, start, part: new NodePart(claim(host, 8, () => document.createComment('')), host) };
+        from[m] = -1;
       }
     }
-    for (let j = 0; j < old.length; j++) if (!used[j]) removeEntry(old[j]);
-    // Entries on the longest run that kept their relative order stay put; the rest move.
-    const keep = lis(from);
-    let ref = this.m;
-    const adopt = adopting(this.host);
-    for (let i = next.length - 1; i >= 0; i--) {
+    for (let j = 0; j < midOldLen; j++) if (!used[j]) removeEntry(old[head + j]);
+    // Fast path (c): skip `lis()` when kept entries are already monotonically increasing.
+    const keep = moved ? lis(from) : null;
+    let ref = oldEnd + 1 < oldLen ? old[oldEnd + 1].start : this.m;
+    for (let m = midNewLen - 1; m >= 0; m--) {
+      const i = head + m;
       const e = next[i];
-      if (from[i] === -1) {
+      if (from[m] === -1) {
         if (!adopt) {
           place(e.start, ref);
           place(e.part.m, ref);
         }
-      } else if (!keep[i]) {
+      } else if (keep !== null && !keep[m]) {
         if (F_LIGHT && e.start.__lp !== undefined) for (const n of entryNodes(e, [])) place(n, ref);
         else moveRange(e.start, e.part.m, parent, ref);
       }
       e.part.set(items[i]);
       ref = e.start;
     }
+    for (let i = 0; i < head; i++) next[i].part.set(items[i]);
+    for (let i = newEnd + 1; i < newLen; i++) next[i].part.set(items[i]);
     this.list = next;
-    // On the server: the claims a first render of this list took, when nothing in it has to run
-    // on the client. The serializer writes them on the marker, so a client can skip the list.
-    if (SERVER && host && !old.length && next.length && (host.__live | 0) === live) {
-      this.m.__rsr = [a, host.__seq - 1];
-      next[0].start.__rsdOf = this.m;
-    }
   }
 }
 
@@ -641,24 +771,6 @@ function setH(v) {
   }
   this.hkids.set(v.children);
 }
-
-/** Whether two part values render the same: templates, vnodes, arrays and plain objects by content. */
-const same = (a, b) => {
-  if (a === b) return true;
-  if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') return Number.isNaN(a) && Number.isNaN(b);
-  if (Array.isArray(a)) {
-    if (!Array.isArray(b) || a.length !== b.length) return false;
-    for (let i = 0; i < a.length; i++) if (!same(a[i], b[i])) return false;
-    return true;
-  }
-  if (a.$t !== undefined) return a.$t === b.$t && a.k === b.k && same(a.v, b.v);
-  if (F_VNODE && a.$h === 1) return b.$h === 1 && a.tag === b.tag && a.k === b.k && same(a.props, b.props) && same(a.children, b.children);
-  if (Object.getPrototypeOf(a) !== Object.prototype || Object.getPrototypeOf(b) !== Object.prototype) return false;
-  const ka = Object.keys(a);
-  if (ka.length !== Object.keys(b).length) return false;
-  for (const k of ka) if (!same(a[k], b[k])) return false;
-  return true;
-};
 
 /** Marks the positions of a longest increasing subsequence of `a` (ignoring -1). */
 const lis = (a) => {
@@ -793,47 +905,60 @@ class EventPart {
     else this.type = name[2].toLowerCase() + name.slice(3);
     this.fn = null;
     this.on = false;
-    (el.__rsev ||= {})[this.type] = this; // for replaying events the page caught early
+    if (F_RESUME) (el.__rsev ||= {})[this.type] = this; // for replaying events the page caught early
+  }
+  handleEvent(e) {
+    if (this.fn) this.fn(e);
   }
   set(fn) {
     this.fn = fn;
     if (!this.on && fn) {
       this.on = true;
-      this.el.addEventListener(this.type, (e) => this.fn && this.fn(e));
+      this.el.addEventListener(this.type, this);
     }
   }
 }
 
-const addClasses = (s, v) => {
+const markClasses = (map, v, gen, cl) => {
   if (v.indexOf(' ') < 0 && v.indexOf('\n') < 0 && v.indexOf('\t') < 0) {
-    if (v) s.add(v); // one name, the usual key of a class map
+    if (v) {
+      if (map[v] === undefined) cl.add(v);
+      map[v] = gen;
+    }
     return;
   }
-  for (const c of v.split(/\s+/)) if (c) s.add(c);
-};
-const classSet = (v) => {
-  const s = new Set();
-  if (!v) return s;
-  if (typeof v === 'string') addClasses(s, v);
-  else for (const k in v) if (v[k]) addClasses(s, k);
-  return s;
+  for (const c of v.split(/\s+/)) {
+    if (c) {
+      if (map[c] === undefined) cl.add(c);
+      map[c] = gen;
+    }
+  }
 };
 
 /** `class` as a string or `{ name: bool }`: adds and removes only its own classes, as Stencil does. */
 class ClassPart {
   constructor(el) {
     this.el = el;
-    this.cur = new Set();
+    this.cur = Object.create(null);
+    this.gen = 0;
     this.v = undefined;
   }
   set(v) {
     if (v === this.v && typeof v !== 'object') return;
     this.v = v;
-    const next = classSet(v);
     const cl = this.el.classList;
-    for (const c of this.cur) if (!next.has(c)) cl.remove(c);
-    for (const c of next) if (!this.cur.has(c)) cl.add(c);
-    this.cur = next;
+    const cur = this.cur;
+    const gen = ++this.gen;
+    if (v) {
+      if (typeof v === 'string') markClasses(cur, v, gen, cl);
+      else for (const k in v) if (v[k]) markClasses(cur, k, gen, cl);
+    }
+    for (const c in cur) {
+      if (cur[c] !== gen) {
+        cl.remove(c);
+        delete cur[c];
+      }
+    }
   }
 }
 
@@ -845,24 +970,40 @@ class StylePart {
   constructor(el) {
     this.el = el;
     this.cur = {};
+    this.str = null;
   }
   set(v) {
     const style = this.el.style;
     if (typeof v === 'string') {
+      if (this.str === v) return;
+      this.str = v;
       style.cssText = v;
-      this.cur = {};
+      for (const k in this.cur) delete this.cur[k];
       return;
     }
-    v = v || {};
-    for (const k in this.cur) if (!(k in v)) k.includes('-') ? style.removeProperty(k) : (style[k] = '');
+    this.str = null;
+    const cur = this.cur;
+    if (!v) {
+      for (const k in cur) {
+        k.includes('-') ? style.removeProperty(k) : (style[k] = '');
+        delete cur[k];
+      }
+      return;
+    }
+    for (const k in cur) {
+      if (!(k in v)) {
+        k.includes('-') ? style.removeProperty(k) : (style[k] = '');
+        delete cur[k];
+      }
+    }
     for (const k in v) {
       const x = v[k];
-      if (this.cur[k] === x) continue;
+      if (cur[k] === x) continue;
+      cur[k] = x;
       // `'red !important'`: assigning it through `style[k]` / `setProperty(k, v)` is dropped by the browser (Stencil rc.20+)
       if (typeof x === 'string' && x.includes('!') && importantRe.test(x)) style.setProperty(cssPropName(k), x.replace(importantRe, ''), 'important');
       else k.includes('-') ? style.setProperty(k, x) : (style[k] = x);
     }
-    this.cur = { ...v };
   }
 }
 
@@ -1173,18 +1314,37 @@ class Light extends HTMLElement {
   }
 }
 
+/** Shared microtask flush queue for dirty components (`__schedule`). */
+let dirty = [];
+let flushing = false;
+const flush = () => {
+  const q = dirty;
+  dirty = [];
+  flushing = false;
+  let i = 0;
+  try {
+    for (; i < q.length; i++) {
+      const el = q[i];
+      el.__f &= ~QUEUED;
+      el.__render(false);
+    }
+  } finally {
+    for (; i < q.length; i++) q[i].__f &= ~QUEUED;
+  }
+};
+
 /** What every compiled component extends. */
 export class Base extends (F_LIGHT ? Light : HTMLElement) {
   constructor() {
     super();
     // Properties set on the element before it was upgraded would shadow the accessors; a fresh element (the usual case) has none.
     const own = Object.getOwnPropertyNames(this).length !== 0;
-    this.__f = 0;
-    this.__v = new Map();
-    this.__seq = 0;
     const meta = this.constructor.__meta;
+    this.__f = 0;
+    this.__v = meta ? new Array(meta.slots) : [];
+    this.__seq = 0;
     let early = null;
-    if (own) for (const name of meta.names) {
+    if (own && meta) for (const name of meta.names) {
       if (Object.hasOwn(this, name)) {
         (early ||= []).push([name, this[name]]);
         delete this[name];
@@ -1280,18 +1440,31 @@ export class Base extends (F_LIGHT ? Light : HTMLElement) {
       queueMicrotask(go);
     }
   }
-  async __load() {
+  __load() {
     if (this.__eq) {
       const q = this.__eq;
       this.__eq = null;
       for (const ev of q) this.dispatchEvent(ev);
     }
+    let will;
     try {
-      const will = this.componentWillLoad?.();
-      if (will && typeof will.then === 'function') await will;
+      will = this.componentWillLoad?.();
     } catch (e) {
       console.error(e);
     }
+    if (will && typeof will.then === 'function') {
+      will.then(
+        () => this.__mount(),
+        (e) => {
+          console.error(e);
+          this.__mount();
+        },
+      );
+    } else {
+      this.__mount();
+    }
+  }
+  __mount() {
     const meta = this.constructor.__meta;
     const ssr = F_HYDRATE && !SERVER && (!F_LAZYH || H) ? H.sid(this) : null;
     if (ssr !== null) {
@@ -1338,7 +1511,10 @@ export class Base extends (F_LIGHT ? Light : HTMLElement) {
     // As Stencil: a component finishes loading after the components it rendered.
     const kids = this.__ch;
     this.__ch = null;
-    if (kids) await Promise.all(kids);
+    if (kids) Promise.all(kids).then(() => this.__didLoad());
+    else this.__didLoad();
+  }
+  __didLoad() {
     this.classList.add('hydrated');
     try {
       this.componentDidLoad?.();
@@ -1375,14 +1551,14 @@ export class Base extends (F_LIGHT ? Light : HTMLElement) {
           this.__hostT = out.$t;
           this.__host = out.$t.host.map(([type, name]) => makePart(type, this, name, false, this));
         }
-        for (let i = 0; i < this.__host.length; i++) F_SIGNALS ? bind(this.__host[i], out.v[i], this) : this.__host[i].set(out.v[i]);
+        for (let i = 0; i < this.__host.length; i++) setPart(this.__host[i], out.v[i], this);
         if (this.__root.inst && this.__root.inst.tmpl === out.$t) {
           update(this.__root.inst, out.v, this.__host.length);
         } else {
           this.__root.clear();
-          const inst = instantiate(out.$t, this);
+          const inst = instantiate(out.$t, this, false);
           update(inst, out.v, this.__host.length);
-          ins(this.__root.m.parentNode, inst.frag, this.__root.m);
+          if (inst.frag !== null) ins(this.__root.m.parentNode, inst.frag, this.__root.m);
           this.__root.inst = inst;
           this.__root.v = out;
         }
@@ -1425,10 +1601,11 @@ export class Base extends (F_LIGHT ? Light : HTMLElement) {
     }
     if (this.__f & QUEUED) return;
     this.__f |= QUEUED;
-    queueMicrotask(() => {
-      this.__f &= ~QUEUED;
-      this.__render(false);
-    });
+    dirty.push(this);
+    if (!flushing) {
+      flushing = true;
+      queueMicrotask(flush);
+    }
   }
   attributeChangedCallback(attr, _old, value) {
     if (this.__f & REFLECTING) return;
@@ -1534,6 +1711,15 @@ export const define = (Cstr, meta, register = true) => {
   meta.serializers ||= {};
   meta.deserializers ||= {};
   const reflected = [];
+  // Where a member's value is kept in `__v`: its place among the members, after those of a defined class this one extends.
+  // A member the class has from the one it extends (or from a live HMR class being swapped) keeps that slot.
+  const parent = Object.getPrototypeOf(Cstr).__meta;
+  const prev = !register && F_HOT ? customElements.get(meta.tag)?.__meta : undefined;
+  const slotOf = { __proto__: null, ...(parent === undefined ? null : parent.slotOf), ...(prev === undefined ? null : prev.slotOf) };
+  let nslots = Math.max(parent === undefined ? 0 : parent.slots, prev === undefined ? 0 : prev.slots);
+  meta.slotList = meta.names.map((name) => (slotOf[name] ??= nslots++));
+  meta.slotOf = slotOf;
+  meta.slots = nslots;
   const reflect = (el, name, value) => {
     const [flags, attr] = meta.members[name];
     const ser = meta.serializers[name];
@@ -1545,32 +1731,33 @@ export const define = (Cstr, meta, register = true) => {
     el.__f &= ~REFLECTING;
   };
   meta.reflectAll = (el) => {
-    for (const name of reflected) if (el.__v.get(name) != null) reflect(el, name, el.__v.get(name));
+    for (const [name, x] of reflected) if (el.__v[x] != null) reflect(el, name, el.__v[x]);
   };
   for (const [name, [flags, attr]] of Object.entries(meta.members)) {
+    const x = slotOf[name];
     if (flags & PROP && attr) meta.attrs[attr] = name;
     const reflects = !!(flags & PROP && attr && (flags & REFLECT || meta.serializers[name]));
-    if (reflects) reflected.push(name);
+    if (reflects) reflected.push([name, x]);
     const watchers = meta.watchers[name];
     Object.defineProperty(proto, name, {
       configurable: true,
       enumerable: true,
       get() {
         if (F_RESUME && this.__ps !== undefined) H.loadState(this);
-        return this.__v.get(name);
+        return this.__v[x];
       },
       set(value) {
         if (flags & PROP) value = parseProp(value, flags);
         // In the constructor (defaults) and before the first connect: only stored.
         if (!(this.__f & CONNECTED_ONCE)) {
-          this.__v.set(name, value);
+          this.__v[x] = value;
           return;
         }
         if (F_RESUME && this.__ps !== undefined) H.loadState(this);
-        const old = this.__v.get(name);
+        const old = this.__v[x];
         if (old === value || (Number.isNaN(old) && Number.isNaN(value))) return;
         if (F_RESUME && this.__lazy) H.resume(this); // it renders what the server did, then this change
-        this.__v.set(name, value);
+        this.__v[x] = value;
         // Attributes can't be written from a constructor: before the first connect, reflecting waits.
         if (reflects && this.__f & CONNECTED_ONCE) reflect(this, name, value);
         if (this.__f & HAS_LOADED) {

@@ -234,7 +234,7 @@ export function createFoldScanner({ resolveImports = true, compileOptions = null
    * the component's own file, but such a module renders into the component, so its features count: put on, never dropped on a guess. Every
    * module read goes into the entry's `deps`, so an edit of one rescans the component.
    */
-  function addLocalFeatures(entry, file, local) {
+  function addLocalFeatures(entry, file, local, entriesOf) {
     const names = new Set();
     const visited = new Set();
     const visit = (from, imports, depth) => {
@@ -243,8 +243,15 @@ export function createFoldScanner({ resolveImports = true, compileOptions = null
         if (!target || target.includes('/node_modules/')) continue;
         let m = local.get(target);
         if (!m) {
-          const text = readFileSync(target, 'utf-8');
-          m = { stamp: stampOf(target), slot: SLOT_RE.test(text), svg: SVG_RE.test(text), component: hasComponentDecorator(text), imports: unique(RELATIVE_IMPORT_RE, text) };
+          const scanned = entriesOf?.get(target);
+          if (scanned && scanned.slot !== undefined) {
+            m = { stamp: scanned.stamp, slot: scanned.slot, svg: scanned.svg, component: scanned.decorated, imports: scanned.imports };
+          } else {
+            const known = sources.get(target);
+            const text = known ? known.text : readFileSync(target, 'utf-8');
+            const stamp = known ? known.stamp : stampOf(target);
+            m = { stamp, slot: SLOT_RE.test(text), svg: SVG_RE.test(text), component: hasComponentDecorator(text), imports: unique(RELATIVE_IMPORT_RE, text) };
+          }
           local.set(target, m);
         }
         entry.deps.push([target, m.stamp]);
@@ -313,7 +320,7 @@ export function createFoldScanner({ resolveImports = true, compileOptions = null
             continue;
           }
           sources.set(file, { stamp, text: source });
-          entry = { stamp, deps: [], imports: unique(RELATIVE_IMPORT_RE, source), bare: unique(BARE_IMPORT_RE, source), signals: SIGNALS_RE.test(source), decorated: hasComponentDecorator(source), source, metas: [], done: false };
+          entry = { stamp, deps: [], imports: unique(RELATIVE_IMPORT_RE, source), bare: unique(BARE_IMPORT_RE, source), signals: SIGNALS_RE.test(source), decorated: hasComponentDecorator(source), slot: SLOT_RE.test(source), svg: SVG_RE.test(source), source, metas: [], done: false };
           cache.set(file, entry);
           if (entry.decorated) pending.push([file, entry]);
           else entry.done = true;
@@ -374,10 +381,52 @@ export function createFoldScanner({ resolveImports = true, compileOptions = null
 
     // All the files to compile at once, on every core.
     if (pending.length) {
-      const results = compileOptions
-        ? await Promise.all(pending.map(([file, e]) => compile(file, e.source, 'scan').catch((err) => ({ error: err.message }))))
-        : await transpileMany(pending.map(([file, e]) => ({ source: e.source, options: transpileOptions(file, e.source) })));
-      pending.forEach(([file, entry], i) => fromTranspile(entry, results[i], file));
+      if (compileOptions) {
+        // Reuse any compile `transform` already started; batch the rest through `transpileMany` (all CPU cores) and register
+        // per-file promises in `compiled` so `transform` reuses every result instead of recompiling.
+        const results = new Array(pending.length);
+        const already = [];
+        const batch = [];
+        for (let i = 0; i < pending.length; i++) {
+          const [file, e] = pending[i];
+          const existing = compiled.get(file);
+          if (existing && existing.source === e.source) {
+            existing.asked.add('scan');
+            if (existing.asked.size === 2) compiled.delete(file);
+            already.push(existing.promise.then((r) => (results[i] = r), (err) => (results[i] = { error: err.message })));
+          } else {
+            batch.push({ i, file, source: e.source });
+          }
+        }
+        if (batch.length) {
+          const batchPromise = transpileMany(batch.map(({ file, source }) => ({ source, options: transpileOptions(file, source) })));
+          for (let j = 0; j < batch.length; j++) {
+            const { file, source } = batch[j];
+            const itemPromise = batchPromise.then((all) => {
+              const r = all[j];
+              if (r?.error) throw new Error(r.error);
+              return r;
+            });
+            itemPromise.catch(() => {});
+            compiled.set(file, { source, promise: itemPromise, asked: new Set(['scan']) });
+          }
+          already.push(
+            batchPromise.then(
+              (all) => {
+                for (let j = 0; j < batch.length; j++) results[batch[j].i] = all[j];
+              },
+              (err) => {
+                for (let j = 0; j < batch.length; j++) results[batch[j].i] = { error: err.message };
+              },
+            ),
+          );
+        }
+        await Promise.all(already);
+        pending.forEach(([file, entry], i) => fromTranspile(entry, results[i], file));
+      } else {
+        const results = await transpileMany(pending.map(([file, e]) => ({ source: e.source, options: transpileOptions(file, e.source) })));
+        pending.forEach(([file, entry], i) => fromTranspile(entry, results[i], file));
+      }
     }
     // What stencilrs could not read comes from Stencil's compiler (loads TypeScript, once per build: only a project with such files pays).
     for (const [file, entry] of pending) {
@@ -388,7 +437,7 @@ export function createFoldScanner({ resolveImports = true, compileOptions = null
           entry.failed = `${entry.reason}; Stencil's compiler: ${e.message}`;
         }
       }
-      if (!entry.failed && entry.metas.length) addLocalFeatures(entry, file, local);
+      if (!entry.failed && entry.metas.length) addLocalFeatures(entry, file, local, entriesOf);
       entry.done = true;
       delete entry.source;
     }

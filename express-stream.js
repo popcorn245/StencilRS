@@ -168,9 +168,10 @@ async function* run({ view, start, mode, nonceText, outer, fallback, onError, co
     let shell = early && pieces.document ? fresh(result.styles) : '';
     for (let k = 0; k < segments.length; k++) shell += segments[k] + (k < order.length ? `<template id="s-isl-${k}"></template>` : '');
     yield shell + (order.length ? noscriptReveal(nonceText) + swapScript(order.length, nonceText) : '');
+    const goneEntry = gone.then(() => [-1, aborted]);
     const pending = new Map(order.map((slot, k) => [k, outcome(slot).then((r) => [k, r])]));
     while (pending.size) {
-      const [k, r] = await Promise.race([...pending.values(), gone.then(() => [-1, aborted])]);
+      const [k, r] = await Promise.race([...pending.values(), goneEntry]);
       if (r === aborted) return;
       pending.delete(k);
       const got = island(order[k], r);
@@ -253,10 +254,11 @@ export const streamView = (engine, view, locals = {}, options = {}) => {
         if (res.vary) res.vary('Accept-Encoding');
         else if (!/accept-encoding/i.test(String(res.getHeader('vary') ?? ''))) res.setHeader('vary', [res.getHeader('vary'), 'Accept-Encoding'].filter(Boolean).join(', '));
       }
+      const abortedP = new Promise((ok) => (ctl.signal.aborted ? ok() : ctl.signal.addEventListener('abort', ok, { once: true })));
       const drain = (stream) => new Promise((ok) => (res.destroyed ? ok() : stream.once('drain', ok)));
       const write = async (chunk) => {
-        if (!out.write(chunk)) await Promise.race([drain(out), new Promise((ok) => ctl.signal.addEventListener('abort', ok, { once: true }))]);
-        if (gz) await Promise.race([new Promise((ok) => gz.flush(constants.Z_SYNC_FLUSH, ok)), new Promise((ok) => ctl.signal.addEventListener('abort', ok, { once: true }))]);
+        if (!out.write(chunk)) await Promise.race([drain(out), abortedP]);
+        if (gz) await Promise.race([new Promise((ok) => gz.flush(constants.Z_SYNC_FLUSH, ok)), abortedP]);
         else res.flush?.();
       };
       try {

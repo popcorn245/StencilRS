@@ -1,12 +1,14 @@
 //! Node binding for stencilrs.
 
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use napi::bindgen_prelude::{AsyncTask, Env, Task};
+use napi::JsValue;
+use napi::bindgen_prelude::{AsyncTask, Env, Object, Task, Unknown, ValueType};
 use napi_derive::napi;
 use stencilrs_transform::{
-    ComponentExport, ComponentMetadata, DEFAULT_CORE_IMPORT_PATH, Jsx, SSR_CORE_IMPORT_PATH,
-    TranspileOptions,
+    BatchStamps, ComponentExport, ComponentMetadata, DEFAULT_CORE_IMPORT_PATH, Jsx,
+    SSR_CORE_IMPORT_PATH, TranspileOptions, with_batch_stamps,
 };
 
 #[cfg(not(all(target_os = "linux", target_arch = "aarch64")))]
@@ -223,6 +225,7 @@ impl Task for TranspileManyTask {
     fn compute(&mut self) -> napi::Result<String> {
         let jobs = &self.jobs;
         let next = AtomicUsize::new(0);
+        let batch_stamps = BatchStamps::default();
         let threads = std::thread::available_parallelism()
             .map_or(1, |n| n.get())
             .min(jobs.len())
@@ -235,14 +238,16 @@ impl Task for TranspileManyTask {
                     std::thread::Builder::new()
                         .stack_size(8 << 20)
                         .spawn_scoped(scope, || {
-                            let mut mine = Vec::new();
-                            // A shared counter is the work queue: a thread takes the next file when it is free.
-                            loop {
-                                let i = next.fetch_add(1, Ordering::Relaxed);
-                                let Some(job) = jobs.get(i) else { break };
-                                mine.push((i, run_job(job)));
-                            }
-                            mine
+                            with_batch_stamps(&batch_stamps, || {
+                                let mut mine = Vec::new();
+                                // A shared counter is the work queue: a thread takes the next file when it is free.
+                                loop {
+                                    let i = next.fetch_add(1, Ordering::Relaxed);
+                                    let Some(job) = jobs.get(i) else { break };
+                                    mine.push((i, run_job(job)));
+                                }
+                                mine
+                            })
                         })
                         .expect("spawn transpile worker")
                 })
@@ -307,12 +312,23 @@ pub fn scope_css(
 pub fn fold_build_flags(
     code: String,
     file_name: String,
-    flags: serde_json::Value,
-) -> Option<String> {
-    let flags = flags
-        .as_object()?
-        .iter()
-        .filter_map(|(k, v)| v.as_bool().map(|b| (k.clone(), b)))
-        .collect();
-    stencilrs_transform::fold_build_flags(&code, &file_name, &flags)
+    flags: Unknown<'_>,
+) -> napi::Result<Option<String>> {
+    if !code.contains("Build") || !code.contains("@stencil/core") {
+        return Ok(None);
+    }
+    if flags.get_type()? != ValueType::Object {
+        return Ok(None);
+    }
+    let obj = flags.coerce_to_object()?;
+    let keys = Object::keys(&obj)?;
+    let mut map = HashMap::with_capacity(keys.len());
+    for key in keys {
+        if let Some(val) = obj.get::<Unknown>(&key)?
+            && val.get_type()? == ValueType::Boolean
+        {
+            map.insert(key, val.coerce_to_bool()?);
+        }
+    }
+    Ok(stencilrs_transform::fold_build_flags(&code, &file_name, &map))
 }

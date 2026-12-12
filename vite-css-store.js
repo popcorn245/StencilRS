@@ -46,7 +46,7 @@ export function createStore(dir) {
     flush() {
       if (!added.size) return;
       try {
-        const merged = readIndex(file);
+        const merged = existsSync(file) ? readIndex(file) : new Map();
         for (const [k, v] of added) {
           merged.delete(k); // re-added: newest last
           merged.set(k, v);

@@ -17,7 +17,7 @@ for (const f of ['runtime-string.js', 'nonce.js', 'compact-ids.js', 'runtime-str
 const baseUrl = pathToFileURL(join(dir, 'runtime-string.js')).href;
 const thisUrl = pathToFileURL(join(root, 'runtime-string.js')).href;
 const benchEntry = join(root, 'examples/starter/bench/dist-load-stencilrs-server/string/entry-server.js');
-writeFileSync(join(dir, 'entry-server.js'), readFileSync(benchEntry, 'utf8').replace('"@popcorn245/stencilrs/runtime/string"', JSON.stringify(join(dir, 'runtime-string.js'))));
+writeFileSync(join(dir, 'entry-server.js'), readFileSync(benchEntry, 'utf8').replace('"@popcorn245/stencilrs/runtime/string"', JSON.stringify(pathToFileURL(join(dir, 'runtime-string.js')).href)));
 
 const make = async (runtimeUrl, bench, rtOpts) => {
   const { createStringRenderer } = await import(runtimeUrl);

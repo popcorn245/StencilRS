@@ -288,15 +288,17 @@ function stateEntry(host, document) {
   const tag = host.localName;
   if (!fresh.has(tag)) fresh.set(tag, document.createElement(tag));
   const def = fresh.get(tag);
+  const { names, slotList } = host.constructor.__meta;
   const s = {};
   let any = false;
-  for (const name of Object.keys(host.constructor.__meta.members)) {
-    const v = host.__v.get(name);
-    const d = def.__v.get(name);
+  for (let i = 0; i < names.length; i++) {
+    const x = slotList[i];
+    const v = host.__v[x];
+    const d = def.__v[x];
     if (v === d || (v === undefined && d === undefined)) continue;
     if (!plain(v)) return null;
     if (JSON.stringify(v) === JSON.stringify(d)) continue;
-    s[name] = v;
+    s[names[i]] = v;
     any = true;
   }
   return any ? s : undefined;

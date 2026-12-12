@@ -438,12 +438,13 @@ pub fn generate(
     ed.insert(source.len() as u32, format!("\n{}\n", defines.join("\n")));
 
     let (edited, _offsets) = ed.apply_mapped();
-    let (code, _map, _anchors) = strip_types_and_jsx(&edited, opts)?;
+    let (code, _map, _anchors, _vdom) = strip_types_and_jsx(&edited, opts, &[], false)?;
     Ok(Generated {
         code,
         map: None,
         meta: Vec::new(),
         meta_inputs: Vec::new(),
+        vdom: Default::default(),
     })
 }
 

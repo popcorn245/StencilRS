@@ -90,6 +90,9 @@ struct Ctx<'s> {
     thrown: Option<String>,
     /// Report a type `complexType` cannot be computed for as not ported (`stencilrs:`).
     complex_types: bool,
+    /// Compute full JSDoc, `complexType`, and `docs_slots` metadata (needed by `analyze()`,
+    /// `complex_types: true`, and `ComponentMetadata::CompilerStatic`).
+    full_metadata: bool,
     /// The type ids of the whole program (see `types.rs`).
     reg: Rc<Registry>,
     /// `strictNullChecks`.
@@ -105,6 +108,7 @@ impl<'s> Ctx<'s> {
         resolver: Option<&'s Resolver>,
         file: &'s str,
         complex_types: bool,
+        full_metadata: bool,
     ) -> Self {
         Ctx {
             source,
@@ -115,10 +119,15 @@ impl<'s> Ctx<'s> {
             diagnostics: Vec::new(),
             thrown: None,
             complex_types,
+            full_metadata,
             reg: resolver.map(|r| r.registry.clone()).unwrap_or_default(),
             // The single-file program Stencil's `transpileSync` builds is strict.
             strict: resolver.is_none_or(|r| r.strict),
-            info: FileInfo::collect(program),
+            info: if full_metadata {
+                FileInfo::collect(program)
+            } else {
+                FileInfo::default()
+            },
         }
     }
 }
@@ -233,8 +242,9 @@ pub fn analyze_program<'s>(
     resolver: Option<&'s Resolver>,
     file: &'s str,
     complex_types: bool,
+    full_metadata: bool,
 ) -> Analysis {
-    let mut ctx = Ctx::new(program, source, resolver, file, complex_types);
+    let mut ctx = Ctx::new(program, source, resolver, file, complex_types, full_metadata);
     let locals = Locals::collect(program).with_resolver(resolver, file);
     let exports = value_exports(program, &locals);
     let mut components = Vec::new();
@@ -473,13 +483,19 @@ fn analyze_class(
         serializers: own.serializers,
         deserializers: own.deserializers,
         options: Value::Null,
-        docs: ctx.docs(locals, &[doc_start]),
+        docs: if ctx.full_metadata {
+            ctx.docs(locals, &[doc_start])
+        } else {
+            Docs::default()
+        },
         slots: Vec::new(),
         does_extend: false,
         base_class_files: Vec::new(),
         class_methods: own.class_methods,
     };
-    cmp.slots = docs_slots(class, &cmp.docs);
+    if ctx.full_metadata {
+        cmp.slots = docs_slots(class, &cmp.docs);
+    }
     if let Some((tag, encapsulation, style_urls, options)) = &component {
         cmp.options = options.clone();
         cmp.tag_name = tag.clone();
@@ -499,6 +515,7 @@ fn analyze_class(
                 file: ctx.file,
             },
             ctx.resolver,
+            ctx.full_metadata,
         );
         ctx.diagnostics.extend(found.warnings);
         if ctx.complex_types {
@@ -598,8 +615,9 @@ pub(crate) fn foreign_class_members<'s>(
     source: &'s str,
     file: &'s str,
     resolver: Option<&'s Resolver>,
+    full_metadata: bool,
 ) -> Members {
-    let mut ctx = Ctx::new(program, source, resolver, file, true);
+    let mut ctx = Ctx::new(program, source, resolver, file, full_metadata, full_metadata);
     let locals = Locals::collect(program).with_resolver(resolver, file);
     let mut members = class_members(&mut ctx, class, &locals);
     // The ancestor's types it could not compute are the descendant's too.
@@ -689,7 +707,9 @@ fn class_members(ctx: &mut Ctx, class: &Class, locals: &Locals) -> Members {
             .collect(),
     };
     let reg = ctx.reg.clone();
-    let env = TypeEnv::new(locals, &reg, ctx.strict, ctx.file);
+    let env = ctx
+        .full_metadata
+        .then(|| TypeEnv::new(locals, &reg, ctx.strict, ctx.file));
 
     let [
         prop_n,
@@ -811,50 +831,52 @@ fn class_members(ctx: &mut Ctx, class: &Class, locals: &Locals) -> Members {
                         p.key.span(),
                         translated,
                     );
-                    prop.docs = ctx.docs(locals, &[p.span.start]);
-                    let annotation = p.type_annotation.as_ref().map(|t| &t.type_annotation);
-                    let from_call = match (annotation, &p.value) {
-                        (None, Some(Expression::CallExpression(call))) if !p.optional => {
-                            call_returned_alias(ctx, locals, call)
-                        }
-                        _ => None,
-                    };
-                    if let Some((alias, ty)) = from_call {
-                        // The checker prints the alias a called function returns expanded.
-                        let site = Site {
-                            file: ctx.file,
-                            info: &ctx.info,
-                            resolver: ctx.resolver,
+                    if ctx.full_metadata {
+                        prop.docs = ctx.docs(locals, &[p.span.start]);
+                        let annotation = p.type_annotation.as_ref().map(|t| &t.type_annotation);
+                        let from_call = match (annotation, &p.value) {
+                            (None, Some(Expression::CallExpression(call))) if !p.optional => {
+                                call_returned_alias(ctx, locals, call)
+                            }
+                            _ => None,
                         };
-                        let printed = type_to_string(&ty).and_then(|text| {
-                            if order_depends_on_program(&ty) {
-                                return union_order_unsupported();
+                        if let Some((alias, ty)) = from_call {
+                            // The checker prints the alias a called function returns expanded.
+                            let site = Site {
+                                file: ctx.file,
+                                info: &ctx.info,
+                                resolver: ctx.resolver,
+                            };
+                            let printed = type_to_string(&ty).and_then(|text| {
+                                if order_depends_on_program(&ty) {
+                                    return union_order_unsupported();
+                                }
+                                let mut names = RefNames::default();
+                                names.names.push(alias);
+                                Ok((text, references(names, &site)?))
+                            });
+                            match printed {
+                                Ok((text, references)) => {
+                                    prop.complex_type_original = text.clone();
+                                    prop.complex_type.original = text.clone();
+                                    prop.complex_type.resolved = text;
+                                    prop.complex_type.references = references;
+                                }
+                                Err(why) => {
+                                    ctx.unported(format!("prop `{}`", prop.name), why, p.key.span())
+                                }
                             }
-                            let mut names = RefNames::default();
-                            names.names.push(alias);
-                            Ok((text, references(names, &site)?))
-                        });
-                        match printed {
-                            Ok((text, references)) => {
-                                prop.complex_type_original = text.clone();
-                                prop.complex_type.original = text.clone();
-                                prop.complex_type.resolved = text;
-                                prop.complex_type.references = references;
-                            }
-                            Err(why) => {
-                                ctx.unported(format!("prop `{}`", prop.name), why, p.key.span())
-                            }
+                        } else if let Some(env) = env.as_ref() {
+                            prop_complex_type(
+                                ctx,
+                                env,
+                                &mut prop,
+                                annotation,
+                                p.optional,
+                                |names| names.visit_property_definition(p),
+                                p.key.span(),
+                            );
                         }
-                    } else {
-                        prop_complex_type(
-                            ctx,
-                            &env,
-                            &mut prop,
-                            annotation,
-                            p.optional,
-                            |names| names.visit_property_definition(p),
-                            p.key.span(),
-                        );
                     }
                     cmp.properties.push(prop);
                 }
@@ -871,47 +893,60 @@ fn class_members(ctx: &mut Ctx, class: &Class, locals: &Locals) -> Members {
                         .map(|s| s.trim().to_owned())
                         .filter(|s| !s.is_empty())
                         .unwrap_or_else(|| name.clone());
-                    let emitted = p
-                        .type_annotation
-                        .as_ref()
-                        .and_then(|t| event_type_argument(&t.type_annotation));
-                    let original = emitted.map_or("any", |t| ctx.text(t.span())).to_owned();
-                    let mut complex_type = ComplexType {
-                        original,
-                        ..ComplexType::default()
-                    };
-                    let site = Site {
-                        file: ctx.file,
-                        info: &ctx.info,
-                        resolver: ctx.resolver,
-                    };
-                    match member_type(
-                        &env,
-                        &site,
-                        emitted,
-                        false,
-                        &complex_type.original,
-                        |names| {
-                            if let Some(t) = emitted {
-                                names.visit_ts_type(t);
+                    let (complex_type, docs, complex_type_original) = if ctx.full_metadata {
+                        let emitted = p
+                            .type_annotation
+                            .as_ref()
+                            .and_then(|t| event_type_argument(&t.type_annotation));
+                        let original = emitted.map_or("any", |t| ctx.text(t.span())).to_owned();
+                        let mut complex_type = ComplexType {
+                            original,
+                            ..ComplexType::default()
+                        };
+                        if let Some(env) = env.as_ref() {
+                            let site = Site {
+                                file: ctx.file,
+                                info: &ctx.info,
+                                resolver: ctx.resolver,
+                            };
+                            match member_type(
+                                env,
+                                &site,
+                                emitted,
+                                false,
+                                &complex_type.original,
+                                |names| {
+                                    if let Some(t) = emitted {
+                                        names.visit_ts_type(t);
+                                    }
+                                },
+                            ) {
+                                Ok((resolved, references)) => {
+                                    complex_type.resolved = resolved;
+                                    complex_type.references = references;
+                                }
+                                Err(why) => {
+                                    ctx.unported(format!("event `{name}`"), why, p.key.span())
+                                }
                             }
-                        },
-                    ) {
-                        Ok((resolved, references)) => {
-                            complex_type.resolved = resolved;
-                            complex_type.references = references;
                         }
-                        Err(why) => ctx.unported(format!("event `{name}`"), why, p.key.span()),
-                    }
+                        (
+                            complex_type,
+                            ctx.docs(locals, &[p.span.start]),
+                            event_type_original(p, ctx.source),
+                        )
+                    } else {
+                        (ComplexType::default(), Docs::default(), String::new())
+                    };
                     cmp.events.push(EventMeta {
                         name: event_name,
                         method: name.clone(),
                         bubbles: opt_bool(&opts, "bubbles").unwrap_or(true),
                         cancelable: opt_bool(&opts, "cancelable").unwrap_or(true),
                         composed: opt_bool(&opts, "composed").unwrap_or(true),
-                        docs: ctx.docs(locals, &[p.span.start]),
+                        docs,
                         complex_type,
-                        complex_type_original: event_type_original(p, ctx.source),
+                        complex_type_original,
                     });
                 }
 
@@ -958,36 +993,40 @@ fn class_members(ctx: &mut Ctx, class: &Class, locals: &Locals) -> Members {
                             m.key.span(),
                             translated,
                         );
-                        let mut starts = vec![m.span.start];
-                        starts.extend(setter.map(|(_, at)| *at));
-                        starts.sort_unstable();
-                        prop.docs = ctx.docs(locals, &starts);
-                        match typed_by {
-                            Some(field) => {
-                                let annotation =
-                                    field.type_annotation.as_ref().map(|t| &t.type_annotation);
-                                prop_complex_type(
-                                    ctx,
-                                    &env,
-                                    &mut prop,
-                                    annotation,
-                                    m.optional,
-                                    |names| names.visit_property_definition(field),
-                                    m.key.span(),
-                                );
-                            }
-                            None => {
-                                let annotation =
-                                    m.value.return_type.as_ref().map(|t| &t.type_annotation);
-                                prop_complex_type(
-                                    ctx,
-                                    &env,
-                                    &mut prop,
-                                    annotation,
-                                    m.optional,
-                                    |names| names.visit_method_definition(m),
-                                    m.key.span(),
-                                );
+                        if ctx.full_metadata {
+                            let mut starts = vec![m.span.start];
+                            starts.extend(setter.map(|(_, at)| *at));
+                            starts.sort_unstable();
+                            prop.docs = ctx.docs(locals, &starts);
+                            if let Some(env) = env.as_ref() {
+                                match typed_by {
+                                    Some(field) => {
+                                        let annotation =
+                                            field.type_annotation.as_ref().map(|t| &t.type_annotation);
+                                        prop_complex_type(
+                                            ctx,
+                                            env,
+                                            &mut prop,
+                                            annotation,
+                                            m.optional,
+                                            |names| names.visit_property_definition(field),
+                                            m.key.span(),
+                                        );
+                                    }
+                                    None => {
+                                        let annotation =
+                                            m.value.return_type.as_ref().map(|t| &t.type_annotation);
+                                        prop_complex_type(
+                                            ctx,
+                                            env,
+                                            &mut prop,
+                                            annotation,
+                                            m.optional,
+                                            |names| names.visit_method_definition(m),
+                                            m.key.span(),
+                                        );
+                                    }
+                                }
                             }
                         }
                         cmp.properties.push(prop);
@@ -997,22 +1036,28 @@ fn class_members(ctx: &mut Ctx, class: &Class, locals: &Locals) -> Members {
                 if m.kind == MethodDefinitionKind::Method {
                     if !decorator_calls(&m.decorators, &method_n).is_empty() {
                         check_method(ctx, m, &name, locals.resolving());
-                        let jsdocs = ctx.jsdocs(locals, &[m.span.start]);
-                        let site = Site {
-                            file: ctx.file,
-                            info: &ctx.info,
-                            resolver: ctx.resolver,
-                        };
-                        let complex_type = match method_type(&env, &site, m, &jsdocs) {
-                            Ok(complex_type) => complex_type,
-                            Err(why) => {
-                                ctx.unported(format!("method `{name}`"), why, m.key.span());
-                                MethodComplexType::default()
-                            }
+                        let (docs, complex_type) = if ctx.full_metadata {
+                            let jsdocs = ctx.jsdocs(locals, &[m.span.start]);
+                            let site = Site {
+                                file: ctx.file,
+                                info: &ctx.info,
+                                resolver: ctx.resolver,
+                            };
+                            let complex_type = match env.as_ref().map(|env| method_type(env, &site, m, &jsdocs)) {
+                                Some(Ok(complex_type)) => complex_type,
+                                Some(Err(why)) => {
+                                    ctx.unported(format!("method `{name}`"), why, m.key.span());
+                                    MethodComplexType::default()
+                                }
+                                None => MethodComplexType::default(),
+                            };
+                            (jsdoc::docs(&jsdocs), complex_type)
+                        } else {
+                            (Docs::default(), MethodComplexType::default())
                         };
                         cmp.methods.push(MethodMeta {
                             name: name.clone(),
-                            docs: jsdoc::docs(&jsdocs),
+                            docs,
                             complex_type,
                         });
                     }

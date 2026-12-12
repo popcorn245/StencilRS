@@ -157,8 +157,11 @@ const workerFile = new URL('./express-worker.js', import.meta.url);
  * `warm` is a promise of the warm-up renders (`[{ html, options }]`) and how many times to run them, or null for none.
  */
 const createPool = ({ href, runtime, size, maxQueue, timeout, compileCache, warm, times }) => {
-  const queue = [];
+  let queue = [];
+  let qHead = 0;
+  let qSize = 0;
   const slots = new Set();
+  const idle = [];
   let nextId = 0;
   let closed = null; // an Error once close() ran
   let broken = null; // the init error of a thread that could not load the app
@@ -166,6 +169,34 @@ const createPool = ({ href, runtime, size, maxQueue, timeout, compileCache, warm
   const fail = (job, err) => {
     clearTimeout(job.timer);
     job.reject(err);
+  };
+  const dequeue = () => {
+    while (qHead < queue.length) {
+      const job = queue[qHead];
+      queue[qHead++] = undefined;
+      if (qHead === queue.length) {
+        queue.length = 0;
+        qHead = 0;
+      } else if (qHead >= 64 && qHead * 2 >= queue.length) {
+        queue = queue.slice(qHead);
+        qHead = 0;
+      }
+      if (!job.aborted) {
+        job.queued = false;
+        qSize--;
+        return job;
+      }
+    }
+    return null;
+  };
+  const drainQueue = (err) => {
+    while (qSize > 0) {
+      const job = dequeue();
+      if (job) fail(job, err);
+    }
+    queue.length = 0;
+    qHead = 0;
+    qSize = 0;
   };
   const retire = (slot, err) => {
     slots.delete(slot);
@@ -175,16 +206,22 @@ const createPool = ({ href, runtime, size, maxQueue, timeout, compileCache, warm
     slot.job = null;
   };
   const dispatch = () => {
-    if (broken) for (const job of queue.splice(0)) fail(job, broken);
-    for (const slot of slots) {
-      if (!slot.ready || slot.job || !queue.length) continue;
-      const job = queue.shift();
+    if (broken) return drainQueue(broken);
+    while (qSize > 0 && idle.length > 0) {
+      const slot = idle.pop();
+      if (!slots.has(slot) || !slot.ready || slot.job) continue;
+      const job = dequeue();
+      if (job === null) {
+        idle.push(slot);
+        break;
+      }
       slot.job = job;
       try {
         slot.worker.postMessage({ id: job.id, html: job.html, options: job.options, fragment: job.fragment });
       } catch (e) {
         // renderOptions that cannot be structured-cloned (a function, ...): this render fails, the thread is fine.
         slot.job = null;
+        idle.push(slot);
         fail(job, new TypeError(`stencilEngine: render options must be cloneable to reach a worker (${e.message})`));
         continue;
       }
@@ -212,6 +249,7 @@ const createPool = ({ href, runtime, size, maxQueue, timeout, compileCache, warm
       slot.ready = true;
       if (warmError) slot.fail(Object.assign(new Error(`stencilEngine: warm-up failed: ${warmError.message}`), { stack: warmError.stack }));
       else slot.ok();
+      if (slots.has(slot) && !slot.job) idle.push(slot);
       dispatch();
     };
     worker.on('message', (m) => {
@@ -243,6 +281,7 @@ const createPool = ({ href, runtime, size, maxQueue, timeout, compileCache, warm
         clearTimeout(job.timer);
         if (m.error) job.reject(Object.assign(new Error(m.error.message), { stack: m.error.stack }));
         else job.resolve(job.fragment ? { html: m.html, styles: m.styles, components: m.components, hydratedCount: m.hydratedCount, diagnostics: m.diagnostics } : { html: m.html, diagnostics: m.diagnostics });
+        if (slots.has(slot)) idle.push(slot);
         dispatch();
       }
     });
@@ -270,26 +309,35 @@ const createPool = ({ href, runtime, size, maxQueue, timeout, compileCache, warm
         if (closed) return reject(closed);
         if (broken) return reject(broken);
         if (signal?.aborted) return reject(abortError(signal));
-        if (queue.length >= maxQueue) return reject(Object.assign(new Error(`stencilEngine: render queue is full (${maxQueue} waiting)`), { code: 'ESTENCIL_QUEUE_FULL' }));
-        const job = { id: nextId++, html, options, fragment, resolve, reject, timer: null };
+        if (qSize >= maxQueue) return reject(Object.assign(new Error(`stencilEngine: render queue is full (${maxQueue} waiting)`), { code: 'ESTENCIL_QUEUE_FULL' }));
+        const job = { id: nextId++, html, options, fragment, resolve, reject, timer: null, queued: true, aborted: false };
         // A client that went away: a render still waiting for a thread is dropped. One a thread already has runs to its end (its result is not wanted).
         signal?.addEventListener(
           'abort',
           () => {
-            const at = queue.indexOf(job);
-            if (at >= 0) {
-              queue.splice(at, 1);
+            if (job.queued) {
+              job.queued = false;
+              job.aborted = true;
+              job.html = null;
+              job.options = null;
+              qSize--;
+              if (qSize === 0) {
+                queue.length = 0;
+                qHead = 0;
+              }
               reject(abortError(signal));
             }
           },
           { once: true }
         );
         queue.push(job);
+        qSize++;
         dispatch();
       }),
     close: async () => {
       closed = Object.assign(new Error('stencilEngine: closed'), { code: 'ESTENCIL_CLOSED' });
-      for (const job of queue.splice(0)) fail(job, closed);
+      drainQueue(closed);
+      idle.length = 0;
       const all = [...slots];
       for (const slot of all) if (slot.job) fail(slot.job, closed);
       slots.clear();
@@ -334,6 +382,7 @@ export const stencilEngine = ({ hydrate, engine, renderOptions = {}, onDiagnosti
   const links = normalizeShadowStyles(shadowStyleLinks);
   const shadowStyles = links?.store ?? null;
   let noticed = false; // implicit links, sheets not mounted: say so once, on the first page that would have linked
+  let noticeChecks = 0; // cap the scan on non-shadow apps so unmounted implicit links don't scan every request forever
   // Before the hydrate app is imported (here or by a worker): the cache serves modules loaded after the call.
   enableCompileCache(compileCache);
   let pool = null;
@@ -397,9 +446,13 @@ export const stencilEngine = ({ hydrate, engine, renderOptions = {}, onDiagnosti
         const result = await run(html, options);
         if (typeof result?.html !== 'string' || !linkable(options)) return result;
         if (!links.active()) {
-          if (!noticed && result.html.includes('<template shadowrootmode="')) {
-            noticed = true;
-            warn({ messageText: 'shadow styles stay inline: mount `app.use(engine.shadowStyles.base, engine.shadowStyles.middleware())` to link them as shared files (or pass `shadowStyleLinks: false` to silence this)' });
+          if (!noticed) {
+            if (result.html.includes('<template shadowrootmode="')) {
+              noticed = true;
+              warn({ messageText: 'shadow styles stay inline: mount `app.use(engine.shadowStyles.base, engine.shadowStyles.middleware())` to link them as shared files (or pass `shadowStyleLinks: false` to silence this)' });
+            } else if (++noticeChecks >= 16) {
+              noticed = true;
+            }
           }
           return result;
         }

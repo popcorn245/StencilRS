@@ -10,12 +10,10 @@
 //! mark the types it leaves to Stencil's compiler); `internal` follows from the `@internal` tag.
 
 use oxc::ast::ast::{
-    Argument, CallExpression, Class, Expression, ObjectPropertyKind, PropertyKey, StringLiteral,
-    VariableDeclarator,
+    Argument, CallExpression, Class, Expression, ObjectPropertyKind, Program, PropertyKey,
+    StringLiteral, VariableDeclarator,
 };
 use oxc::ast_visit::{Visit, walk};
-use oxc::parser::Parser;
-use oxc::span::SourceType;
 use serde_json::Value;
 
 use crate::analyze::{Members, style_url_modes};
@@ -123,17 +121,16 @@ impl VdomMeta {
     }
 }
 
-/// The vdom facts of the class named `class_name` in already-compiled `code`: Stencil reads
-/// them off the `h()` calls its own JSX transform wrote, which is what `code` has.
-pub fn scan_vdom(code: &str, class_name: &str) -> VdomMeta {
-    let allocator = oxc::allocator::Allocator::default();
-    let parsed = Parser::new(&allocator, code, SourceType::mjs()).parse();
+/// The vdom facts of the class named `class_name` in an already-transformed AST: Stencil reads
+/// them off the `h()` calls its own JSX transform wrote, which is what `program` has after
+/// `Transformer` (and `WrapLoneSpreads`).
+pub fn scan_vdom_program(program: &Program, class_name: &str) -> VdomMeta {
     let mut find = FindClass {
         name: class_name,
         scan: Scan::default(),
         done: false,
     };
-    find.visit_program(&parsed.program);
+    find.visit_program(program);
     let mut meta = find.scan.meta;
     for list in [
         &mut meta.attr_names,
