@@ -210,8 +210,9 @@ const scan = (root, id, first = null, stop = null) => {
       const off = q * i;
       for (let k = 0; k < xlen; k++) map.set(xs[k] - off, e);
       visitEl(e);
-      last = __H.i(parent, document.createComment(''), next);
-      map.set(a + 2 * i + 1, last);
+      const mk = a + 2 * i + 1;
+      last = __H.i(parent, document.createComment(`^${mk}`), next);
+      map.set(mk, last);
     }
     return last;
   };
