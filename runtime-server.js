@@ -232,11 +232,11 @@ async function createDomRenderer(load, { url = 'http://localhost/', settleRounds
  * render of the default renderer does.
  */
 async function createHybrid(load, options) {
-  const { url, resumable = true, lazyDefine, compactIds = 'auto', hydrateChunk, onFallback = null } = options;
+  const { url, resumable = true, lazyDefine, compactIds = 'auto', hydrateChunk, singlePass, onFallback = null } = options;
   const { createStringRenderer } = await import('./runtime-string.js');
   let strRender;
   try {
-    strRender = await createStringRenderer(() => load({ renderer: 'string' }), { resumable, lazyDefine, compactIds, hydrateChunk, url });
+    strRender = await createStringRenderer(() => load({ renderer: 'string' }), { resumable, lazyDefine, compactIds, hydrateChunk, singlePass, url });
   } catch (e) {
     if (e?.code === 'ERR_MODULE_NOT_FOUND' || e?.code === 'ERR_PACKAGE_PATH_NOT_EXPORTED') e.message += `\n[stencilrs] renderer: 'string' needs the server bundle built for it: set stringRenderer: true in stencilrs() and run the SSR build again (docs/runtime.md).`;
     throw e;

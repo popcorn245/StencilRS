@@ -415,7 +415,7 @@ const SPEC_PAGE_OPTIONS = {
  *   `false` drops that part (one left out stays on); `light: false` with a component that is not shadow DOM fails the build.
  *   stringRenderer (default false, `runtime: 'stencilrs'`): an SSR build (`vite build --ssr`) also writes the variant of the server bundle for the DOM-free
  *   string renderer (runtime-string.js) to `<outDir>/string/`, for `createRenderer(load, { renderer: 'string' })` (docs/runtime.md, Server rendering).
- *   Eligible components of that variant get a compiled `static __ssr` (used by the string renderer's opt-in `singlePass`); `stringRenderer: { ssrRender: false }`
+ *   Eligible components of that variant get a compiled `static __ssr` (used by the string renderer's `singlePass`, on by default); `stringRenderer: { ssrRender: false }`
  *   or `STENCILRS_SSR_RENDER=0` leaves it out.
  *   resolveImports (default true): component metadata as a full `stencil build` computes it,
  *   following relative imports for prop types and defaults. false: exactly what Stencil's
