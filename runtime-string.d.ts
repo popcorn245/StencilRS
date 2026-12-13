@@ -47,6 +47,13 @@ export interface StringRenderOptions {
    * chunk still loads, one round trip later. A fragment with no components writes no link. Also a per-render option. See docs/runtime.md, "Hydration chunk".
    */
   hydrateChunk?: string | null | false;
+  /**
+   * Opt-in (default `false`, or `true` when the `STENCILRS_SINGLE_PASS=1` environment variable is set): render a page in one pass over its component tree. Components the build compiled
+   * to a `static __ssr` function (see the Vite plugin's `stringRenderer`) are written straight to the string, with no instance; a page, component or value the single pass
+   * does not model falls back to the general renderer. The HTML is byte-identical to the default's for a `render()` that is pure: on a fallback `render()` may run twice,
+   * so one with side effects (a module-level counter) can write something else. Also a per-render option. See docs/runtime.md, "Single-pass rendering".
+   */
+  singlePass?: boolean;
 }
 
 /** Per-render only options of a resumable page. */

@@ -429,6 +429,20 @@ nonce must be fresh per response. The `<script type="rs/state">` data block carr
 apply to it. Without a nonce the output is byte-identical to before. `engine.nonce(...)` is middleware that sets `res.locals.stencil.nonce`
 (the same as `res.render(view, { stencil: { nonce } })`); a nonce per request is part of the render options, so it misses `renderCache`.
 
+### Single-pass rendering: `singlePass` (off by default)
+
+```js
+const render = await createRenderer(load, { renderer: 'string', singlePass: true }); // or per render: render(html, { singlePass: true }), or STENCILRS_SINGLE_PASS=1
+```
+
+The string variant of an SSR build (`stringRenderer: true`) gives each eligible component a compiled `static __ssr`: a function that writes the component's HTML and
+state from its props, with no instance, no template values and no `JSON.stringify`. Eligible is a light or scoped component with no lifecycle hook, constructor,
+`@Listen`, `@Watch`, `@Event`, reflected prop or base class, literal member defaults, and a `render()` that is variable declarations and one returned JSX tree of
+plain elements, text, static child components and `.map()` / `Array.from({ length })` lists of them. `singlePass: true` makes the string renderer use those functions, and
+its own one-pass path for the rest; anything neither models (a value that is not a string, number or boolean, an attribute the child does not declare) is rendered by the
+general renderer instead. The output is the default's, byte for byte, as long as `render()` is pure: on a fallback it can run twice. `stringRenderer: { ssrRender: false }`
+(or `STENCILRS_SSR_RENDER=0`) builds the variant without the compiled functions.
+
 ### Smaller resumable HTML: `compactIds` (`'auto'` by default)
 
 ```js

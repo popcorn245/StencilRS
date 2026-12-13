@@ -159,6 +159,9 @@ const compiledOpts = ({ components = [], code = '', baseClasses = [] }) => {
   if (components.some((c) => c.listeners?.length) || /\blisteners\s*:/.test(code)) o.listen = true;
   if (components.some((c) => c.watchers?.length) || /\bwatchers\s*:/.test(code)) o.watch = true;
   if (HOOKS_RE.test(code) || components.some((c) => c.events?.length)) o.hooks = true;
+  // A decorator stencilrs does not know (`__rs_decorate`) gets the prototype before `define()` does, and may put a lifecycle
+  // callback on it (`track(proto)` of the signals module adds `connectedCallback`): the scan cannot see that, so hooks stay.
+  if (code.includes('__rs_decorate(')) o.hooks = true;
   if (baseClasses.length > 0 || names.has('Mixin') || /\bextends\s+(?!__rs_Base\b|Base\b)[A-Za-z_$]/.test(code)) o.extend = true;
   return o;
 };
@@ -279,8 +282,8 @@ export class FeatureScan {
     else this.#opts.delete(file);
   }
 
-  /** Fine-grained internal runtime capabilities for `moduleIds`, expanded for `vnode` / `light` when needed. */
-  opts(moduleIds, { vnode = false, light = true } = {}) {
+  /** Fine-grained internal runtime capabilities for `moduleIds`, expanded for `vnode` / `light` / `signals` when needed. */
+  opts(moduleIds, { vnode = false, light = true, signals = false } = {}) {
     const inBundle = moduleIds ? new Set([...moduleIds].map((id) => id.split('?')[0].replaceAll('\\', '/'))) : null;
     const used = allOptsFalse();
     for (const [file, o] of this.#opts) {
@@ -288,7 +291,8 @@ export class FeatureScan {
       for (const k of RUNTIME_OPTS) if (o[k]) used[k] = true;
     }
     if (vnode) used.attr = used.event = used.cls = used.style = used.ref = used.svg = true;
-    if (used.extend) used.hooks = true;
+    // The signals module (not scanned: it is the package's own) patches `connectedCallback` / `disconnectedCallback` onto prototypes (`track`).
+    if (used.extend || signals) used.hooks = true;
     if (!light) used.scoped = false;
     return used;
   }
