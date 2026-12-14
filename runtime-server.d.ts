@@ -57,11 +57,13 @@ export declare function createRenderer(
      * chunk still loads, one round trip later. A fragment with no components writes no link. Also a per-render option. See docs/runtime.md, "Hydration chunk".
      */
     hydrateChunk?: string | null | false;
+    /** `renderer: 'string'`: the string renderer's single pass (default `true`; `false`, or `STENCILRS_SINGLE_PASS=0`, turns it off). See runtime-string.d.ts and docs/runtime.md, "Single-pass rendering". */
+    singlePass?: boolean;
     /** `renderer: 'string'`: called with the reason, for each page rendered by the happy-dom renderer instead. */
     onFallback?: (reason: string, html: string) => void;
   },
 ): Promise<
-  ((html: string, options?: { resumable?: boolean; /** Per render, see `lazyDefine` above. */ lazyDefine?: 'wake' | 'idle' | null | false; /** Per render, see `compactIds` above. */ compactIds?: boolean | 'ids' | 'lists' | 'auto'; /** A CSP nonce (base64 or base64url only, else a TypeError) for the inline event-queue script of a resumable render. The `rs/state` data block carries none (not executed, so CSP does not apply). Per render: fresh per response. */ nonce?: string; /** Per render, see `hydrateChunk` above. */ hydrateChunk?: string | null | false }) => Promise<string>) & {
+  ((html: string, options?: { resumable?: boolean; /** Per render, see `lazyDefine` above. */ lazyDefine?: 'wake' | 'idle' | null | false; /** Per render, see `compactIds` above. */ compactIds?: boolean | 'ids' | 'lists' | 'auto'; /** A CSP nonce (base64 or base64url only, else a TypeError) for the inline event-queue script of a resumable render. The `rs/state` data block carries none (not executed, so CSP does not apply). Per render: fresh per response. */ nonce?: string; /** Per render, see `hydrateChunk` above. */ hydrateChunk?: string | null | false; /** Per render, see `singlePass` above. */ singlePass?: boolean }) => Promise<string>) & {
     /** `renderer: 'string'`: how many pages fell back to the happy-dom renderer, and why the last one did. */
     fallbacks?: number;
     lastFallback?: string | null;

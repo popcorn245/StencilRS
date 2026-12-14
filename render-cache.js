@@ -75,7 +75,6 @@ export const renderCacheKey = (html, options) => {
   return createHash('sha256').update(opts).update('\0').update(html).digest('base64');
 };
 
-const EMPTY_DIAGNOSTICS = Object.freeze([]);
 const hasError = (result) => {
   const d = result?.diagnostics;
   if (!d || d.length === 0) return false;
@@ -114,7 +113,7 @@ export const createRenderCache = (renderToString, config = true) => {
     }
   };
   // What a caller gets is a copy: mutating `diagnostics` of one response does not change the next.
-  const give = (r) => ({ ...r, diagnostics: r.diagnostics ? (r.diagnostics.length ? r.diagnostics.map((d) => ({ ...d })) : EMPTY_DIAGNOSTICS) : undefined });
+  const give = (r) => ({ ...r, diagnostics: r.diagnostics ? (r.diagnostics.length ? r.diagnostics.map((d) => ({ ...d })) : []) : undefined });
 
   const render = (html, options, { cache = true, ttl = o.ttl } = {}) => {
     if (!cache) {

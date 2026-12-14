@@ -118,6 +118,12 @@ jobs:
           test/shadow-style-links-hydrate.test.js
           test/browser-probe.test.js
 
+      # The `build` job has no Playwright package at the root, so every browser test of the suite skips itself there ("playwright not installed").
+      # Here they run: the client runtime's tests are mostly these (hydration, resume, runtimeFeatures builds, signals).
+      - name: The whole Node test suite, browser tests included
+        if: matrix.browser == 'chromium'
+        run: node --test "test/**/*.test.js"
+
       - uses: actions/upload-artifact@v4
         if: always()
         with:

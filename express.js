@@ -382,7 +382,7 @@ export const stencilEngine = ({ hydrate, engine, renderOptions = {}, onDiagnosti
   const links = normalizeShadowStyles(shadowStyleLinks);
   const shadowStyles = links?.store ?? null;
   let noticed = false; // implicit links, sheets not mounted: say so once, on the first page that would have linked
-  let noticeChecks = 0; // cap the scan on non-shadow apps so unmounted implicit links don't scan every request forever
+  let noticeChecks = 0; // pages looked at for the notice: the scan backs off (see below)
   // Before the hydrate app is imported (here or by a worker): the cache serves modules loaded after the call.
   enableCompileCache(compileCache);
   let pool = null;
@@ -446,12 +446,13 @@ export const stencilEngine = ({ hydrate, engine, renderOptions = {}, onDiagnosti
         const result = await run(html, options);
         if (typeof result?.html !== 'string' || !linkable(options)) return result;
         if (!links.active()) {
+          // Unmounted implicit links: say so once. An app with no shadow page would pay a scan of every page forever, so the checks thin out
+          // (pages 1, 2, 4, 8, ...): a shadow page that shows up late is still noticed.
           if (!noticed) {
-            if (result.html.includes('<template shadowrootmode="')) {
+            const n = ++noticeChecks;
+            if ((n & (n - 1)) === 0 && result.html.includes('<template shadowrootmode="')) {
               noticed = true;
               warn({ messageText: 'shadow styles stay inline: mount `app.use(engine.shadowStyles.base, engine.shadowStyles.middleware())` to link them as shared files (or pass `shadowStyleLinks: false` to silence this)' });
-            } else if (++noticeChecks >= 16) {
-              noticed = true;
             }
           }
           return result;

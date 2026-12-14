@@ -375,7 +375,7 @@ const SPEC_PAGE_OPTIONS = {
 };
 
 /**
- * @param {import('@stencil/unplugin').StencilPluginOptions & { signals?: boolean, buildFlags?: Record<string, boolean>, fallback?: boolean, watchIgnore?: false | string[], deferWatch?: boolean | { idle?: number, cap?: number }, verbose?: boolean, css?: { targets?: string | string[] | Record<string, number> | false, minify?: boolean | 'whitespace' | 'stencil', transform?: (css: string, file: string) => string | undefined | Promise<string | undefined>, sass?: Record<string, unknown>, cache?: boolean | 'memory' }, dts?: boolean | { fileName?: string, standalone?: boolean }, typecheck?: boolean | { tsconfig?: string, bin?: 'tsgo' | 'tsc' | 'tsrs' | 'tsc-rs' }, resolveImports?: boolean, componentExport?: 'customelement' | 'ssr', hydrateClient?: boolean | { split?: boolean, manifest?: string | false, dir?: string, islands?: boolean }, foldRuntimeFlags?: boolean | { dirs?: string[] }, runtime?: 'stencil' | 'stencilrs', runtimeFeatures?: false | 'all' | 'auto' | 'client' | { server?: boolean, hydrate?: boolean, resume?: boolean, light?: boolean, signals?: boolean, vnode?: boolean, hot?: boolean }, stringRenderer?: boolean, intlCache?: boolean, lazyHydration?: boolean }} [options]
+ * @param {import('@stencil/unplugin').StencilPluginOptions & { signals?: boolean, buildFlags?: Record<string, boolean>, fallback?: boolean, watchIgnore?: false | string[], deferWatch?: boolean | { idle?: number, cap?: number }, verbose?: boolean, css?: { targets?: string | string[] | Record<string, number> | false, minify?: boolean | 'whitespace' | 'stencil', transform?: (css: string, file: string) => string | undefined | Promise<string | undefined>, sass?: Record<string, unknown>, cache?: boolean | 'memory' }, dts?: boolean | { fileName?: string, standalone?: boolean }, typecheck?: boolean | { tsconfig?: string, bin?: 'tsgo' | 'tsc' | 'tsrs' | 'tsc-rs' }, resolveImports?: boolean, componentExport?: 'customelement' | 'ssr', hydrateClient?: boolean | { split?: boolean, manifest?: string | false, dir?: string, islands?: boolean }, foldRuntimeFlags?: boolean | { dirs?: string[] }, runtime?: 'stencil' | 'stencilrs', runtimeFeatures?: false | 'all' | 'auto' | 'client' | { server?: boolean, hydrate?: boolean, resume?: boolean, light?: boolean, signals?: boolean, vnode?: boolean, hot?: boolean }, stringRenderer?: boolean | { ssrRender?: boolean }, intlCache?: boolean, lazyHydration?: boolean }} [options]
  *   dts (default false): emit `components.d.ts` with the build output. `true`, or `{ fileName }`,
  *   a path inside the output directory (default `components.d.ts`). `standalone: true` writes declarations that need nothing
  *   from `@stencil/core` (for a consumer that is not a Stencil app): elements extend `HTMLElement`, no `declare module "@stencil/core"`.
@@ -415,6 +415,8 @@ const SPEC_PAGE_OPTIONS = {
  *   `false` drops that part (one left out stays on); `light: false` with a component that is not shadow DOM fails the build.
  *   stringRenderer (default false, `runtime: 'stencilrs'`): an SSR build (`vite build --ssr`) also writes the variant of the server bundle for the DOM-free
  *   string renderer (runtime-string.js) to `<outDir>/string/`, for `createRenderer(load, { renderer: 'string' })` (docs/runtime.md, Server rendering).
+ *   Eligible components of that variant get a compiled `static __ssr` (used by the string renderer's `singlePass`, on by default); `stringRenderer: { ssrRender: false }`
+ *   or `STENCILRS_SSR_RENDER=0` leaves it out.
  *   resolveImports (default true): component metadata as a full `stencil build` computes it,
  *   following relative imports for prop types and defaults. false: exactly what Stencil's
  *   single-file transpileSync (and so @stencil/unplugin) produces.
@@ -458,7 +460,7 @@ export function stencilrs(options = {}) {
         chosen = mode === 'explicit'
           ? featuresMod.allFeatures(features)
           : featuresMod.autoRuntimeFeatures(featureScan.features(seen), { client: mode === 'client', signals });
-        opts = featureScan.opts(seen, { vnode: chosen.vnode, light: chosen.light });
+        opts = featureScan.opts(seen, { vnode: chosen.vnode, light: chosen.light, signals: chosen.signals });
       }
       if (verbose) ctx.info?.(`[stencilrs] runtimeFeatures (${mode}): ${Object.entries(chosen).map(([k, v]) => `${k} ${v ? 'on' : 'off'}`).join(', ')}`);
       return { chosen, opts };
@@ -1410,7 +1412,7 @@ export function stencilrs(options = {}) {
       if (stringBuild) {
         const outer = stringBuild; // the variant's own build resolves its config through this plugin too, and clears `stringBuild`
         const { buildStringVariant } = await import('./vite-string.js');
-        await buildStringVariant(outer);
+        await buildStringVariant(outer, typeof stringRenderer === 'object' ? stringRenderer : {});
         if (pages) {
           const { prerenderBuild } = await import('./vite-pages.js');
           await prerenderBuild(this, outer, pages);
@@ -1456,7 +1458,7 @@ export function stencilrs(options = {}) {
           if (short.length) this.error(`[stencilrs] runtimeFeatures 'auto' left out ${short.join(', ')}, which modules of this build use (${short.map((k) => `${k}: ${used.files[k].slice(0, 3).join(', ')}`).join('; ')}), found after the runtime was built. Set runtimeFeatures explicitly (\`{ ${short.map((k) => `${k}: true`).join(', ')} }\`) or \`false\`.`);
         }
         if (opts) {
-          const usedOpts = featureScan.opts(ids, { vnode: chosen.vnode, light: chosen.light });
+          const usedOpts = featureScan.opts(ids, { vnode: chosen.vnode, light: chosen.light, signals: chosen.signals });
           const miss = featuresMod.RUNTIME_OPTS.filter((k) => usedOpts[k] && !opts[k]);
           if (miss.length) this.error(`[stencilrs] runtimeFeatures left out runtime capability ${miss.join(', ')}, needed by a module found after the runtime was built. Set \`runtimeFeatures: false\` to keep the whole runtime.`);
         }

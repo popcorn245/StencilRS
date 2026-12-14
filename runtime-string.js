@@ -41,6 +41,9 @@ export class Fallback extends Error {
 }
 // The first reason of the current render. User code may catch the exception below; the render still falls back.
 let FELL = null;
+// While the general renderer renders a page for the first time: whether all it met is something the single pass models.
+let SP_LEARN = false;
+let SP_LEARN_OK = true;
 const fallback = (why) => {
   if (FELL === null) FELL = why;
   throw new Fallback(why);
@@ -1170,6 +1173,7 @@ const build = (tmpl, vals, H, offset, ctx = '') => {
   tmpl = rescope(tmpl, H);
   const s = tmpl.s !== null && tmpl.s.fb === undefined ? tmpl.s : compiled(tmpl, false);
   if (s.tt !== ctx) fallback('a table row, cell or section outside the parent it needs, or something else where it goes');
+  if (SP_LEARN && SP_LEARN_OK && H !== null && (tmpl.host || !spTmplInfo(tmpl, s))) SP_LEARN_OK = false;
   const parts = tmpl.parts;
   const base = H ? H.__seq : 0;
   const f = new Frame(s, H, base);
@@ -1372,6 +1376,7 @@ const buildValue = (v, H, conn = false, ctx = '') => {
     return '';
   }
   if (typeof v === 'object') {
+    if (SP_LEARN && v.$t === undefined && !Array.isArray(v)) SP_LEARN_OK = false;
     if (v.$h === 1) {
       if (ctx) fallback('an h() vnode in a table row or section');
       return buildH(v, H, conn);
@@ -1614,6 +1619,7 @@ const quick = (tmpl, vals, H, offset, w) => {
   tmpl = rescope(tmpl, H);
   const s = tmpl.s;
   if (s === null || !s.simple || s.fast === null || s.fb !== undefined || H !== CTX) return false;
+  if (SP_LEARN && SP_LEARN_OK && (tmpl.host || !spTmplInfo(tmpl, s))) SP_LEARN_OK = false;
   const parts = tmpl.parts;
   const n = parts.length;
   let mask = 0;
@@ -1873,6 +1879,7 @@ const renderComponent = (host) => {
   const C = host.constructor;
   const meta = C.__meta;
   if (host[SIGNALS]) fallback('a component with signals');
+  if (SP_LEARN && SP_LEARN_OK && !spClassOk(C)) SP_LEARN_OK = false;
   host.__idx = RC.hosts.push(host) - 1;
   host.__ops = [];
   host.__f |= CONNECTED_ONCE;
@@ -2211,7 +2218,8 @@ export const lazyMode = (v) => {
  * catches it and renders that page with happy-dom).
  */
 export async function createStringRenderer(load, { resumable = true, url = 'http://localhost/', lazyDefine, compactIds = 'auto', hydrateChunk, singlePass } = {}) {
-  const spDefault = singlePass ?? (typeof process !== 'undefined' && process.env?.STENCILRS_SINGLE_PASS === '1');
+  // On by default; `singlePass: false` (or `STENCILRS_SINGLE_PASS=0`) renders every page with the general renderer only.
+  const spDefault = singlePass ?? !(typeof process !== 'undefined' && process.env?.STENCILRS_SINGLE_PASS === '0');
   lazyDefine = lazyMode(lazyDefine);
   BASE_URL = url;
   globalThis.__RS_SERVER__ = true;
@@ -2226,10 +2234,20 @@ export async function createStringRenderer(load, { resumable = true, url = 'http
       if (pageCache.size >= PAGES) pageCache.delete(pageCache.keys().next().value);
       pageCache.set(html, (tmpl = template(html, [])));
     }
+    // The single pass takes a page only once the general renderer has rendered it and saw nothing the single pass
+    // does not model; until then (and for a page it saw something in) the general renderer writes it.
+    let learn = false;
     if (spOpt && o === null) {
-      const spRes = spTryRun(tmpl, resume, ld, cid, nonce, preload);
-      if (spRes !== null) return spRes;
+      const seen = tmpl.s === null ? undefined : tmpl.s.$spSeen;
+      if (seen === true) {
+        const spRes = spTryRun(tmpl, resume, ld, cid, nonce, preload);
+        if (spRes !== null) return spRes;
+        // What the single pass met is the general renderer's to find again, from the start.
+        FELL = null;
+      } else if (seen === undefined) learn = true;
     }
+    SP_LEARN = learn;
+    SP_LEARN_OK = true;
     const st = arm();
     const page = (RC = { hosts: [], lists: [], listen: Object.create(null), resume, cid, elv: [], root: { styles: [], done: new Set() }, late: null, init: o ? o.init : null, holes: o && o.holes ? [] : null, place: !!(o && o.holes), inList: 0, pageHost: null });
     CTX = null;
@@ -2244,6 +2262,7 @@ export async function createStringRenderer(load, { resumable = true, url = 'http
       // What a component's `disconnectedCallback` does when the page is thrown away.
       for (const host of page.hosts) if (host.__disconnected !== undefined) hook(host, '__disconnected', 'disconnectedCallback');
       if (FELL !== null) throw new Fallback(FELL);
+      if (learn) tmpl.s.$spSeen = SP_LEARN_OK && spPageOk(tmpl.s);
       return { html: out, ctx: page };
     } catch (e) {
       if (e instanceof Fallback) throw e;
@@ -2251,6 +2270,7 @@ export async function createStringRenderer(load, { resumable = true, url = 'http
       fb.cause = e;
       throw fb;
     } finally {
+      SP_LEARN = false;
       RC = null;
       CTX = null;
       RENDERING = null;
@@ -2381,7 +2401,9 @@ export async function createStringRenderer(load, { resumable = true, url = 'http
 }
 
 // ---------------------------------------------------------------------------------------------
-// Opt-in single-pass SSR path (`singlePass: true` or `STENCILRS_SINGLE_PASS=1`)
+// Single-pass SSR path (on by default; `singlePass: false` or `STENCILRS_SINGLE_PASS=0` turns it off).
+// A page it cannot finish goes to the general renderer from the start. A page that keeps doing so stops being tried
+// (more than one bail in nine attempts), so a page the single pass does not model costs one extra attempt, not one per render.
 
 const SP_BAIL = {};
 const BASE_KEY_COUNT = Object.keys(new Base()).length;
@@ -2524,6 +2546,7 @@ const SP_ROOT = { styles: [], done: new Set() };
 const SP_PAGE = { hosts: [], lists: [], listen: null, resume: false, cid: false, elv: [], root: SP_ROOT, late: null, init: null, holes: null, place: false, inList: 0, pageHost: null };
 const NO_LATE = Object.freeze({ late: null });
 let SP_IN_USE = false;
+let SP_BLAMED = false;
 
 const spClassOk = (C) => {
   if (C === undefined) return false;
@@ -2655,9 +2678,10 @@ const spPageOk = (s) => {
     const c = s.cmps[i];
     if (c.kids.length > 0 || !spClassOk(tags.get(c.tag))) return (s.$spPage = false);
   }
+  // Elements, components, and the text and comments between them (whitespace around a document's body, say).
   for (let i = 0; i < s.prog.length; i++) {
     const op = s.prog[i];
-    if (typeof op !== 'string' && op.k !== OPEN) return (s.$spPage = false);
+    if (typeof op !== 'string' && op.k !== OPEN && op.k !== TEXT && op.k !== MARK) return (s.$spPage = false);
   }
   return (s.$spPage = true);
 };
@@ -3073,6 +3097,8 @@ const spEmitTemplate = (tmpl, vals, H, offset, sp, baseOverride, emitMarks) => {
     }
     switch (op.k) {
       case OPEN: {
+        // A component the single pass does not take stops it before its constructor runs.
+        if (op.ci >= 0 && !spClassOk(tags.get(op.tag))) throw SP_BAIL;
         const res = op.ci >= 0 ? newInstance(op.tag, op.attrs) : null;
         if (res !== null) res.__lt = s.cmps[op.ci];
         let ops = null;
@@ -3197,11 +3223,19 @@ const spRenderHost = (host, sp, attrs, parentOps, rn, re) => {
   } finally {
     RENDERING = outer;
   }
-  if (out != null && out.$t !== undefined && out.$t.host) throw SP_BAIL;
-  host.__seq = 1;
   let inner;
   try {
+    if (out != null && out.$t !== undefined && out.$t.host) throw SP_BAIL;
+    host.__seq = 1;
     inner = spEmitValue(out, host, sp) + '<!--^0-->';
+  } catch (e) {
+    // The innermost component whose output the single pass could not write is not tried again: the next page with it
+    // goes to the general renderer before any `render()` runs, so a component's `render()` runs twice at most once.
+    if (e === SP_BAIL && !SP_BLAMED) {
+      SP_BLAMED = true;
+      meta.$sp = false;
+    }
+    throw e;
   } finally {
     CTX = prevCtx;
   }
@@ -3233,6 +3267,10 @@ const spRenderHost = (host, sp, attrs, parentOps, rn, re) => {
 
 const spTryRun = (tmpl, resume, ld, cid, nonce, preload) => {
   if (SP_IN_USE) return null;
+  const s0 = tmpl.s;
+  if (s0 !== null && (s0.$spPage === false || (s0.$spMiss !== undefined && s0.$spMiss * 8 > (s0.$spHit | 0)))) return null;
+  let spPage = null;
+  SP_BLAMED = false;
   SP_IN_USE = true;
   const st = arm();
   if (SP_ROOT.styles.length) SP_ROOT.styles.length = 0;
@@ -3242,6 +3280,8 @@ const spTryRun = (tmpl, resume, ld, cid, nonce, preload) => {
     compiled(tmpl, true);
     const s = tmpl.s;
     if (!spPageOk(s)) return null;
+    if (s.$spMiss !== undefined && s.$spMiss * 8 > (s.$spHit | 0)) return null;
+    spPage = s;
     const bare = cid === true || cid === 'ids';
     let allRootSsr = true;
     for (let i = 0; i < s.cmps.length; i++) {
@@ -3269,6 +3309,10 @@ const spTryRun = (tmpl, resume, ld, cid, nonce, preload) => {
         const op = prog[p];
         if (typeof op === 'string') {
           body += op;
+        } else if (op.k === TEXT) {
+          body += escText(op.data);
+        } else if (op.k === MARK) {
+          if (op.m < 0 && op.data !== '' && op.data !== 'rs') body += `<!--${op.data}-->`;
         } else if (op.ci >= 0) {
           const C = tags.get(op.tag);
           if (hasOwnSsr(C)) {
@@ -3287,6 +3331,7 @@ const spTryRun = (tmpl, resume, ld, cid, nonce, preload) => {
             }
             if (allRootSsr) throw SP_BAIL;
           }
+          if (!spClassOk(C)) throw SP_BAIL;
           const inst = newInstance(op.tag, op.attrs);
           inst.__lt = s.cmps[op.ci];
           body += spRenderHost(inst, sp, op.attrs, null, '', '');
@@ -3322,12 +3367,14 @@ const spTryRun = (tmpl, resume, ld, cid, nonce, preload) => {
     const out = head + body + tail;
     if (ld && resume && MAYBE_DEFINED) warnDefined(out);
     if (FELL !== null) throw new Fallback(FELL);
-    return { html: out, ctx: allRootSsr ? NO_LATE : page, pure: true };
+    spPage.$spHit = (spPage.$spHit | 0) + 1;
+    // A tree with instances waits for what their renders left for later, as the general renderer does.
+    return { html: out, ctx: allRootSsr ? NO_LATE : page, pure: allRootSsr };
   } catch (e) {
-    if (e === SP_BAIL || e instanceof Fallback) return null;
-    const fb = new Fallback(`${e && e.constructor && e.constructor.name}: ${e && e.message}`);
-    fb.cause = e;
-    throw fb;
+    // Whatever stopped it (something it does not model, a fallback, an error a render threw), the general renderer
+    // renders the page from the start and reaches its own verdict, so a page's result never depends on this path.
+    if (spPage !== null) spPage.$spMiss = (spPage.$spMiss | 0) + 1;
+    return null;
   } finally {
     RC = null;
     CTX = null;
