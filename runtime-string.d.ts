@@ -48,10 +48,11 @@ export interface StringRenderOptions {
    */
   hydrateChunk?: string | null | false;
   /**
-   * Opt-in (default `false`, or `true` when the `STENCILRS_SINGLE_PASS=1` environment variable is set): render a page in one pass over its component tree. Components the build compiled
-   * to a `static __ssr` function (see the Vite plugin's `stringRenderer`) are written straight to the string, with no instance; a page, component or value the single pass
-   * does not model falls back to the general renderer. The HTML is byte-identical to the default's for a `render()` that is pure: on a fallback `render()` may run twice,
-   * so one with side effects (a module-level counter) can write something else. Also a per-render option. See docs/runtime.md, "Single-pass rendering".
+   * Default `true` (`false`, or the `STENCILRS_SINGLE_PASS=0` environment variable, turns it off): render a page in one pass over its component tree. Components the build compiled
+   * to a `static __ssr` function (see the Vite plugin's `stringRenderer`) are written straight to the string, with no instance. The first render of a page is the general
+   * renderer's; the single pass takes the page from the second render on, and only if that first render met nothing it does not model. The HTML is the general renderer's,
+   * byte for byte. If a later render of the page meets such a thing after all (a value of another type, say), the general renderer renders it again from the start, so a
+   * `render()` with side effects can run twice that once, and the component is not tried in a single pass again. Also a per-render option. See docs/runtime.md, "Single-pass rendering".
    */
   singlePass?: boolean;
 }
