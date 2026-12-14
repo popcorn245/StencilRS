@@ -5,13 +5,12 @@
 // This fixes a race in Stencil's own hydration, which moves the light-DOM children of a shadow host back to their authored place.
 // Remove this module once Stencil fixes it upstream.
 
-const count = (text, needle) => text.split(needle).length - 1;
-
 /** Replaces `from` (which must occur `times` times) with `to`. */
 const swap = (patch, code, from, to, times = 1) => {
-  const found = count(code, from);
+  const parts = code.split(from);
+  const found = parts.length - 1;
   if (found !== times) throw new Error(`stencilrs client patch "${patch}": expected ${times} x \`${from.length > 90 ? `${from.slice(0, 90)}...` : from}\`, found ${found}; has Stencil's runtime changed?`);
-  return code.split(from).join(to);
+  return parts.join(to);
 };
 
 export const CLIENT_RUNTIME_PATCHES = [

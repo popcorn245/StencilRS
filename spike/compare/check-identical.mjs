@@ -17,7 +17,7 @@ for (const f of ['runtime-string.js', 'nonce.js', 'compact-ids.js', 'runtime-str
 const baseUrl = pathToFileURL(join(dir, 'runtime-string.js')).href;
 const thisUrl = pathToFileURL(join(root, 'runtime-string.js')).href;
 const benchEntry = join(root, 'examples/starter/bench/dist-load-stencilrs-server/string/entry-server.js');
-writeFileSync(join(dir, 'entry-server.js'), readFileSync(benchEntry, 'utf8').replace('"@popcorn245/stencilrs/runtime/string"', JSON.stringify(join(dir, 'runtime-string.js'))));
+writeFileSync(join(dir, 'entry-server.js'), readFileSync(benchEntry, 'utf8').replace('"@popcorn245/stencilrs/runtime/string"', JSON.stringify(pathToFileURL(join(dir, 'runtime-string.js')).href)));
 
 const make = async (runtimeUrl, bench, rtOpts) => {
   const { createStringRenderer } = await import(runtimeUrl);
@@ -31,6 +31,8 @@ const one = async (render, html, opts) => {
     return `FALLBACK ${e.name}: ${e.message}`;
   }
 };
+// Text and a comment around the page's markup: what a document's body gives the single pass besides elements.
+const pad = (body) => `\n  ${body}\n  <!-- end --> & tail\n`;
 const doc = (body) => `<!doctype html><html><head><title>t</title></head><body>${body}</body></html>`;
 let n = 0, bad = 0, skipped = 0;
 const check = async (label, a, b, html, opts) => {
@@ -50,12 +52,12 @@ for (const lazyDefine of [null, undefined]) {
   const [a, b] = [await make(baseUrl, null, { lazyDefine }), await make(thisUrl, null, { lazyDefine })];
   for (const [name, html, popts] of PAGES) {
     for (const o of optsList) {
-      for (const [shape, h] of [['fragment', html], ['document', doc(html)]]) await check(`${name} (${shape}, lazyDefine ${lazyDefine})`, a, b, h, { ...popts, ...o });
+      for (const [shape, h] of [['fragment', html], ['document', doc(html)], ['padded', pad(html)]]) await check(`${name} (${shape}, lazyDefine ${lazyDefine})`, a, b, h, { ...popts, ...o });
     }
     await check(`${name} (defaults)`, a, b, html, popts);
   }
   const [ba, bb] = [await make(baseUrl, join(dir, 'entry-server.js'), { lazyDefine }), await make(thisUrl, benchEntry, { lazyDefine })];
-  for (const o of optsList) for (const h of ['<load-app></load-app>', doc('<load-app></load-app>')]) await check(`bench page (lazyDefine ${lazyDefine})`, ba, bb, h, o);
+  for (const o of optsList) for (const h of ['<load-app></load-app>', doc('<load-app></load-app>'), pad('<load-app></load-app>')]) await check(`bench page (lazyDefine ${lazyDefine})`, ba, bb, h, o);
   await check('bench page (defaults)', ba, bb, '<load-app></load-app>', {});
   // render.sync too
   for (const o of optsList) if (ba.sync('<load-app></load-app>', o) !== bb.sync('<load-app></load-app>', o)) (bad++, console.log('DIFF bench sync', o));

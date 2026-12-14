@@ -39,7 +39,7 @@ export const RUNTIME_PATCHES = [
         `}, parse = function(selectors, type) {
 			if (typeof selectors === "string" && arguments.length === 2) {
 				const hit = $stencilrsParsed.get(selectors);
-				if (hit !== void 0) return hit.slice();
+				if (hit !== void 0) return type ? (hit.length === 1 ? [hit[0]] : hit.slice()) : hit;
 				const parsed = parse$original(selectors, type);
 				if (Array.isArray(parsed)) {
 					if ($stencilrsParsed.size >= 4096) $stencilrsParsed.clear();
@@ -122,50 +122,85 @@ function $stencilrsRawAttributes(elm) {
         'simpleSelectors',
         out,
         '\tclosest(selector) {\n\t\treturn (this.ownerDocument ?? this)._getDOMSelector().closest(selector, this);',
-        '\tclosest(selector) {\n\t\tconst simple = $stencilrsSimple(selector);\n\t\tif (simple !== null) return $stencilrsClosest(this, simple);\n\t\treturn (this.ownerDocument ?? this)._getDOMSelector().closest(selector, this);',
+        '\tclosest(selector) {\n\t\tconst simple = $stencilrsSimple(selector, false);\n\t\tif (simple !== null) return $stencilrsClosest(this, simple);\n\t\treturn (this.ownerDocument ?? this)._getDOMSelector().closest(selector, this);',
       );
       out = swap(
         'simpleSelectors',
         out,
         '\tmatches(selector) {\n\t\treturn (this.ownerDocument ?? this)._getDOMSelector().match(selector, this);',
-        '\tmatches(selector) {\n\t\tconst simple = $stencilrsSimple(selector);\n\t\tif (simple !== null) return this.nodeType === 1 && simple(this);\n\t\treturn (this.ownerDocument ?? this)._getDOMSelector().match(selector, this);',
+        '\tmatches(selector) {\n\t\tconst simple = $stencilrsSimple(selector, false);\n\t\tif (simple !== null) return this.nodeType === 1 && simple(this);\n\t\treturn (this.ownerDocument ?? this)._getDOMSelector().match(selector, this);',
       );
       out = swap(
         'simpleSelectors',
         out,
         '\tquerySelector(selector) {\n\t\treturn (this.ownerDocument ?? this)._getDOMSelector().select(selector, this)[0] ?? null;',
-        '\tquerySelector(selector) {\n\t\tconst simple = $stencilrsSimple(selector);\n\t\tif (simple !== null) return $stencilrsFind(this, simple, null);\n\t\treturn (this.ownerDocument ?? this)._getDOMSelector().select(selector, this)[0] ?? null;',
+        '\tquerySelector(selector) {\n\t\tconst simple = $stencilrsSimple(selector, true);\n\t\tif (simple !== null) return $stencilrsFind(this, simple, null);\n\t\treturn (this.ownerDocument ?? this)._getDOMSelector().select(selector, this)[0] ?? null;',
       );
       out = swap(
         'simpleSelectors',
         out,
         '\tquerySelectorAll(selector) {\n\t\treturn (this.ownerDocument ?? this)._getDOMSelector().select(selector, this);',
-        '\tquerySelectorAll(selector) {\n\t\tconst simple = $stencilrsSimple(selector);\n\t\tif (simple !== null) {\n\t\t\tconst found = [];\n\t\t\t$stencilrsFind(this, simple, found);\n\t\t\treturn found;\n\t\t}\n\t\treturn (this.ownerDocument ?? this)._getDOMSelector().select(selector, this);',
+        '\tquerySelectorAll(selector) {\n\t\tconst simple = $stencilrsSimple(selector, true);\n\t\tif (simple !== null) {\n\t\t\tconst found = [];\n\t\t\t$stencilrsFind(this, simple, found);\n\t\t\treturn found;\n\t\t}\n\t\treturn (this.ownerDocument ?? this)._getDOMSelector().select(selector, this);',
       );
       return (
         out +
         region(
           'simpleSelectors',
           `const $stencilrsSimpleCache = new Map();
+const $stencilrsSimpleMatchCache = new Map();
 // Attributes whose value HTML compares case-insensitively in a selector: left to nwsapi.
 const $stencilrsCaseless = new Set(["accept", "accept-charset", "align", "alink", "axis", "bgcolor", "charset", "checked", "clear", "codetype", "color", "compact", "declare", "defer", "dir", "direction", "disabled", "enctype", "face", "frame", "hreflang", "http-equiv", "lang", "language", "link", "media", "method", "multiple", "nohref", "noresize", "noshade", "nowrap", "readonly", "rel", "rev", "rules", "scope", "scrolling", "selected", "shape", "target", "text", "type", "valign", "valuetype", "vlink"]);
-const $stencilrsCompound = /^(?:([a-z][a-z0-9-]*)|\\*)?((?:\\[[a-z][a-z0-9-]*(?:=(?:"[^"'\\\\,]*"|[\\w-]+))?\\])*)((?::not\\(\\[[a-z][a-z0-9-]*\\]\\))*)$/;
-const $stencilrsPart = /\\[([a-z][a-z0-9-]*)(?:=(?:"([^"'\\\\,]*)"|([\\w-]+)))?\\]/g;
+const $stencilrsCompound = /^(?:([a-z][a-z0-9-]*)|\\*)?((?:\\[[a-z][a-z0-9-]*(?:=(?:"[^"'\\\\,]*"|[\\w-]+))?\\]|\\.[a-zA-Z_][\\w-]*|#[a-zA-Z_][\\w-]*)*)((?::not\\((?:\\[[a-z][a-z0-9-]*\\]|\\.[a-zA-Z_][\\w-]*)\\))*)$/;
+const $stencilrsPart = /\\[([a-z][a-z0-9-]*)(?:=(?:"([^"'\\\\,]*)"|([\\w-]+)))?\\]|\\.([a-zA-Z_][\\w-]*)|#([a-zA-Z_][\\w-]*)/g;
+const $stencilrsNot = /:not\\((?:\\[([a-z][a-z0-9-]*)\\]|\\.([a-zA-Z_][\\w-]*))\\)/g;
+function $stencilrsItems(e) {
+	let map = e.__attributeMap;
+	if (map == null) return null;
+	if (typeof $stencilrsRawAttributes === "function") map = $stencilrsRawAttributes(e);
+	return map.__items;
+}
+function $stencilrsFindAttr(items, name) {
+	if (items === null) return null;
+	for (let i = 0, ii = items.length; i < ii; i++) {
+		const attr = items[i];
+		if (attr.localName === name && (attr.namespaceURI == null || attr.namespaceURI === "http://www.w3.org/1999/xhtml")) return attr.value;
+	}
+	return null;
+}
+function $stencilrsHasClass(cls, name, spaceOnly) {
+	if (cls === null) return false;
+	const nlen = name.length;
+	const clen = cls.length;
+	if (clen < nlen) return false;
+	if (clen === nlen) return cls === name;
+	let pos = 0;
+	for (;;) {
+		const idx = cls.indexOf(name, pos);
+		if (idx === -1) return false;
+		const before = idx === 0 ? 32 : cls.charCodeAt(idx - 1);
+		const after = idx + nlen === clen ? 32 : cls.charCodeAt(idx + nlen);
+		if (spaceOnly) {
+			if (before === 32 && after === 32) return true;
+		} else if ((before === 32 || before === 9 || before === 10 || before === 12 || before === 13) && (after === 32 || after === 9 || after === 10 || after === 12 || after === 13)) return true;
+		pos = idx + 1;
+	}
+}
 /** A predicate for a selector that is one compound (or a comma list of them), or null for anything else (nwsapi handles those). */
-function $stencilrsSimple(selector) {
+function $stencilrsSimple(selector, forSelect) {
 	if (typeof selector !== "string") return null;
-	let test = $stencilrsSimpleCache.get(selector);
+	const cache = forSelect ? $stencilrsSimpleCache : $stencilrsSimpleMatchCache;
+	let test = cache.get(selector);
 	if (test !== void 0) return test;
-	test = $stencilrsCompileList(selector);
-	if ($stencilrsSimpleCache.size >= 1024) $stencilrsSimpleCache.clear();
-	$stencilrsSimpleCache.set(selector, test);
+	test = $stencilrsCompileList(selector, forSelect);
+	if (cache.size >= 1024) cache.clear();
+	cache.set(selector, test);
 	return test;
 }
-function $stencilrsCompileList(selector) {
-	if (!selector.includes(",")) return $stencilrsCompileSimple(selector);
+function $stencilrsCompileList(selector, forSelect) {
+	if (!selector.includes(",")) return $stencilrsCompileSimple(selector, forSelect);
 	const tests = [];
 	for (const one of selector.split(",")) {
-		const test = $stencilrsCompileSimple(one.trim());
+		const test = $stencilrsCompileSimple(one.trim(), forSelect);
 		if (test === null) return null;
 		tests.push(test);
 	}
@@ -174,39 +209,70 @@ function $stencilrsCompileList(selector) {
 		return false;
 	};
 }
-function $stencilrsCompileSimple(selector) {
+function $stencilrsCompileSimple(selector, forSelect) {
 	const m = selector.length > 0 ? $stencilrsCompound.exec(selector) : null;
 	if (m === null) return null;
 	const tag = m[1] ?? null;
 	const rest = m[2];
 	const attrs = [];
+	const classes = [];
+	let id = null;
 	$stencilrsPart.lastIndex = 0;
 	let part;
 	while ((part = $stencilrsPart.exec(rest)) !== null) {
-		const value = part[2] ?? part[3] ?? null;
-		// \`class\`, \`id\` and \`style\` have rules of their own in nwsapi, and some values compare case-insensitively: those stay with it.
-		if (part[1] === "class" || part[1] === "id" || part[1] === "style") return null;
-		if (value !== null && (value === "" || $stencilrsCaseless.has(part[1]))) return null;
-		attrs.push(part[1], value);
+		if (part[1] !== void 0) {
+			const value = part[2] ?? part[3] ?? null;
+			// \`class\`, \`id\` and \`style\` have rules of their own in nwsapi, and some values compare case-insensitively: those stay with it.
+			if (part[1] === "class" || part[1] === "id" || part[1] === "style") return null;
+			if (value !== null && (value === "" || $stencilrsCaseless.has(part[1]))) return null;
+			attrs.push(part[1], value);
+		} else if (part[4] !== void 0) {
+			if (part[4] === "null") return null;
+			classes.push(part[4]);
+		} else {
+			if (part[5] === "null" || (id !== null && id !== part[5])) return null;
+			id = part[5];
+		}
 	}
 	const absent = [];
-	for (const not of m[3].matchAll(/:not\\(\\[([a-z][a-z0-9-]*)\\]\\)/g)) {
-		if (not[1] === "class" || not[1] === "id" || not[1] === "style") return null;
-		absent.push(not[1]);
+	const notClasses = [];
+	$stencilrsNot.lastIndex = 0;
+	let not;
+	while ((not = $stencilrsNot.exec(m[3])) !== null) {
+		if (not[1] !== void 0) {
+			if (not[1] === "class" || not[1] === "id" || not[1] === "style") return null;
+			absent.push(not[1]);
+		} else {
+			if (not[2] === "null") return null;
+			notClasses.push(not[2]);
+		}
 	}
-	if (tag === null && rest === "" && absent.length === 0) return null;
+	if (tag === null && rest === "" && absent.length === 0 && notClasses.length === 0) return null;
 	const upper = tag === null ? null : tag.toUpperCase();
+	const needAttrs = attrs.length > 0 || classes.length > 0 || id !== null || absent.length > 0 || notClasses.length > 0;
+	const needClass = classes.length > 0 || notClasses.length > 0;
+	// In mock-doc, nwsapi's select() calls getElementsByClassName (space-only split) when optimizing a .class token, whereas match()/closest() match any HTML whitespace.
+	const optClassIdx = forSelect && id === null && classes.length > 0 ? classes.length - 1 : -1;
 	return (e) => {
 		if (upper !== null) {
 			const name = e.nodeName;
 			if (name !== upper && name.toLowerCase() !== tag) return false;
 		}
-		for (let i = 0; i < attrs.length; i += 2) {
-			if (attrs[i + 1] === null) {
-				if (!e.hasAttribute(attrs[i])) return false;
-			} else if (e.getAttribute(attrs[i]) !== attrs[i + 1]) return false;
+		if (!needAttrs) return true;
+		const items = $stencilrsItems(e);
+		if (id !== null && $stencilrsFindAttr(items, "id") !== id) return false;
+		if (needClass) {
+			const cls = $stencilrsFindAttr(items, "class");
+			for (let i = 0; i < classes.length; i++) if (!$stencilrsHasClass(cls, classes[i], i === optClassIdx)) return false;
+			for (let i = 0; i < notClasses.length; i++) if ($stencilrsHasClass(cls, notClasses[i], false)) return false;
 		}
-		for (let i = 0; i < absent.length; i++) if (e.hasAttribute(absent[i])) return false;
+		for (let i = 0; i < attrs.length; i += 2) {
+			const v = $stencilrsFindAttr(items, attrs[i]);
+			if (attrs[i + 1] === null) {
+				if (v === null) return false;
+			} else if (v !== attrs[i + 1]) return false;
+		}
+		for (let i = 0; i < absent.length; i++) if ($stencilrsFindAttr(items, absent[i]) !== null) return false;
 		return true;
 	};
 }

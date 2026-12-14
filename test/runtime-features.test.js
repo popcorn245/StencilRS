@@ -144,3 +144,20 @@ test('lightOffError: only an explicit light: false with a component that is not 
   assert.equal(lightOffError('/p/a.tsx', none, {}), null);
   assert.equal(lightOffError('/p/a.tsx', none, undefined), null);
 });
+
+test('hooks capability: kept when something outside the scan can add a lifecycle callback', () => {
+  const optsOf = (source, o) => {
+    const r = transpile(source, { file: '/p/x.tsx', componentExport: 'stencilrs', resolveImports: false, jsx: 'classic' });
+    assert.deepEqual(r.diagnostics.filter((d) => d.level === 'error'), []);
+    const scan = new FeatureScan();
+    scan.compiled('/p/x.tsx', { components: r.components, code: r.code, source });
+    return scan.opts(undefined, o);
+  };
+  assert.equal(optsOf(comp(SHADOW)).hooks, false, 'a component with no hook and no foreign decorator drops them');
+  assert.equal(optsOf(comp(SHADOW).replace('render()', 'componentDidLoad() {} render()')).hooks, true);
+  // A third-party field decorator gets the prototype before define(): it may add connectedCallback (signals' track(proto) does).
+  const decorated = `${HEAD}import { Record } from './dec';\n@Component({ tag: 'a-b' }) export class A { @Record() model: unknown; render() { return <p>x</p>; } }`;
+  assert.equal(optsOf(decorated).hooks, true);
+  // The signals module is the package's own (never scanned) and patches connectedCallback / disconnectedCallback.
+  assert.equal(optsOf(comp(SHADOW), { signals: true }).hooks, true);
+});

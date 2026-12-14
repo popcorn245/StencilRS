@@ -14,6 +14,7 @@ fn opts(export: ComponentExport, page_server: bool) -> TranspileOptions {
         transform_as_base_class: false,
         use_define_for_class_fields: true,
         page_server,
+        ssr_render: false,
         component_export: export,
         component_metadata: Default::default(),
         emit_styles: true,

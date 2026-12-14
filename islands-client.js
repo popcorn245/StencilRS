@@ -46,6 +46,7 @@ export const boot = (config) => {
     const connect = cls.prototype.connectedCallback;
     if (typeof connect === 'function') {
       cls.prototype.connectedCallback = function () {
+        if (!parked.size) return connect.call(this);
         const set = parked.get(islandOf(this));
         if (set === undefined) return connect.call(this);
         if (set) set.add(this);

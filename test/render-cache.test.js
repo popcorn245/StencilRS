@@ -126,6 +126,10 @@ describe('createRenderCache', () => {
     const cache = createRenderCache(async () => ({ html: 'h', diagnostics: [{ level: 'warn', messageText: 'w' }] }));
     (await cache('m')).diagnostics[0].messageText = 'changed';
     assert.equal((await cache('m')).diagnostics[0].messageText, 'w');
+    // An empty list is the caller's own too: adding to it neither throws nor reaches the next hit.
+    const none = createRenderCache(async () => ({ html: 'h', diagnostics: [] }));
+    (await none('m')).diagnostics.push({ level: 'warn', messageText: 'mine' });
+    assert.deepEqual((await none('m')).diagnostics, []);
     cache.clear();
     assert.equal(cache.stats().entries, 0);
   });

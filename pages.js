@@ -77,6 +77,11 @@ const lru = (max) => {
 };
 
 const STYLE_RE = /<style sty-id="([^"]+)">[\s\S]*?<\/style>/g;
+const HEAD_CLOSE_RE = /<\/head>/i;
+const BR_RE = /(^|[ ,])br(;|,|$)/;
+const GZIP_RE = /(^|[ ,])gzip(;|,|$)/;
+const STATIC_ENCODINGS = [['br', '.br', BR_RE], ['gzip', '.gz', GZIP_RE]];
+const TEXT_ENCODER = new TextEncoder();
 
 /** The swap of an out-of-order hole: `rs-hc-<k>` holds the content (a `<div hidden>`: declarative shadow DOM does not parse inside `<template>`); it replaces what is between the hole's comments. */
 const SWAP = (nonce) =>
@@ -141,6 +146,7 @@ export async function createPages(o = {}) {
       if (shell === null) return null;
     } else return null;
     shell.$id = id;
+    shell.$hash = hash;
     shell.$route = route;
     shells.set(id, shell);
     return shell;
@@ -171,15 +177,18 @@ export async function createPages(o = {}) {
     const exec = async () => {
       let value;
       if (hole.load) {
-        const ac = hole.timeout > 0 ? new AbortController() : null;
-        let timer;
-        const limit = new Promise((_, rej) => {
-          if (ac) timer = setTimeout(() => rej(new Error(`<Dynamic> ${hole.k} did not load within ${hole.timeout} ms`)), hole.timeout);
-        });
-        try {
-          value = await Promise.race([Promise.resolve(hole.load(rq)), limit]);
-        } finally {
-          clearTimeout(timer);
+        if (hole.timeout > 0) {
+          let timer;
+          const limit = new Promise((_, rej) => {
+            timer = setTimeout(() => rej(new Error(`<Dynamic> ${hole.k} did not load within ${hole.timeout} ms`)), hole.timeout);
+          });
+          try {
+            value = await Promise.race([Promise.resolve(hole.load(rq)), limit]);
+          } finally {
+            clearTimeout(timer);
+          }
+        } else {
+          value = await hole.load(rq);
         }
       }
       const out = hole.body ? hole.body(value) : null;
@@ -251,15 +260,15 @@ export async function createPages(o = {}) {
     if (shell.links.length) headers.link = shell.links.join(', ');
     const holes = shell.holes.length ? holesOf(shell) : [];
     // A page with no hole is a file: ETag, and the precompressed copies.
-    if (!holes.length && !nonce && typeof cls.dynamicHead !== 'function' && route.shells[paramsHash(m.params)]) {
-      const hash = paramsHash(m.params);
+    const hash = shell.$hash ?? paramsHash(m.params);
+    if (!holes.length && !nonce && typeof cls.dynamicHead !== 'function' && route.shells[hash]) {
       const base = join(dir, route.key, `${hash}.html`);
-      headers.etag = `"${createHash('sha1').update(shell.$id + (shell.pre.length + shell.segments[0].length)).digest('hex').slice(0, 16)}"`;
+      headers.etag = (shell.$etag ??= `"${createHash('sha1').update(shell.$id + (shell.pre.length + shell.segments[0].length)).digest('hex').slice(0, 16)}"`);
       headers['cache-control'] = 'no-cache';
       if (rq.headers['if-none-match'] === headers.etag) return { status: 304, headers: { etag: headers.etag }, body: (async function* () {})() };
       const ae = String(rq.headers['accept-encoding'] ?? '');
-      for (const [enc, ext] of [['br', '.br'], ['gzip', '.gz']]) {
-        if (new RegExp(`(^|[ ,])${enc}(;|,|$)`).test(ae) && existsSync(base + ext)) {
+      for (const [enc, ext, re] of STATIC_ENCODINGS) {
+        if (re.test(ae) && existsSync(base + ext)) {
           headers['content-encoding'] = enc;
           return { status: m.shell.status, headers, file: base + ext, body: createReadStream(base + ext) };
         }
@@ -277,7 +286,7 @@ export async function createPages(o = {}) {
     let pre = shell.pre;
     if (typeof cls.dynamicHead === 'function') {
       const extra = headHtml(cls.dynamicHead(rq, { data: shell.props.data, params: m.params }));
-      pre = /<\/head>/i.test(pre) ? pre.replace(/<\/head>/i, `${extra}</head>`) : extra + pre;
+      pre = HEAD_CLOSE_RE.test(pre) ? pre.replace(HEAD_CLOSE_RE, `${extra}</head>`) : extra + pre;
     }
     async function* body() {
       let chunk = pre + shell.segments[0];
@@ -346,7 +355,7 @@ const writeTo = async (res, r, rq, compress) => {
   let encoder = null;
   let enc = null;
   if (compress && !headers['content-encoding'] && r.status === 200 && !r.file) {
-    enc = /(^|[ ,])br(;|,|$)/.test(accept) ? 'br' : /(^|[ ,])gzip(;|,|$)/.test(accept) ? 'gzip' : null;
+    enc = BR_RE.test(accept) ? 'br' : GZIP_RE.test(accept) ? 'gzip' : null;
     if (enc) {
       headers['content-encoding'] = enc;
       encoder = enc === 'br' ? createBrotliCompress({ params: { [constants.BROTLI_PARAM_QUALITY]: 4 } }) : createGzip();
@@ -421,7 +430,6 @@ function adapters({ match, respond, o, onError }) {
       const m = await match(rq);
       if (m === null) return null;
       const r = await respond(m, rq);
-      const enc = new TextEncoder();
       const it = r.body[Symbol.asyncIterator]();
       return new Response(
         request.method === 'HEAD'
@@ -430,7 +438,7 @@ function adapters({ match, respond, o, onError }) {
               async pull(c) {
                 const { value, done } = await it.next();
                 if (done) c.close();
-                else c.enqueue(typeof value === 'string' ? enc.encode(value) : value);
+                else c.enqueue(typeof value === 'string' ? TEXT_ENCODER.encode(value) : value);
               },
               cancel() {
                 ac.abort();
