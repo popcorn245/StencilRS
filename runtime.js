@@ -110,6 +110,8 @@ const prepare = (tmpl) => {
         n.removeAttribute(MARK);
         if (O_SVG && !hasSvg && n.namespaceURI === SVG_NS) hasSvg = true;
       }
+      // A build that neither hydrates nor renders on a server: a hole that is its element's only child becomes an empty text node here (see below).
+      if (!F_HYDRATE && !F_SERVER && isMark && nt === 8 && parent.nodeType === 1 && n === parent.firstChild && !n.nextSibling) parent.replaceChild((n = mkText()), parent.firstChild);
       const len = ops.length;
       if (isMark || (nt === 1 && n.firstChild)) {
         if (!entered) {
@@ -139,9 +141,13 @@ const prepare = (tmpl) => {
   // Whether a clone needs an empty text node first to start its range: when it could start with a hole (or a slot), whose content goes before it.
   tmpl.z = !first || first.nodeType === 8 || first.localName === 'slot';
   if (O_SVG) tmpl.S = hasSvg;
+  // Nothing in it can be a custom element: a clone stays in the template's inert document until it is placed (cheaper than
+  // importing it, which makes each node in the page's document; importing is kept where it constructs components in order).
+  if (!SERVER && !/<[a-zA-Z][^\s>/]*-| is=/.test(tmpl.h)) tmpl.d = 1;
   // What a client clones: a hole that is its element's only child starts as an empty text node there instead of its comment,
-  // so text lands with one write and no node is created (`NodePart`). Hydration and the server keep the comments.
-  if (!SERVER) {
+  // so text lands with one write and no node is created (`NodePart`). Hydration and the server keep the comments, so
+  // a build with either clones a copy (one with neither changed the content in `walk`).
+  if (!SERVER && (F_HYDRATE || F_SERVER)) {
     let marks = null, c = null, cm = null;
     for (const [k, type] of tmpl.p) {
       if (type !== 0) continue;
@@ -151,9 +157,6 @@ const prepare = (tmpl) => {
       if (c === null) cm = pick((c = content.cloneNode(true)), ops);
       cm[k].parentNode.replaceChild(mkText(), cm[k]);
     }
-    // Nothing in it can be a custom element: a clone stays in the template's inert document until it is placed (cheaper than
-    // importing it, which makes each node in the page's document; importing is kept where it constructs components in order).
-    if (!/<[a-zA-Z][^\s>/]*-| is=/.test(tmpl.h)) tmpl.d = 1;
     if (c !== null) {
       const f = c.firstChild;
       tmpl.c = c;
@@ -553,8 +556,6 @@ const rowEntry = (host, item) => {
   e.p = new RowPart(inst, host, item, e);
   return e;
 };
-/** Whether a list at `marker` can hold rows: a client render that is not hydrating, outside light-DOM slot relocation. */
-const rowsAt = (marker, host, adopt, slotted) => !SERVER && !(F_HYDRATE && adopt) && !(F_LIGHT && (slotted || needsTop(marker, host)));
 
 const mountEntries = (host, items, lo, hi, next, anchor, parent, adopt, slotted, rows) => {
   if (F_HYDRATE && adopt) return H.mount(host, items, lo, hi, next);
@@ -622,7 +623,8 @@ const setList = (part, items) => {
     return;
   }
   const adopt = F_HYDRATE && !!(host && host.__adoptMap);
-  const rows = rowsAt(part.m, host, adopt, slotted);
+  // Whether the list can hold rows: a client render that is not hydrating, outside light-DOM slot relocation.
+  const rows = !SERVER && !(F_HYDRATE && adopt) && !(F_LIGHT && (slotted || needsTop(part.m, host)));
   // Fast path (a): initial mount (`oldLen === 0`).
   if (oldLen === 0) {
     const a = SERVER && host ? host.__seq : 0;
@@ -693,17 +695,6 @@ const setList = (part, items) => {
   const midNewLen = newEnd - head + 1;
   let byKey = null;
   for (let j = head; j <= oldEnd; j++) if (old[j].k !== undefined) (byKey ||= new Map()).set(old[j].k, j);
-  // Every entry replaced (no key kept): empty the list at once and mount the new one.
-  if (head === 0 && midOldLen === oldLen && midNewLen === newLen && byKey !== null && !adopt) {
-    let i = 0;
-    for (let k; i < newLen && (k = keyOf(items[i])) !== undefined && !byKey.has(k); i++);
-    if (i === newLen && wipe()) {
-      const fresh = new Array(newLen);
-      mountEntries(host, items, 0, newLen - 1, fresh, part.m, parent, adopt, slotted, rows);
-      part.l = fresh;
-      return;
-    }
-  }
   const from = new Int32Array(midNewLen); // old index of each middle entry, -1 when new
   const used = new Uint8Array(midOldLen);
   let maxFrom = -1;
@@ -726,7 +717,8 @@ const setList = (part, items) => {
       from[m] = -1;
     }
   }
-  for (let j = 0; j < midOldLen; j++) if (!used[j]) removeEntry(old[head + j]);
+  // None kept, of a list that is all its parent holds: emptied at once.
+  if (!(maxFrom < 0 && midOldLen === oldLen && !adopt && wipe())) for (let j = 0; j < midOldLen; j++) if (!used[j]) removeEntry(old[head + j]);
   // Fast path (c): skip `lis()` when kept entries are already monotonically increasing.
   const keep = moved ? lis(from) : null;
   let ref = anchor;
@@ -1476,7 +1468,7 @@ const loadStarts = () => {
       O_HOOKS ? loadEl(el) : mountEl(el);
     } catch (e) {
       // Reported as uncaught, as when each element loaded in its own microtask; the rest still load.
-      typeof reportError === 'function' ? reportError(e) : err(e);
+      (globalThis.reportError || err)(e);
     }
   }
 };
