@@ -81,14 +81,44 @@ const err = (e) => console.error(e);
  * `host` lists the parts bound to the host element (`<Host>` attributes), which come first in
  * the values.
  */
-export const template = (html, parts = [], svg = false, host = null) => ({ h: html, p: parts, g: svg, H: host, e: null });
+export const template = (html, parts = [], svg = false, host = null) => {
+  const t = { h: html, p: parts, g: svg, H: host, e: null };
+  if (F_RESUME && !SERVER) made.push(t);
+  return t;
+};
+// Templates made so far: once a server-rendered component waits to resume, the browser's idle time prepares them, so the
+// click that wakes one does not parse its templates (`warm`).
+const made = [];
+let warming = false;
+const warm = () => {
+  if (warming) return;
+  warming = true;
+  const idle = globalThis.requestIdleCallback || ((f) => setTimeout(() => f({ timeRemaining: () => 8 }), 50));
+  const step = (d) => {
+    while (made.length && d.timeRemaining() > 1) {
+      const t = made.pop();
+      if (!t.e) prepare(t, true);
+    }
+    if (made.length) idle(step);
+  };
+  idle(step);
+};
 
 /** A template and the values of its parts: what compiled JSX evaluates to. */
 export const t = (tmpl, v, k) => ({ $t: tmpl, v, k });
 
-const prepare = (tmpl) => {
+// A template prepared in idle time (`warm`) loads the tags it writes when it is first used, not then.
+const ready = (t) => {
+  if (!t.e) prepare(t);
+  else if (F_RESUME && t.q) (t.q = 0), used(t);
+};
+const used = (tmpl) => {
   globalThis.$rsLazy?.(tmpl.h); // a `lazy` build (lazy-client.js): loads the tags this template writes that are not there yet
-  if (F_RESUME && (!F_LAZYH || H)) H.prepare(tmpl.h);
+  if (F_RESUME && (!F_LAZYH || H)) H.prepare(tmpl.h); // defines the held-back tags it writes
+};
+const prepare = (tmpl, quiet) => {
+  if (F_RESUME && quiet) tmpl.q = 1;
+  else used(tmpl);
   const te = document.createElement('template');
   te.innerHTML = O_SVG && tmpl.g ? `<svg>${tmpl.h}</svg>` : tmpl.h;
   let content = te.content;
@@ -188,7 +218,7 @@ const claim = (host, shape, make) => (F_HYDRATE && host && host.__adoptMap ? H.c
 
 const instantiate = (orig, host, trackTop) => {
   const tmpl = F_SCOPED ? rescope(orig, host) : orig;
-  if (!tmpl.e) prepare(tmpl);
+  ready(tmpl);
   if (F_HYDRATE && host && host.__adoptMap) {
     const inst = H.adopt(tmpl, host);
     inst.h = host;
@@ -548,7 +578,7 @@ const keyOf = (item) => (item != null && item.k != null ? item.k : undefined);
 const rowEntry = (host, item) => {
   if (item === null || typeof item !== 'object' || item.$t === undefined) return null;
   const tm = F_SCOPED ? rescope(item.$t, host) : item.$t;
-  if (!tm.e) prepare(tm);
+  ready(tm);
   if (!(tm.c !== undefined ? tm.cs : tm.s)) return null;
   const inst = instantiate(item.$t, host, false);
   update(inst, item.v, 0);
@@ -1688,8 +1718,10 @@ export class Base extends (F_LIGHT ? Light : HTMLElement) {
           if (this.__eq) this.__eq.hold = false;
         }
       }
-      if (wait) H.park(this, id);
-      else startEl(this);
+      if (wait) {
+        H.park(this, id);
+        warm();
+      } else startEl(this);
     } else {
       if (F_SIGNALS && this.__sb) for (const p of this.__sb) if (!p.$u) p.$u = follow(p);
       if (O_HOOKS) this.__connected?.();
