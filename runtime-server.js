@@ -24,7 +24,7 @@ import { resolve } from 'node:path';
 import { hydrateChunkHref, hydrateChunkTag } from './hydrate-chunk.js';
 import { nonceAttr } from './nonce.js';
 import { resolveCompactIds } from './compact-ids.js';
-import { txRefs } from './state-refs.js';
+import { txRefs, textAt, hasNumRefs } from './state-refs.js';
 
 export { hydrateChunkHref };
 
@@ -303,7 +303,10 @@ function stateEntry(host, document) {
     s[names[i]] = v;
     any = true;
   }
-  return any ? txRefs(host.constructor, s) : undefined;
+  if (!any) return undefined;
+  // Numbers by reference are checked against the host's markup once it is written (`serialize`).
+  if (hasNumRefs(host.constructor)) host.__txe = s;
+  return txRefs(host.constructor, s);
 }
 
 /** Waits until every component in the tree has loaded and no render is queued. */
@@ -476,5 +479,10 @@ function serialize(node, ids, nextId, ctx) {
   if (VOID.has(tag)) return `<${tag}${attrs}>`;
   const kids = tag === 'template' ? node.content : node;
   inner += serializeKids(kids.firstChild, ids, nextId, isHost(node) ? node : ctx);
+  if (node.__txe !== undefined) {
+    const e = node.__txe;
+    node.__txe = undefined;
+    txRefs(node.constructor, e, (c) => textAt(inner, c, false));
+  }
   return `<${tag}${attrs}>${inner}</${tag}>`;
 }

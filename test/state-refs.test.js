@@ -16,3 +16,15 @@ test('txRefs moves shown members under # and keeps the rest', () => {
   class D {}
   assert.deepEqual(txRefs(D, { name: 'Big desk #3' }), { name: 'Big desk #3' });
 });
+
+test('numbers go by reference only when the shown text reads back as them', async () => {
+  const { textAt, numRef } = await import('../state-refs.js');
+  class C { static __tx = { name: 6, price: -8 }; }
+  const html = '<h3><!--^t6-->Desk<!--^2--></h3><p>$<!--^t7-->4.70<!--^3--></p>';
+  assert.deepEqual(txRefs(C, { name: 'Desk', price: 4.7 }, (c) => textAt(html, c, false)), { '#': { name: 6, price: -8 } });
+  assert.deepEqual(txRefs(C, { price: 4.75 }, (c) => textAt(html, c, false)), { price: 4.75 });
+  assert.deepEqual(txRefs(C, { price: 4.7 }), { price: 4.7 }, 'no markup, no number refs');
+  assert.equal(numRef('', 0), false);
+  assert.equal(numRef(' ', 0), false);
+  assert.equal(textAt('<x-a s-rs><!--^t7-->1</x-a>', 7, false), null, 'not inside another host');
+});

@@ -624,7 +624,7 @@ function loadStateOf(el) {
       const x = slotOf[k];
       if (x !== undefined) el.__v[x] = s[k];
     }
-    if (s['#']) for (const k in s['#']) if (slotOf[k] !== undefined) el.__v[slotOf[k]] = shownText(el, s['#'][k]);
+    if (s['#']) for (const k in s['#']) if (slotOf[k] !== undefined) { const c = s['#'][k]; el.__v[slotOf[k]] = c < 0 ? Number(shownText(el, ~c)) : shownText(el, c); }
   }
 }
 /**
