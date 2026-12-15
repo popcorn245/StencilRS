@@ -87,6 +87,7 @@
     "nonce.js",
     "hydrate-chunk.js",
     "compact-ids.js",
+    "state-refs.js",
     "express-worker.js",
     "vite.js",
     "vite-css.js",

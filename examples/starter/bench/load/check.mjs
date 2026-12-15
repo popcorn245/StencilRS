@@ -35,10 +35,10 @@ const info = await page.evaluate(() => {
 });
 await page.evaluate(() => { const c = document.querySelectorAll('load-card')[3]; (c.shadowRoot?.querySelector('.like') ?? c.querySelector('.like')).click(); });
 await page.waitForTimeout(200);
-const after = await page.evaluate(() => { const c = document.querySelectorAll('load-card')[3]; const b = c.shadowRoot?.querySelector('.like') ?? c.querySelector('.like'); return { text: b.textContent.trim(), same: b === window.__b[3] }; });
+const after = await page.evaluate(() => { const c = document.querySelectorAll('load-card')[3]; const b = c.shadowRoot?.querySelector('.like') ?? c.querySelector('.like'); const h = (c.shadowRoot ?? c).querySelector('h3'); return { text: b.textContent.trim(), same: b === window.__b[3], name: c.name === h.textContent && c.name.length > 0 }; });
 const real = errors.filter((e) => !/404/.test(e)); // the favicon
 console.log(JSON.stringify({ cards: info.cards, kept: info.kept, waiting: info.waiting, after, errors: real }));
-const ok = info.cards === 500 && info.kept === 500 && info.waiting === 500 && after.text === '♥ 1' && after.same && !real.length;
+const ok = info.cards === 500 && info.kept === 500 && info.waiting === 500 && after.text === '♥ 1' && after.same && after.name && !real.length;
 console.log(ok ? 'ok' : 'FAIL');
 await browser.close();
 server.close();

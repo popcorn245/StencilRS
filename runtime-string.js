@@ -30,6 +30,7 @@
 import { hydrateChunkTag } from './hydrate-chunk.js';
 import { nonceAttr } from './nonce.js';
 import { resolveCompactIds } from './compact-ids.js';
+import { refable, txRefs } from './state-refs.js';
 import { DOM_GLOBALS, ELEMENT_METHODS, ENTITIES, ELEMENT_ON, ELEMENT_PROPS, TAG_PROPS, WINDOW_ON } from './runtime-string-dom.js';
 
 /** Thrown for anything this renderer does not model; the page is then rendered by the happy-dom renderer. */
@@ -2047,7 +2048,7 @@ const stateEntry = (host) => {
     } else if (!plain(v)) return null;
     (s ||= {})[name] = v;
   }
-  return s === null ? undefined : s;
+  return s === null ? undefined : txRefs(C, s);
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -2527,6 +2528,10 @@ class SpCtx {
   j(v) {
     return __rs_ssrJson(v);
   }
+  /** Whether a member the class shows as a hole goes by reference (state-refs.js). */
+  R(v) {
+    return refable(v);
+  }
   js(s) {
     return JSON_ESC.test(s) ? escJson(s) : `"${s}"`;
   }
@@ -2598,7 +2603,7 @@ const spStateJson = (C) => {
   const names = meta.names;
   const slots = meta.slotList;
   if (names.length === 0) return (meta.$spJson = () => undefined);
-  let canCompile = true;
+  let canCompile = C.__tx === undefined; // members by reference (state-refs.js): through `stateEntry`
   for (let i = 0; i < names.length; i++) {
     const d = def.__v[slots[i]];
     if (d !== undefined && d !== null && typeof d !== 'boolean' && typeof d !== 'string' && (typeof d !== 'number' || Number.isNaN(d))) {

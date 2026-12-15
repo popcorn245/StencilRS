@@ -624,8 +624,27 @@ function loadStateOf(el) {
       const x = slotOf[k];
       if (x !== undefined) el.__v[x] = s[k];
     }
+    if (s['#']) for (const k in s['#']) if (slotOf[k] !== undefined) el.__v[slotOf[k]] = shownText(el, s['#'][k]);
   }
 }
+/**
+ * The text a host's own hole `n` shows (`<!--^t<n>-->text`): a string of its state the server wrote by reference (state-refs.js),
+ * looked for where the server looked: the shadow root of a shadow host, else the element, leaving out other hosts and what a
+ * light-DOM host relocated into its slots.
+ */
+const shownText = (el, n) => {
+  const mark = `^t${n}`;
+  // The mark's comment, or the text after it once a scan took the comment (and kept the mark on the text, `__rsMark`).
+  const w = document.createTreeWalker(el.shadowRoot || el, 133, {
+    acceptNode: (x) =>
+      x.nodeType === 8 ? (x.data === mark ? 1 : 3)
+      : x.nodeType === 3 ? (x.__rsMark && x.__rsMark.t && x.__rsMark.n === mark.slice(2) ? 1 : 3)
+      : x.hasAttribute('s-rs') || x.__v !== undefined || x.hasAttribute('r:l') ? 2 : 3,
+  });
+  const c = w.nextNode();
+  const t = c && (c.nodeType === 3 ? c : c.nextSibling);
+  return t && t.nodeType === 3 ? t.data : '';
+};
 
 function resumeEl(el) {
   if (!el.__lazy) return;
