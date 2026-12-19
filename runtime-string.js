@@ -30,6 +30,7 @@
 import { hydrateChunkTag } from './hydrate-chunk.js';
 import { nonceAttr } from './nonce.js';
 import { resolveCompactIds } from './compact-ids.js';
+import { refable, txRefs, textAt, numRef, hasNumRefs } from './state-refs.js';
 import { DOM_GLOBALS, ELEMENT_METHODS, ENTITIES, ELEMENT_ON, ELEMENT_PROPS, TAG_PROPS, WINDOW_ON } from './runtime-string-dom.js';
 
 /** Thrown for anything this renderer does not model; the page is then rendered by the happy-dom renderer. */
@@ -2025,7 +2026,7 @@ const plain = (v) => {
   if (typeof v === 'object' && Object.getPrototypeOf(v) === Object.prototype) return Object.values(v).every(plain);
   return false;
 };
-const stateEntry = (host) => {
+const stateEntry = (host, inner) => {
   const C = host.constructor;
   let def = fresh.get(C);
   if (!def) {
@@ -2047,7 +2048,7 @@ const stateEntry = (host) => {
     } else if (!plain(v)) return null;
     (s ||= {})[name] = v;
   }
-  return s === null ? undefined : s;
+  return s === null ? undefined : txRefs(C, s, inner === undefined ? undefined : (c) => textAt(inner, c, false));
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -2527,6 +2528,18 @@ class SpCtx {
   j(v) {
     return __rs_ssrJson(v);
   }
+  /** Whether a member the class shows as a hole goes by reference (state-refs.js). */
+  R(v) {
+    return refable(v);
+  }
+  /** Whether the number `v` goes by reference to the text after claim `c` in `h`, a compiled leaf's markup (state-refs.js). */
+  N(h, c, v) {
+    return numRef(textAt(h, c, true), v);
+  }
+  /** `N` for markup that may hold other hosts or relocated content (a leaf's general path). */
+  M(h, c, v) {
+    return numRef(textAt(h, c, false), v);
+  }
   js(s) {
     return JSON_ESC.test(s) ? escJson(s) : `"${s}"`;
   }
@@ -2598,7 +2611,7 @@ const spStateJson = (C) => {
   const names = meta.names;
   const slots = meta.slotList;
   if (names.length === 0) return (meta.$spJson = () => undefined);
-  let canCompile = true;
+  let canCompile = C.__tx === undefined; // members by reference (state-refs.js): through `stateEntry`
   for (let i = 0; i < names.length; i++) {
     const d = def.__v[slots[i]];
     if (d !== undefined && d !== null && typeof d !== 'boolean' && typeof d !== 'string' && (typeof d !== 'number' || Number.isNaN(d))) {
@@ -2611,8 +2624,8 @@ const spStateJson = (C) => {
     }
   }
   if (!canCompile) {
-    return (meta.$spJson = (host) => {
-      const e = stateEntry(host);
+    return (meta.$spJson = (host, inner) => {
+      const e = stateEntry(host, inner);
       return e === null || e === undefined ? e : escJson(e);
     });
   }
@@ -3007,7 +3020,7 @@ const spEmitList = (items, H, sp) => {
         let now = false;
         if (resume) {
           if (inst.__evs !== null) now = spRecordEvents(inst.__evs, sp);
-          const entry = stateFn(inst);
+          const entry = stateFn(inst, inner);
           if (entry === null) {
             now = true;
             sp.stateless++;
@@ -3245,7 +3258,7 @@ const spRenderHost = (host, sp, attrs, parentOps, rn, re) => {
   let now = false;
   if (sp.resume) {
     if (host.__evs !== null) now = spRecordEvents(host.__evs, sp);
-    const entry = spStateJson(C)(host);
+    const entry = spStateJson(C)(host, inner);
     if (entry === null) {
       now = true;
       sp.stateless++;
@@ -3391,6 +3404,22 @@ const positional = (state, n) => {
   return a;
 };
 
+/** A host's content as `renderComponent` left it, as one string: a marker (another host's id) breaks it, so no mark reads across one. */
+const flatInner = (x) => {
+  if (typeof x === 'string') return x;
+  if (!Array.isArray(x)) return undefined;
+  let s = '';
+  const put = (l) => {
+    for (const y of l) {
+      if (typeof y === 'string') s += y;
+      else if (Array.isArray(y)) put(y);
+      else s += '\u0001';
+    }
+  };
+  put(x);
+  return s;
+};
+
 /** The numbering pass: the markers among the pieces of the markup become ids, `s-rs`, list skips and the state script. */
 /** What an elided mark writes when the list is not kept as the server left it (see `RC.elv`): a string as it is, else the comments of a start. */
 const elvText = (v) => (typeof v === 'string' ? v : v > 0 ? `<!--^${v - 1}--><!--^t${v}-->` : `<!--^t${-v}-->`);
@@ -3433,7 +3462,7 @@ const number = (w, page, resume, ld, cid, nonce = '', preload = '', o = null) =>
           ids[val] = id;
           let now = false;
           if (state) {
-            const entry = stateEntry(host);
+            const entry = stateEntry(host, hasNumRefs(host.constructor) ? flatInner(host.__inner) : undefined);
             const evs = host.__evs;
             if (evs !== null) {
               for (let e = 0; e < evs.length; e++) {

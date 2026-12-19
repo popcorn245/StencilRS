@@ -24,6 +24,7 @@ import { resolve } from 'node:path';
 import { hydrateChunkHref, hydrateChunkTag } from './hydrate-chunk.js';
 import { nonceAttr } from './nonce.js';
 import { resolveCompactIds } from './compact-ids.js';
+import { txRefs, textAt, hasNumRefs } from './state-refs.js';
 
 export { hydrateChunkHref };
 
@@ -201,7 +202,8 @@ async function createDomRenderer(load, { url = 'http://localhost/', settleRounds
     // `e`: the events to delegate, for the components that wait.
     if (state) {
       const e = [...types].join(',');
-      out += `<script type="rs/state" e="${e}"${ld ? ` ld="${ld}" lt="${[...seen].filter((t) => !eager.has(t))}"` : ''}>${JSON.stringify(nextId.cid ? Array.from({ length: next + 1 }, (_, i) => state[i] || 0) : state).replace(/</g, '\\u003c')}</script>`;
+      const st = nextId.cid ? Array.from({ length: next + 1 }, (_, i) => state[i] || 0) : state;
+      out += `<script type="rs/state" e="${e}"${ld ? ` ld="${ld}" lt="${[...seen].filter((t) => !eager.has(t))}"` : ''}>${JSON.stringify(st).replace(/</g, '\\u003c')}</script>`;
       // Interactive before the runtime arrives: this catches those events until it does (which
       // replays them, see `replay` in runtime.js), and says so with an `rsinit` event.
       if (e) out += `<script${nonceText}>(d=>{const q=[],t="${e}".split(","),f=e=>q.push([e,e.composedPath()]);for(const k of t)d.addEventListener(k,f,!0);d.__rsq={q,off(){for(const k of t)d.removeEventListener(k,f,!0)}};d.dispatchEvent(new Event("rsinit"))})(document)</script>`;
@@ -301,7 +303,10 @@ function stateEntry(host, document) {
     s[names[i]] = v;
     any = true;
   }
-  return any ? s : undefined;
+  if (!any) return undefined;
+  // Numbers by reference are checked against the host's markup once it is written (`serialize`).
+  if (hasNumRefs(host.constructor)) host.__txe = s;
+  return txRefs(host.constructor, s);
 }
 
 /** Waits until every component in the tree has loaded and no render is queued. */
@@ -474,5 +479,10 @@ function serialize(node, ids, nextId, ctx) {
   if (VOID.has(tag)) return `<${tag}${attrs}>`;
   const kids = tag === 'template' ? node.content : node;
   inner += serializeKids(kids.firstChild, ids, nextId, isHost(node) ? node : ctx);
+  if (node.__txe !== undefined) {
+    const e = node.__txe;
+    node.__txe = undefined;
+    txRefs(node.constructor, e, (c) => textAt(inner, c, false));
+  }
   return `<${tag}${attrs}>${inner}</${tag}>`;
 }

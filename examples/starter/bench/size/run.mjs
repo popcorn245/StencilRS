@@ -32,6 +32,8 @@ const variants = {
   'stencilrs-client': { dir: 'stencil', plugins: async () => [await stencilrsPlugin({ runtime: 'stencilrs', runtimeFeatures: 'client' })] },
   lit: { dir: 'lit' },
   solid: { dir: 'solid', plugins: async () => [(await need('vite-plugin-solid'))()] },
+  // The same Solid app hydrating server-rendered markup (`hydrate`, a hydratable build): what an SSR app ships.
+  'solid-ssr': { dir: 'solid-ssr', plugins: async () => [(await need('vite-plugin-solid'))({ ssr: true })] },
   svelte: {
     dir: 'svelte',
     plugins: async () => [(await import('@sveltejs/vite-plugin-svelte')).svelte({ compilerOptions: { customElement: true } })],

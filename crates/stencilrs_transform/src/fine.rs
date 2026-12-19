@@ -294,7 +294,7 @@ pub fn generate(
         }
 
         let (Some(cmp), Some(name)) = (cmp, name) else { continue };
-        if opts.ssr_render && !has_custom_decs && page_options.is_none() {
+        if (opts.ssr_render || opts.page_server) && !has_custom_decs && page_options.is_none() {
             let scope_cls = (cmp.encapsulation == Encapsulation::Scoped && !styles_of(cmp).is_empty())
                 .then(|| format!("sc-{}", cmp.tag_name));
             if let Some(method) = crate::ssr::compile_component(
@@ -306,7 +306,13 @@ pub fn generate(
                 &jsx.host_name,
                 &jsx.fragment_name,
             ) {
-                ed.insert(class.body.span.end - 1, method);
+                if opts.ssr_render {
+                    ed.insert(class.body.span.end - 1, method);
+                } else if let Some(i) = method.find(" static __tx = ") {
+                    // The DOM renderer's server build keeps only the state-by-reference table (`state-refs.js`).
+                    let end = method[i..].find("}; ").map_or(method.len(), |j| i + j + 3);
+                    ed.insert(class.body.span.end - 1, method[i..end].to_string());
+                }
             }
         }
         if cmp.form_associated {

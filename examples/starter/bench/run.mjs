@@ -3,7 +3,8 @@
 //   npx vite build --config bench/vite.stencil.config.ts
 //   npx vite build --config bench/vite.stencilrs.config.ts
 //   (cd bench/qwik && npm install && npx vite build)   # optional: skipped when dist-qwik is missing
-//   node bench/run.mjs [runs]
+//   RS_ALL=1 npx vite build --config bench/vite.stencilrs.config.ts   # optional: the whole stencilrs runtime
+//   node bench/run.mjs [runs]          # RS_ALL=1: measure the whole-runtime build as stencilrs; ONLY=<regex> of case names; RUNTIMES=stencilrs,solid
 import { createServer } from 'node:http';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { extname, join } from 'node:path';
@@ -97,6 +98,24 @@ async function measureQwik(page, setup, op) {
   }, [op, FRAME]);
 }
 
+// Solid updates the DOM synchronously when a signal is set: `work` and `total` are both the call itself (the table's DOM
+// is committed when it returns), the same span as the Stencil rows' call → componentDidRender.
+async function measureSolid(page, setup, op) {
+  await page.evaluate(async ([setup, FRAME]) => {
+    window.bench.clear();
+    await eval(FRAME);
+    if (setup) eval(`window.bench.${setup}`);
+    await eval(FRAME);
+  }, [setup, FRAME]);
+  return page.evaluate(async ([op, FRAME]) => {
+    const t = performance.now();
+    eval(`window.bench.${op}`);
+    const total = performance.now() - t;
+    await eval(FRAME);
+    return { work: total, total };
+  }, [op, FRAME]);
+}
+
 async function cellsQwik(page) {
   return page.evaluate(async (FRAME) => {
     window.bench.cells(0);
@@ -173,9 +192,9 @@ async function live(page, liveUrl) {
 
 const browser = await chromium.launch(process.env.CHROME ? { executablePath: process.env.CHROME } : { channel: 'chrome' });
 const results = {};
-const runtimes = ['stencil', 'stencilrs', ...(existsSync(join(here, 'dist-qwik')) ? ['qwik'] : [])];
+const runtimes = process.env.RUNTIMES ? process.env.RUNTIMES.split(',') : ['stencil', 'stencilrs', ...(existsSync(join(here, 'dist-solid')) ? ['solid'] : []), ...(existsSync(join(here, 'dist-qwik')) ? ['qwik'] : [])];
 for (const runtime of runtimes) {
-  const dir = join(here, `dist-${runtime}`);
+  const dir = join(here, runtime === 'stencilrs' && process.env.RS_ALL ? 'dist-stencilrs-all' : `dist-${runtime}`);
   const qwik = runtime === 'qwik';
   const all = readdirSync(join(dir, 'assets')).filter((f) => f.endsWith('.js'));
   const liveJs = all.find((f) => f.startsWith('live-'));
@@ -186,22 +205,25 @@ for (const runtime of runtimes) {
   const page = await browser.newPage();
   await page.goto(`http://localhost:${server.address().port}/`);
   const r = { bytes, gz, cases: {} };
-  for (const [name, [setup, op]] of Object.entries(CASES)) {
+  for (const [name, [setup, op]] of Object.entries(CASES).filter(([n]) => !process.env.ONLY || new RegExp(process.env.ONLY).test(n))) {
     const work = [], total = [];
     for (let i = 0; i < RUNS + 2; i++) {
-      const m = qwik ? await measureQwik(page, setup, op) : await measure(page, setup, op);
+      const m = qwik ? await measureQwik(page, setup, op) : runtime === 'solid' ? await measureSolid(page, setup, op) : await measure(page, setup, op);
       if (i >= 2) { work.push(m.work); total.push(m.total); } // 2 warm-up runs
     }
     r.cases[name] = { work: median(work), total: median(total) };
   }
   const c = [], u = [];
-  for (let i = 0; i < Math.max(5, RUNS >> 1) + 1; i++) {
+  const only = process.env.ONLY ? new RegExp(process.env.ONLY) : null;
+  if (!only || only.test('1,000 components')) for (let i = 0; i < Math.max(5, RUNS >> 1) + 1; i++) {
     const m = qwik ? await cellsQwik(page) : await cells(page);
     if (i) { c.push(m.create); u.push(m.update); }
   }
-  r.cases['1,000 components: create'] = { total: median(c) };
-  r.cases['1,000 components: change a prop on each'] = { total: median(u) };
-  if (runtime === 'stencilrs') {
+  if (c.length) {
+    r.cases['1,000 components: create'] = { total: median(c) };
+    r.cases['1,000 components: change a prop on each'] = { total: median(u) };
+  }
+  if (runtime === 'stencilrs' && !only) {
     const a = [], b = [];
     for (let i = 0; i < Math.max(5, RUNS >> 1) + 1; i++) {
       const m = await live(page, `/assets/${liveJs}`);
@@ -214,16 +236,24 @@ for (const runtime of runtimes) {
   server.close();
 }
 await browser.close();
+if (!results.stencil) {
+  // A subset (RUNTIMES): each case's medians, per runtime.
+  for (const name of Object.keys(Object.values(results)[0].cases)) console.log(name.padEnd(42), Object.entries(results).map(([k, r]) => `${k} ${r.cases[name].work?.toFixed(2) ?? '-'}/${r.cases[name].total.toFixed(2)}`).join('  '));
+  process.exit(0);
+}
 
 const fmt = (x) => (x == null ? '' : x.toFixed(1));
 const q = results.qwik;
-console.log(`| Case (median of ${RUNS}, ms) | Stencil work | stencilrs work | Stencil total | stencilrs total |${q ? ' Qwik total |' : ''} Stencil ÷ stencilrs |${q ? ' Qwik ÷ stencilrs |' : ''}`);
-console.log(`|---|---:|---:|---:|---:|${q ? '---:|' : ''}---:|${q ? '---:|' : ''}`);
+const so = results.solid;
+const col = (r, label) => (r ? { label, r } : null);
+const others = [col(so, 'Solid'), col(q, 'Qwik')].filter(Boolean);
+console.log(`| Case (median of ${RUNS}, ms) | Stencil work | stencilrs work | Stencil total | stencilrs total |${others.map((o) => ` ${o.label} total |`).join('')} Stencil ÷ stencilrs |${others.map((o) => ` ${o.label} ÷ stencilrs |`).join('')}`);
+console.log(`|---|---:|---:|---:|---:|${others.map(() => '---:|').join('')}---:|${others.map(() => '---:|').join('')}`);
 for (const name of Object.keys(results.stencil.cases)) {
-  const a = results.stencil.cases[name], b = results.stencilrs.cases[name], c = q?.cases[name];
-  console.log(`| ${name} | ${fmt(a.work)} | ${fmt(b.work)} | ${fmt(a.total)} | ${fmt(b.total)} |${q ? ` ${fmt(c.total)} |` : ''} ${(a.total / b.total).toFixed(2)}× |${q ? ` ${(c.total / b.total).toFixed(2)}× |` : ''}`);
+  const a = results.stencil.cases[name], b = results.stencilrs.cases[name];
+  console.log(`| ${name} | ${fmt(a.work)} | ${fmt(b.work)} | ${fmt(a.total)} | ${fmt(b.total)} |${others.map((o) => ` ${fmt(o.r.cases[name].total)} |`).join('')} ${(a.total / b.total).toFixed(2)}× |${others.map((o) => ` ${(o.r.cases[name].total / b.total).toFixed(2)}× |`).join('')}`);
 }
 const size = (r) => `${r.bytes} B (${r.gz} B gzip)`;
-console.log(`\nJS: Stencil ${size(results.stencil)}, stencilrs ${size(results.stencilrs)}${q ? `, Qwik ${size(q)} (every chunk, though Qwik loads them lazily)` : ''}`);
+console.log(`\nJS: Stencil ${size(results.stencil)}, stencilrs ${size(results.stencilrs)}${so ? `, Solid ${size(so)}` : ''}${q ? `, Qwik ${size(q)} (every chunk, though Qwik loads them lazily)` : ''}`);
 const l = results.stencilrs.live;
 console.log(`\nstencilrs, 1,000 components show a new number (script ms): a prop on each ${l.prop.toFixed(2)}, one signal in their templates ${l.signal.toFixed(2)}`);

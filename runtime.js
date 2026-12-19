@@ -81,14 +81,44 @@ const err = (e) => console.error(e);
  * `host` lists the parts bound to the host element (`<Host>` attributes), which come first in
  * the values.
  */
-export const template = (html, parts = [], svg = false, host = null) => ({ h: html, p: parts, g: svg, H: host, e: null });
+export const template = (html, parts = [], svg = false, host = null) => {
+  const t = { h: html, p: parts, g: svg, H: host, e: null };
+  if (F_RESUME && !SERVER) made.push(t);
+  return t;
+};
+// Templates made so far: once a server-rendered component waits to resume, the browser's idle time prepares them, so the
+// click that wakes one does not parse its templates (`warm`).
+const made = [];
+let warming = false;
+const warm = () => {
+  if (warming) return;
+  warming = true;
+  const idle = globalThis.requestIdleCallback || ((f) => setTimeout(() => f({ timeRemaining: () => 8 }), 50));
+  const step = (d) => {
+    while (made.length && d.timeRemaining() > 1) {
+      const t = made.pop();
+      if (!t.e) prepare(t, true);
+    }
+    if (made.length) idle(step);
+  };
+  idle(step);
+};
 
 /** A template and the values of its parts: what compiled JSX evaluates to. */
 export const t = (tmpl, v, k) => ({ $t: tmpl, v, k });
 
-const prepare = (tmpl) => {
+// A template prepared in idle time (`warm`) loads the tags it writes when it is first used, not then.
+const ready = (t) => {
+  if (!t.e) prepare(t);
+  else if (F_RESUME && t.q) (t.q = 0), used(t);
+};
+const used = (tmpl) => {
   globalThis.$rsLazy?.(tmpl.h); // a `lazy` build (lazy-client.js): loads the tags this template writes that are not there yet
-  if (F_RESUME && (!F_LAZYH || H)) H.prepare(tmpl.h);
+  if (F_RESUME && (!F_LAZYH || H)) H.prepare(tmpl.h); // defines the held-back tags it writes
+};
+const prepare = (tmpl, quiet) => {
+  if (F_RESUME && quiet) tmpl.q = 1;
+  else used(tmpl);
   const te = document.createElement('template');
   te.innerHTML = O_SVG && tmpl.g ? `<svg>${tmpl.h}</svg>` : tmpl.h;
   let content = te.content;
@@ -110,6 +140,8 @@ const prepare = (tmpl) => {
         n.removeAttribute(MARK);
         if (O_SVG && !hasSvg && n.namespaceURI === SVG_NS) hasSvg = true;
       }
+      // A build that neither hydrates nor renders on a server: a hole that is its element's only child becomes an empty text node here (see below).
+      if (!F_HYDRATE && !F_SERVER && isMark && nt === 8 && parent.nodeType === 1 && n === parent.firstChild && !n.nextSibling) parent.replaceChild((n = mkText()), parent.firstChild);
       const len = ops.length;
       if (isMark || (nt === 1 && n.firstChild)) {
         if (!entered) {
@@ -136,7 +168,31 @@ const prepare = (tmpl) => {
   tmpl.e = content;
   tmpl.s = first && !first.nextSibling && first.nodeType === 1 ? first : null;
   tmpl.o = ops;
+  // Whether a clone needs an empty text node first to start its range: when it could start with a hole (or a slot), whose content goes before it.
+  tmpl.z = !first || first.nodeType === 8 || first.localName === 'slot';
   if (O_SVG) tmpl.S = hasSvg;
+  // Nothing in it can be a custom element: a clone stays in the template's inert document until it is placed (cheaper than
+  // importing it, which makes each node in the page's document; importing is kept where it constructs components in order).
+  if (!SERVER && !/<[a-zA-Z][^\s>/]*-| is=/.test(tmpl.h)) tmpl.d = 1;
+  // What a client clones: a hole that is its element's only child starts as an empty text node there instead of its comment,
+  // so text lands with one write and no node is created (`NodePart`). Hydration and the server keep the comments, so
+  // a build with either clones a copy (one with neither changed the content in `walk`).
+  if (!SERVER && (F_HYDRATE || F_SERVER)) {
+    let marks = null, c = null, cm = null;
+    for (const [k, type] of tmpl.p) {
+      if (type !== 0) continue;
+      marks ||= pick(content, ops);
+      const n = marks[k];
+      if (n.nodeType !== 8 || n.parentNode.nodeType !== 1 || n.parentNode.childNodes.length !== 1) continue;
+      if (c === null) cm = pick((c = content.cloneNode(true)), ops);
+      cm[k].parentNode.replaceChild(mkText(), cm[k]);
+    }
+    if (c !== null) {
+      const f = c.firstChild;
+      tmpl.c = c;
+      tmpl.cs = f && !f.nextSibling && f.nodeType === 1 ? f : null;
+    }
+  }
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -162,7 +218,7 @@ const claim = (host, shape, make) => (F_HYDRATE && host && host.__adoptMap ? H.c
 
 const instantiate = (orig, host, trackTop) => {
   const tmpl = F_SCOPED ? rescope(orig, host) : orig;
-  if (!tmpl.e) prepare(tmpl);
+  ready(tmpl);
   if (F_HYDRATE && host && host.__adoptMap) {
     const inst = H.adopt(tmpl, host);
     inst.h = host;
@@ -234,8 +290,10 @@ const needsTop = (marker, host) => {
 };
 
 const cloneInstance = (tmpl, host, trackTop) => {
-  const single = !SERVER && !(F_LIGHT && trackTop) && tmpl.s;
-  const frag = document.importNode(single || tmpl.e, true);
+  const own = !SERVER && tmpl.c !== undefined;
+  const single = !SERVER && !(F_LIGHT && trackTop) && (own ? tmpl.cs : tmpl.s);
+  const src = single || (own ? tmpl.c : tmpl.e);
+  const frag = !SERVER && tmpl.d ? src.cloneNode(true) : document.importNode(src, true);
   const marked = pick(frag, tmpl.o, single ? 1 : 0);
   const hasSvg = O_SVG && tmpl.S;
   const ps = tmpl.p;
@@ -245,18 +303,18 @@ const cloneInstance = (tmpl, host, trackTop) => {
     const p = ps[i], node = marked[p[0]];
     parts[i] = makePart(p[1], node, p[2], O_SVG && hasSvg && node.namespaceURI === SVG_NS, host);
   }
-  if (single) return { t: tmpl, f: frag, p: parts, a: frag, b: frag, o: null, P: null, m: marked };
+  if (single) return { t: tmpl, f: frag, p: parts, a: frag, b: frag, o: null, P: null, m: marked, h: host };
   // An empty text node first, so the instance is a contiguous range from `start` to `end`
-  // (a hole at either edge inserts its content inside it).
-  const start = mkText();
-  frag.insertBefore(start, frag.firstChild);
+  // (a hole at either edge inserts its content inside it). A clone that starts with plain content starts there.
+  let start = frag.firstChild;
+  if (SERVER || (F_LIGHT && trackTop) || tmpl.z) frag.insertBefore((start = mkText()), frag.firstChild);
   // The top-level nodes and holes, for when a slotting host scatters them (see `place`), or when the server claims them.
   const top = (F_LIGHT && trackTop) || (SERVER && host) ? Array.from(frag.childNodes) : null;
   let topParts = null;
   if (F_LIGHT && trackTop) {
     for (const p of parts) if ((p instanceof NodePart || p instanceof SlotPart) && p.m.parentNode === frag) (topParts ||= new Map()).set(p.m, p);
   }
-  return { t: tmpl, f: frag, p: parts, a: start, b: frag.lastChild, o: top, P: topParts, m: marked };
+  return { t: tmpl, f: frag, p: parts, a: start, b: frag.lastChild, o: top, P: topParts, m: marked, h: host };
 };
 
 const setPart = (p, v, host) => {
@@ -515,7 +573,21 @@ const makePart = (type, node, name, svg, host) => {
 };
 
 const keyOf = (item) => (item != null && item.k != null ? item.k : undefined);
-const mountEntries = (host, items, lo, hi, next, anchor, parent, adopt, slotted) => {
+
+/** The entry of `item` as a row (see `RowPart`), its root not yet placed; `null` when the item is not one template with one root. */
+const rowEntry = (host, item) => {
+  if (item === null || typeof item !== 'object' || item.$t === undefined) return null;
+  const tm = F_SCOPED ? rescope(item.$t, host) : item.$t;
+  ready(tm);
+  if (!(tm.c !== undefined ? tm.cs : tm.s)) return null;
+  const inst = instantiate(item.$t, host, false);
+  update(inst, item.v, 0);
+  const e = { k: keyOf(item), s: inst.a, p: null };
+  e.p = new RowPart(inst, host, item, e);
+  return e;
+};
+
+const mountEntries = (host, items, lo, hi, next, anchor, parent, adopt, slotted, rows) => {
   if (F_HYDRATE && adopt) return H.mount(host, items, lo, hi, next);
   if (!SERVER && !(F_LIGHT && slotted)) {
     const df = document.createDocumentFragment();
@@ -523,6 +595,16 @@ const mountEntries = (host, items, lo, hi, next, anchor, parent, adopt, slotted)
     const inSvg = F_VNODE && parent && parent.namespaceURI === SVG_NS;
     for (let i = lo; i <= hi; i++) {
       const item = items[i];
+      if (rows && !inSvg) {
+        const e = rowEntry(host, item);
+        if (e !== null) {
+          // Straight into the parent (a fragment in between costs a second insertion of every row); what the fragment holds goes first.
+          if (df.firstChild !== null) ins(parent, df, anchor);
+          ins(parent, e.s, anchor);
+          next[i] = e;
+          continue;
+        }
+      }
       const s = mkText();
       const m = mkCmt();
       const p = new NodePart(m, host);
@@ -555,20 +637,30 @@ const setList = (part, items) => {
   const newLen = items.length;
   const old = part.l;
   const oldLen = old ? old.length : 0;
+  const parent = part.m.parentNode;
+  const slotted = F_LIGHT && part.m.__lp !== undefined;
+  // When the list is all its parent holds, one native call empties it.
+  const wipe = () => {
+    if (SERVER || oldLen < 2 || slotted || parent === null || parent.firstChild !== old[0].s || parent.lastChild !== part.m || (F_LIGHT && parent.nodeType === 1 && parent.localName.includes('-'))) return false;
+    if (F_SIGNALS && host?.__sb?.size) for (let j = 0; j < oldLen; j++) unbindAll(old[j].p, host);
+    parent.textContent = '';
+    ins(parent, part.m, null);
+    return true;
+  };
   if (newLen === 0) {
-    for (let j = 0; j < oldLen; j++) removeEntry(old[j]);
+    if (!wipe()) for (let j = 0; j < oldLen; j++) removeEntry(old[j]);
     part.l = [];
     return;
   }
-  const parent = part.m.parentNode;
   const adopt = F_HYDRATE && !!(host && host.__adoptMap);
-  const slotted = F_LIGHT && part.m.__lp !== undefined;
+  // Whether the list can hold rows: a client render that is not hydrating, outside light-DOM slot relocation.
+  const rows = !SERVER && !(F_HYDRATE && adopt) && !(F_LIGHT && (slotted || needsTop(part.m, host)));
   // Fast path (a): initial mount (`oldLen === 0`).
   if (oldLen === 0) {
     const a = SERVER && host ? host.__seq : 0;
     const live = SERVER && host ? host.__live | 0 : 0;
     const next = new Array(newLen);
-    mountEntries(host, items, 0, newLen - 1, next, part.m, parent, adopt, slotted);
+    mountEntries(host, items, 0, newLen - 1, next, part.m, parent, adopt, slotted, rows);
     part.l = next;
     // On the server: the claims a first render of this list took, when nothing in it has to run
     // on the client. The serializer writes them on the marker, so a client can skip the list.
@@ -580,21 +672,36 @@ const setList = (part, items) => {
   }
   // Fast path (b): common prefix & suffix trim, updating matched entries in-place in one pass.
   let head = 0;
-  while (head < oldLen && head < newLen && old[head].k === keyOf(items[head])) {
-    old[head].p.set(items[head]);
-    head++;
-  }
-  if (head === oldLen && head === newLen) return;
   let oldEnd = oldLen - 1;
   let newEnd = newLen - 1;
-  while (oldEnd >= head && newEnd >= head) {
-    const ek = old[oldEnd].k;
-    const ik = keyOf(items[newEnd]);
-    if (ek === undefined ? (ik === undefined && oldEnd === newEnd) : ek === ik) {
-      old[oldEnd].p.set(items[newEnd]);
-      oldEnd--;
-      newEnd--;
-    } else break;
+  for (;;) {
+    while (head < oldLen && head < newLen && old[head].k === keyOf(items[head])) {
+      old[head].p.set(items[head]);
+      head++;
+    }
+    if (head === oldLen && head === newLen) return;
+    while (oldEnd >= head && newEnd >= head) {
+      const ek = old[oldEnd].k;
+      const ik = keyOf(items[newEnd]);
+      if (ek === undefined ? (ik === undefined && oldEnd === newEnd) : ek === ik) {
+        old[oldEnd].p.set(items[newEnd]);
+        oldEnd--;
+        newEnd--;
+      } else break;
+    }
+    // The first and last left traded places (a swap): move those two, then trim again.
+    if (head < oldEnd && head < newEnd && !slotted) {
+      const a = old[head], b = old[oldEnd];
+      if (a.k !== undefined && a.k === keyOf(items[newEnd]) && b.k === keyOf(items[head])) {
+        const after = b.p.m.nextSibling;
+        moveRange(b.s, b.p.m, parent, a.s);
+        moveRange(a.s, a.p.m, parent, after);
+        old[head] = b;
+        old[oldEnd] = a;
+        continue;
+      }
+    }
+    break;
   }
   // Pure deletion (tail, middle, or head: no new entries, no moves).
   if (head > newEnd) {
@@ -609,7 +716,7 @@ const setList = (part, items) => {
   const anchor = oldEnd + 1 < oldLen ? old[oldEnd + 1].s : part.m;
   // Pure insertion (append, prepend, or middle insert: no removals, no moves).
   if (head > oldEnd) {
-    mountEntries(host, items, head, newEnd, next, anchor, parent, adopt, slotted);
+    mountEntries(host, items, head, newEnd, next, anchor, parent, adopt, slotted, rows);
     part.l = next;
     return;
   }
@@ -635,19 +742,24 @@ const setList = (part, items) => {
       if (j < maxFrom) moved = true;
       else maxFrom = j;
     } else {
-      const s = F_HYDRATE || SERVER ? claim(host, 3, mkText) : mkText();
-      const cm = F_HYDRATE || SERVER ? claim(host, 8, mkCmt) : mkCmt();
-      next[i] = { k, s, p: new NodePart(cm, host) };
+      // A new entry: made when it is placed (a row, when the list can hold rows).
+      next[i] = rows ? null : { k, s: F_HYDRATE || SERVER ? claim(host, 3, mkText) : mkText(), p: new NodePart(F_HYDRATE || SERVER ? claim(host, 8, mkCmt) : mkCmt(), host) };
       from[m] = -1;
     }
   }
-  for (let j = 0; j < midOldLen; j++) if (!used[j]) removeEntry(old[head + j]);
+  // None kept, of a list that is all its parent holds: emptied at once.
+  if (!(maxFrom < 0 && midOldLen === oldLen && !adopt && wipe())) for (let j = 0; j < midOldLen; j++) if (!used[j]) removeEntry(old[head + j]);
   // Fast path (c): skip `lis()` when kept entries are already monotonically increasing.
   const keep = moved ? lis(from) : null;
   let ref = anchor;
   for (let m = midNewLen - 1; m >= 0; m--) {
     const i = head + m;
-    const e = next[i];
+    let e = next[i];
+    if (e === null && (e = next[i] = rowEntry(host, items[i]) || { k: keyOf(items[i]), s: mkText(), p: new NodePart(mkCmt(), host) }).p instanceof RowPart) {
+      place(e.s, ref);
+      ref = e.s;
+      continue;
+    }
     if (from[m] === -1) {
       if (!adopt) {
         place(e.s, ref);
@@ -672,8 +784,14 @@ class NodePart {
     this.i = this.t = this.n = this.l = null;
     if (F_VNODE) this.e = null;
     if (F_HYDRATE) this.defer = null;
+    // A hole cloned as an empty text node (see `prepare`): the node shows text, and is its marker until something else goes there.
+    if (marker.nodeType === 3) {
+      this.t = marker;
+      this.v = '';
+    }
   }
   c() {
+    if (this.t !== null && this.m === this.t) ins(this.t.parentNode, (this.m = mkCmt()), this.t.nextSibling);
     if (F_HYDRATE && this.defer) H.undefer(this);
     if (F_SIGNALS && this.h?.__sb?.size) unbindIn(this, this.h);
     if (this.i) {
@@ -698,8 +816,7 @@ class NodePart {
     if (this.t && !(F_HYDRATE && this.defer) && (typeof v === 'string' || typeof v === 'number')) {
       if (v !== this.v) {
         this.v = v;
-        const s = typeof v === 'string' ? v : String(v);
-        if (this.t.data !== s) this.t.data = s;
+        this.t.data = typeof v === 'string' ? v : String(v);
       }
       return;
     }
@@ -760,6 +877,37 @@ class NodePart {
   }
 }
 
+/**
+ * A list entry whose item is a template with one root element (a keyed row): the root is the entry's whole range, with no
+ * text node before it and no comment after it. It becomes a plain entry (its own boundaries, a `NodePart`) the first time
+ * its item is anything but the same template.
+ */
+class RowPart extends NodePart {
+  constructor(inst, host, v, e) {
+    super(inst.a, host);
+    this.i = inst;
+    this.v = v;
+    this.x = e;
+  }
+  set(v, off = 0) {
+    if (v !== null && typeof v === 'object' && v.$t !== undefined && this.i !== null && this.i.t === v.$t) {
+      update(this.i, v.v, off);
+      this.v = v;
+      return;
+    }
+    const e = this.x, root = this.m, parent = root.parentNode;
+    const s = mkText(), m = mkCmt();
+    ins(parent, s, root);
+    ins(parent, m, root.nextSibling);
+    const p = new NodePart(m, this.h);
+    p.i = this.i;
+    p.v = this.v;
+    this.i = null;
+    e.s = s;
+    e.p = p;
+    p.set(v, off);
+  }
+}
 /** A vnode from `h()` called directly: one element, patched in place while the tag holds. */
 function setH(v) {
   if (v.tag === Fragment) {
@@ -938,15 +1086,16 @@ const markClasses = (map, v, gen, cl) => {
 class ClassPart {
   constructor(el) {
     this.e = el;
-    this.c = Object.create(null);
+    this.c = null; // the classes it added (made on the first that is)
     this.g = 0;
     this.v = undefined;
   }
   set(v) {
     if (v === this.v && typeof v !== 'object') return;
     this.v = v;
+    if (!v && this.c === null) return;
     const cl = this.e.classList;
-    const cur = this.c;
+    const cur = (this.c ||= Object.create(null));
     const gen = ++this.g;
     if (v) {
       if (typeof v === 'string') markClasses(cur, v, gen, cl);
@@ -1329,11 +1478,29 @@ const startEl = (el) => {
   if (SERVER) return O_HOOKS ? loadEl(el) : mountEl(el);
   let a = el;
   while ((a = a.parentNode || a.host) && !(a instanceof Base));
-  const go = () => (O_HOOKS ? loadEl(el) : mountEl(el));
   if (a && !(F_RESUME && a.__lazy) && !(a.__f & HAS_LOADED) && a.__f & CONNECTED_ONCE) {
-    (a._w ||= []).push(() => queueMicrotask(go));
+    (a._w ||= []).push(() => soon(el));
     (a._c ||= []).push(el.__onReady);
-  } else queueMicrotask(go);
+  } else soon(el);
+};
+// Elements to load, in the order they connected: one microtask loads all that connected before it runs (not one each).
+let starts = null;
+const soon = (el) => {
+  if (starts !== null) return void starts.push(el);
+  starts = [el];
+  queueMicrotask(loadStarts);
+};
+const loadStarts = () => {
+  const q = starts;
+  starts = null;
+  for (const el of q) {
+    try {
+      O_HOOKS ? loadEl(el) : mountEl(el);
+    } catch (e) {
+      // Reported as uncaught, as when each element loaded in its own microtask; the rest still load.
+      (globalThis.reportError || err)(e);
+    }
+  }
 };
 
 const loadEl = (el) => {
@@ -1551,8 +1718,10 @@ export class Base extends (F_LIGHT ? Light : HTMLElement) {
           if (this.__eq) this.__eq.hold = false;
         }
       }
-      if (wait) H.park(this, id);
-      else startEl(this);
+      if (wait) {
+        H.park(this, id);
+        warm();
+      } else startEl(this);
     } else {
       if (F_SIGNALS && this.__sb) for (const p of this.__sb) if (!p.$u) p.$u = follow(p);
       if (O_HOOKS) this.__connected?.();

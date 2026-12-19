@@ -589,6 +589,41 @@ fn emit_method(
         out.push(' ');
     }
 
+    // State by reference (state-refs.js): a member shown as the leaf's first text hole, whose claim is fixed (no text before
+    // it can skip one), goes into the state as that claim when it holds a plain string (`__sp.R`), under `#`.
+    let tx: Option<(&MemberInfo, usize)> = if is_parent {
+        None
+    } else {
+        pieces
+            .iter()
+            .find_map(|p| if let Piece::Text(e) = p { Some(e.trim()) } else { None })
+            .and_then(|e| members.iter().find(|m| m.var == e))
+            .filter(|m| !(m.is_prop && m.prop_type == PropType::Number))
+            .map(|m| (m, claims_after_static))
+    };
+    // Numbers by reference: a number prop a text hole shows (`{this.price.toFixed(2)}`) goes as `~claim` when the text the page
+    // shows reads back as it (`Number(text) === value`), which the renderer checks as it writes the page (`__sp.N`).
+    let mut txn: Vec<(&MemberInfo, usize)> = Vec::new();
+    if !is_parent {
+        let mut k = 0usize;
+        for p in pieces {
+            if let Piece::Text(e) = p {
+                let e = e.trim();
+                let m = members.iter().find(|m| {
+                    m.is_prop
+                        && m.prop_type == PropType::Number
+                        && e.strip_prefix(m.var.as_str()).is_some_and(|r| r.is_empty() || r.starts_with('.'))
+                });
+                if let Some(m) = m {
+                    if !txn.iter().any(|(x, _)| std::ptr::eq(*x, m)) {
+                        txn.push((m, claims_after_static + k));
+                    }
+                }
+                k += 1;
+            }
+        }
+    }
+
     if !is_parent {
         // LEAF PATH: try ultra-fast fused path when eligible; split cold path into `static __ssrSlow`
         // so `static __ssr` stays compact enough for V8 TurboFan to inline into parent `.map()` loops.
@@ -603,6 +638,8 @@ fn emit_method(
                 pieces,
                 events,
                 claims_after_static,
+                tx,
+                &txn,
             )
         {
             let m_params: Vec<String> = members.iter().map(|m| m.var.clone()).collect();
@@ -624,6 +661,8 @@ fn emit_method(
                 pieces,
                 events,
                 claims_after_static,
+                tx,
+                &txn,
             );
         } else {
             emit_leaf_body(
@@ -636,6 +675,8 @@ fn emit_method(
                 pieces,
                 events,
                 claims_after_static,
+                tx,
+                &txn,
             );
         }
     } else {
@@ -654,6 +695,16 @@ fn emit_method(
     }
 
     out.push_str("} ");
+    let mut tx_entries: Vec<String> = Vec::new();
+    if let Some((m, claim)) = tx {
+        tx_entries.push(format!("{}: {claim}", json(&m.name)));
+    }
+    for (m, claim) in &txn {
+        tx_entries.push(format!("{}: {}", json(&m.name), -(*claim as i64) - 1));
+    }
+    if !tx_entries.is_empty() {
+        out.push_str(&format!(" static __tx = {{ {} }}; ", tx_entries.join(", ")));
+    }
     out
 }
 
@@ -698,6 +749,8 @@ fn emit_host_bookkeeping(
     has_style: bool,
     members: &[MemberInfo],
     events: &[(&'static str, bool, usize)],
+    tx: Option<(&MemberInfo, usize)>,
+    txn: &[(&MemberInfo, usize)],
 ) {
     let tag_q = json(tag);
     out.push_str("const __id = ++__sp.next; ");
@@ -736,7 +789,7 @@ fn emit_host_bookkeeping(
         }
         out.push_str("if (__sp.bare) { if (__sp.buf !== null) __sp.buf += \",0\"; else __sp.state.push(\"0\"); } ");
     } else {
-        out.push_str("let __st = \"\", __np = false; ");
+        out.push_str("let __st = \"\", __np = false, __rf = \"\"; ");
         for (idx, m) in members.iter().enumerate() {
             let v = &m.var;
             let def = m.default.js_expr();
@@ -748,6 +801,15 @@ fn emit_host_bookkeeping(
                 format!("!__np && {v} !== {def}")
             };
             out.push_str(&format!("if ({cond}) {{ "));
+            let num = txn.iter().find(|(t, _)| std::ptr::eq(*t, m)).map(|(_, c)| *c);
+            let str_ref = tx.is_some_and(|(t, _)| std::ptr::eq(t, m));
+            let by_ref = str_ref || num.is_some();
+            if let Some(c) = num {
+                let r = json(&format!("{}:{}", json(&m.name), -(c as i64) - 1));
+                out.push_str(&format!("if (__sp.M(__in, {c}, {v})) __rf += (__rf ? \",\" : \"\") + {r}; else {{ "));
+            } else if let Some((_, claim)) = tx.filter(|_| str_ref) {
+                out.push_str(&format!("if (__sp.R({v})) __rf += (__rf ? \",\" : \"\") + {}; else {{ ", json(&format!("{}:{claim}", json(&m.name)))));
+            }
             match m.prop_type {
                 PropType::String => {
                     out.push_str(&format!(
@@ -775,7 +837,13 @@ fn emit_host_bookkeeping(
                     "if (__j === null) __np = true; else __st += (__st ? {key_next} : {key_first}) + __j; "
                 ));
             }
+            if by_ref {
+                out.push_str("} ");
+            }
             out.push_str("} ");
+        }
+        if tx.is_some() || !txn.is_empty() {
+            out.push_str("if (__rf) __st += (__st ? \",\\\"#\\\":{\" : \"\\\"#\\\":{\") + __rf + \"}\"; ");
         }
         out.push_str("if (__np) { __now = true; __sp.stateless++; } ");
         out.push_str(&format!("if (__now) __sp.eager.add({tag_q}); "));
@@ -836,6 +904,8 @@ fn emit_leaf_fast_path(
     pieces: &[Piece],
     events: &[(&'static str, bool, usize)],
     claims_after_static: usize,
+    tx: Option<(&MemberInfo, usize)>,
+    txn: &[(&MemberInfo, usize)],
 ) -> bool {
     if events.iter().any(|(_, del, _)| !*del) {
         return false;
@@ -901,6 +971,7 @@ fn emit_leaf_fast_path(
         ));
     }
 
+    let rb_start = out.len();
     out.push_str("if (__sp.resume) { ");
     for &(et, _, _) in events {
         let et_q = json(et);
@@ -908,6 +979,32 @@ fn emit_leaf_fast_path(
             "if (__sp.lastType !== {et_q}) {{ __sp.types.add({et_q}); __sp.lastType = {et_q}; __sp.lastNow = false; }} "
         ));
     }
+    let tx_prop = tx.filter(|(t, _)| props.iter().any(|p| std::ptr::eq(*p, *t)));
+    if tx_prop.is_some() || !txn.is_empty() {
+        // A member by reference (state-refs.js): the entry as `many` writes it, that member as its claim under `#`.
+        out.push_str("let __st = \"\", __rf = \"\"; ");
+        for p in &props {
+            let dp = p.default.js_expr();
+            let vp = fast_json_expr(p);
+            let kf = json(&format!("\"{}\":", p.name));
+            let kn = json(&format!(",\"{}\":", p.name));
+            let num = txn.iter().find(|(m, _)| std::ptr::eq(*m, *p)).map(|(_, c)| *c);
+            if let Some((_, claim)) = tx_prop.filter(|(tm, _)| std::ptr::eq(*p, *tm)) {
+                let r = json(&format!("{}:{claim}", json(&p.name)));
+                out.push_str(&format!("if ({} !== {dp}) {{ if (__sp.R({})) __rf += (__rf ? \",\" : \"\") + {r}; else __st += (__st ? {kn} : {kf}) + {vp}; }} ", p.var, p.var));
+            } else if let Some(c) = num {
+                let r = json(&format!("{}:{}", json(&p.name), -(c as i64) - 1));
+                out.push_str(&format!("if ({} !== {dp}) {{ if (__sp.N(__h, {c}, {})) __rf += (__rf ? \",\" : \"\") + {r}; else __st += (__st ? {kn} : {kf}) + {vp}; }} ", p.var, p.var));
+            } else {
+                out.push_str(&format!("if ({} !== {dp}) __st += (__st ? {kn} : {kf}) + {vp}; ", p.var));
+            }
+        }
+        out.push_str(
+            "if (__rf) __st += (__st ? \",\\\"#\\\":{\" : \"\\\"#\\\":{\") + __rf + \"}\"; \
+             if (__sp.bare) __sp.buf += __st ? \",{\" + __st + \"}\" : \",0\"; \
+             else if (__st) __sp.buf += ',\"' + __id + '\":{' + __st + \"}\"; "
+        );
+    } else {
     match props.as_slice() {
         [] => {
             out.push_str("if (__sp.bare) __sp.buf += \",0\"; ");
@@ -963,7 +1060,10 @@ fn emit_leaf_fast_path(
             );
         }
     }
+    }
     out.push_str("} ");
+    // With numbers by reference the state is written after the markup, which it is checked against.
+    let resume_block = if txn.is_empty() { None } else { Some(out.split_off(rb_start)) };
 
     // Fuse host open tag + leading static HTML + first claim into compact prefix, and constant-fold
     // `@State` literal defaults right into the static HTML strings!
@@ -1025,10 +1125,10 @@ fn emit_leaf_fast_path(
         "(__sp.bare ? (__rn === \"\" ? {bare_no_rn} : {bare_head} + __rn + {bare_tail}) : (__rn === \"\" ? {id_no_rn} + __id + {id_tail} : {bare_head} + __rn + ' s-rs=\"' + __id + {id_tail}))"
     );
 
-    if rest_parts.is_empty() {
-        out.push_str(&format!("return {prefix_expr}; }} "));
-    } else {
-        out.push_str(&format!("return {prefix_expr} + {}; }} ", rest_parts.join(" + ")));
+    let html_expr = if rest_parts.is_empty() { prefix_expr } else { format!("{prefix_expr} + {}", rest_parts.join(" + ")) };
+    match resume_block {
+        Some(rb) => out.push_str(&format!("const __h = {html_expr}; {rb}return __h; }} ")),
+        None => out.push_str(&format!("return {html_expr}; }} ")),
     }
     true
 }
@@ -1044,6 +1144,8 @@ fn emit_leaf_body(
     pieces: &[Piece],
     events: &[(&'static str, bool, usize)],
     claims_after_static: usize,
+    tx: Option<(&MemberInfo, usize)>,
+    txn: &[(&MemberInfo, usize)],
 ) {
     // Evaluate all dynamic text and attribute expressions once, in document order.
     let mut text_vars: Vec<(usize, String)> = Vec::new();
@@ -1124,8 +1226,11 @@ fn emit_leaf_body(
         out.push_str(&format!("const __fast = {fast_cond}; "));
         out.push_str(&format!("if (!__fast && ({bail_cond})) return null; "));
 
-        // Now safe to mutate `__sp` (no bail possible after this point!).
-        emit_host_bookkeeping(out, class_name, tag, has_style, members, events);
+        // Now safe to mutate `__sp` (no bail possible after this point!). With numbers by reference the state is written
+        // after the markup, which it is checked against.
+        if txn.is_empty() {
+            emit_host_bookkeeping(out, class_name, tag, has_style, members, events, tx, &[]);
+        }
 
         // Build inner HTML string.
         let mut fast_parts: Vec<String> = Vec::new();
@@ -1174,9 +1279,12 @@ fn emit_leaf_body(
             }
         }
         out.push_str("__in += \"<!--^0-->\"; } ");
+        if !txn.is_empty() {
+            emit_host_bookkeeping(out, class_name, tag, has_style, members, events, tx, txn);
+        }
     } else {
         // Static-only or attr-only leaf (no text parts).
-        emit_host_bookkeeping(out, class_name, tag, has_style, members, events);
+        emit_host_bookkeeping(out, class_name, tag, has_style, members, events, tx, &[]);
         let mut parts: Vec<String> = Vec::new();
         for (pi, piece) in pieces.iter().enumerate() {
             match piece {
@@ -1205,7 +1313,7 @@ fn emit_parent_body(
     events: &[(&'static str, bool, usize)],
     claims_after_static: usize,
 ) {
-    emit_host_bookkeeping(out, class_name, tag, has_style, members, events);
+    emit_host_bookkeeping(out, class_name, tag, has_style, members, events, None, &[]);
 
     out.push_str(&format!("let __seq = {claims_after_static}, __in = \"\"; "));
     for (pi, piece) in pieces.iter().enumerate() {

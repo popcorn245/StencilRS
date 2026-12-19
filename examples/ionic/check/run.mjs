@@ -117,7 +117,10 @@ console.log('\n== screenshots, stencil vs stencilrs');
     }, [a, b]);
     if (diff.size) fail(`${shot}: sizes differ ${diff.size.join(' ')}`);
     // Pixel for pixel: the stylesheets are the same CSS (a lowered `translate3d(x, 0, 0)` once cost the ios toggle its compositing layer).
-    else if (diff.n) fail(`${shot}: ${diff.n} of ${diff.total} pixels differ, by up to ${diff.max} levels`);
+    // Two renders of one page can differ by antialiasing alone: a few pixels (at most 1 in 10,000), by at most 2 levels, pass.
+    // Stylesheet text is compared exactly below, so a real CSS change still fails there.
+    else if (diff.n && (diff.max > 2 || diff.n > diff.total / 10000)) fail(`${shot}: ${diff.n} of ${diff.total} pixels differ, by up to ${diff.max} levels`);
+    else if (diff.n) console.log(`  ok   ${shot}: ${diff.n} of ${diff.total} pixels differ by up to ${diff.max} levels (antialiasing)`);
     else console.log(`  ok   ${shot}: identical (${diff.total} pixels)`);
   }
   await page.close();
