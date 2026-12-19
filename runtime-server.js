@@ -232,11 +232,11 @@ async function createDomRenderer(load, { url = 'http://localhost/', settleRounds
  * render of the default renderer does.
  */
 async function createHybrid(load, options) {
-  const { url, resumable = true, lazyDefine, compactIds = 'auto', hydrateChunk, onFallback = null } = options;
+  const { url, resumable = true, lazyDefine, compactIds = 'auto', hydrateChunk, singlePass, onFallback = null } = options;
   const { createStringRenderer } = await import('./runtime-string.js');
   let strRender;
   try {
-    strRender = await createStringRenderer(() => load({ renderer: 'string' }), { resumable, lazyDefine, compactIds, hydrateChunk, url });
+    strRender = await createStringRenderer(() => load({ renderer: 'string' }), { resumable, lazyDefine, compactIds, hydrateChunk, singlePass, url });
   } catch (e) {
     if (e?.code === 'ERR_MODULE_NOT_FOUND' || e?.code === 'ERR_PACKAGE_PATH_NOT_EXPORTED') e.message += `\n[stencilrs] renderer: 'string' needs the server bundle built for it: set stringRenderer: true in stencilrs() and run the SSR build again (docs/runtime.md).`;
     throw e;
@@ -288,15 +288,17 @@ function stateEntry(host, document) {
   const tag = host.localName;
   if (!fresh.has(tag)) fresh.set(tag, document.createElement(tag));
   const def = fresh.get(tag);
+  const { names, slotList } = host.constructor.__meta;
   const s = {};
   let any = false;
-  for (const name of Object.keys(host.constructor.__meta.members)) {
-    const v = host.__v.get(name);
-    const d = def.__v.get(name);
+  for (let i = 0; i < names.length; i++) {
+    const x = slotList[i];
+    const v = host.__v[x];
+    const d = def.__v[x];
     if (v === d || (v === undefined && d === undefined)) continue;
     if (!plain(v)) return null;
     if (JSON.stringify(v) === JSON.stringify(d)) continue;
-    s[name] = v;
+    s[names[i]] = v;
     any = true;
   }
   return any ? s : undefined;

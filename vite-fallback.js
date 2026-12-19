@@ -19,6 +19,7 @@ const VIRTUAL_GLOBAL_IMPORTS = ['stencil-hydrate', 'stencil-component-globals', 
 const VIRTUAL_GLOBAL_ID_RE = new RegExp(`^(${VIRTUAL_GLOBAL_IMPORTS.join('|')})$`);
 const VIRTUAL_GLOBAL_IMPORT_RE = new RegExp(`\\b(?:${VIRTUAL_GLOBAL_IMPORTS.join('|')})\\b`);
 export const STYLE_FILE_RE = /\.(css|scss|sass|less|styl|stylus|pcss)$/;
+const SKIP_DIRS = new Set(['node_modules', 'dist', 'www', 'loader', 'hydrate', 'coverage', '.vite']);
 
 /**
  * @stencil/unplugin's Vite alias for the virtual global stylesheets: Vite doesn't consult plugins
@@ -54,7 +55,7 @@ export function scanStyleFiles(root) {
       return;
     }
     for (const entry of entries) {
-      if (entry.name === 'node_modules' || entry.name.startsWith('.')) continue;
+      if (SKIP_DIRS.has(entry.name) || entry.name.startsWith('.')) continue;
       const abs = join(dir, entry.name);
       if (entry.isDirectory()) walk(abs);
       else if (entry.isFile() && STYLE_FILE_RE.test(abs)) found.set(abs.replaceAll('\\', '/'), mentionsVirtualGlobalImport(abs));
@@ -79,7 +80,7 @@ export async function scanStyleFilesAsync(root) {
     }
     await Promise.all(
       entries.map(async (entry) => {
-        if (entry.name === 'node_modules' || entry.name.startsWith('.')) return;
+        if (SKIP_DIRS.has(entry.name) || entry.name.startsWith('.')) return;
         const abs = join(dir, entry.name);
         if (entry.isDirectory()) return walk(abs);
         if (!entry.isFile() || !STYLE_FILE_RE.test(abs)) return;
@@ -152,8 +153,8 @@ export function createFallback(stencilOptions, skip) {
       });
       await loading;
     },
-    /** Call a hook of @stencil/unplugin, if it is loaded. Resolves to its first non-null result. */
-    async call(name, ctx, ...args) {
+    /** Call a hook of @stencil/unplugin, if it is loaded. Returns null synchronously when not loaded, else resolves to its first non-null result. */
+    call(name, ctx, ...args) {
       if (!ready) return null;
       return callAll(name, ctx, args);
     },

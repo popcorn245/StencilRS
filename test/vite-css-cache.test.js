@@ -29,11 +29,14 @@ const makeProject = (name) => {
 const script = join(base, 'run.mjs');
 writeFileSync(
   script,
-  `import { registerHooks } from 'node:module';
+  `import * as nodeModule from 'node:module';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 const seen = new Set();
-registerHooks({ load(url, ctx, next) { const m = /node_modules\\/(sass|sass-embedded|lightningcss|browserslist)\\//.exec(url); if (m) seen.add(m[1]); return next(url, ctx); } });
+const pkgOf = /node_modules\\/(sass|sass-embedded|lightningcss|browserslist)\\//;
+const note = (id) => { const m = pkgOf.exec(id); if (m) seen.add(m[1]); };
+// Node: a load hook sees every module. Bun has no registerHooks: the packages are CommonJS, so require.cache lists them.
+if (nodeModule.registerHooks) nodeModule.registerHooks({ load(url, ctx, next) { note(url); return next(url, ctx); } });
 const { createCssPipeline } = await import(pathToFileURL(process.argv[2]).href);
 const dir = process.cwd();
 const load = createCssPipeline();
@@ -46,6 +49,7 @@ for (const [stem, ext, enc] of [['a', 'scss', 'scoped'], ['b', 'css', 'shadow']]
 }
 await load.dispose();
 await new Promise((r) => setTimeout(r, 50));
+if (!nodeModule.registerHooks) for (const id of Object.keys(nodeModule.createRequire(import.meta.url).cache)) note(id.replaceAll('\\\\', '/'));
 console.log(JSON.stringify({ seen: [...seen].sort(), out }));
 `,
 );

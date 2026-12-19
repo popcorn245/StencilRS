@@ -47,6 +47,9 @@ export function runtimeFeatureDefines(features) {
 }
 
 const FEAT_RE = /__RS_FEAT_([A-Z]+)__/g;
+/** Internal fine-grained runtime capabilities scanned from the build's modules (not public `runtimeFeatures` keys). */
+export const RUNTIME_OPTS = ['scoped', 'attr', 'event', 'cls', 'style', 'ref', 'text', 'svg', 'host', 'mode', 'reflect', 'listen', 'watch', 'hooks', 'extend'];
+const OPT_RE = /__RS_OPT_([A-Z]+)__/g;
 /** `lazyHydration` (Vite plugin option) as the runtime's constant: not a feature (nothing is left out), a choice of how the hydration code is loaded. Off unless set. */
 const LAZY_HYDRATION_RE = /__RS_LAZY_HYDRATION__/g;
 const HYDRATE_IMPORT_RE = /^import \* as H from '\.\/runtime-hydrate\.js';[^\n]*/m;
@@ -54,30 +57,138 @@ const HYDRATE_IMPORT_RE = /^import \* as H from '\.\/runtime-hydrate\.js';[^\n]*
 /**
  * The runtime's `__RS_FEAT_<NAME>__` constants in `code` written as `true` / `false`, each padded with spaces to the length of the name, so
  * that no position moves (the chunk's source map stays valid). The bundler's minifier then folds the `typeof` checks around them.
- * `lazyHydration` does the same to `__RS_LAZY_HYDRATION__` (`false` when not given). Returns the code unchanged (the same string) when it has none.
+ * `lazyHydration` does the same to `__RS_LAZY_HYDRATION__` (`false` when not given). `opts` (internal build scan) does the same to
+ * `__RS_OPT_<NAME>__` (all `true` when omitted). Returns the code unchanged (the same string) when it has none.
  */
-export function applyRuntimeFeatures(code, features, { lazyHydration = false } = {}) {
-  if (!code.includes('__RS_FEAT_')) return code;
+export function applyRuntimeFeatures(code, features, { lazyHydration = false, opts = null } = {}) {
+  if (!code.includes('__RS_FEAT_') && !code.includes('__RS_OPT_')) return code;
   const padded = (whole, lit) => lit + ' '.repeat(Math.max(0, whole.length - lit.length));
   return code
     .replace(FEAT_RE, (whole, name) => {
       const key = name.toLowerCase();
       return RUNTIME_FEATURES.includes(key) ? padded(whole, String(features[key] ?? true)) : whole;
     })
+    .replace(OPT_RE, (whole, name) => {
+      const key = name.toLowerCase();
+      return RUNTIME_OPTS.includes(key) ? padded(whole, String(opts ? !!opts[key] : true)) : whole;
+    })
     .replace(LAZY_HYDRATION_RE, (whole) => padded(whole, String(!!lazyHydration)))
     // A static import would keep the module in this chunk, so a build with `lazyHydration` takes it out (the runtime then loads it with `import()`).
     .replace(HYDRATE_IMPORT_RE, (whole) => (lazyHydration ? padded(whole, 'let H = null; const hydrateLoaded = (m) => (H = m);') : whole));
 }
 
-/** The text of a call's argument list, from the `(` after `at`: up to its matching `)` (strings are not told apart: a stray `)` in one only makes the text shorter). */
+/** The text of a call's argument list, from the `(` after `at`: up to its matching `)` (respecting quoted strings). */
 const callArgs = (code, at) => {
   const open = code.indexOf('(', at);
-  let depth = 0;
+  let depth = 0, q = '';
   for (let i = open; i < code.length; i++) {
-    if (code[i] === '(') depth++;
-    else if (code[i] === ')' && --depth === 0) return code.slice(open, i + 1);
+    const ch = code[i];
+    if (q) {
+      if (ch === '\\') i++;
+      else if (ch === q) q = '';
+    } else if (ch === '"' || ch === "'" || ch === '`') q = ch;
+    else if (ch === '(') depth++;
+    else if (ch === ')' && --depth === 0) return code.slice(open, i + 1);
   }
   return code.slice(open);
+};
+
+/** Splits `(a, b, c, d)` into top-level argument strings (respecting quotes and brackets). */
+const splitTopArgs = (args) => {
+  const out = [];
+  let depth = 0, q = '', start = 1;
+  for (let i = 1; i < args.length - 1; i++) {
+    const ch = args[i];
+    if (q) {
+      if (ch === '\\') i++;
+      else if (ch === q) q = '';
+    } else if (ch === '"' || ch === "'" || ch === '`') q = ch;
+    else if (ch === '(' || ch === '[' || ch === '{') depth++;
+    else if (ch === ')' || ch === ']' || ch === '}') depth--;
+    else if (ch === ',' && depth === 0) {
+      out.push(args.slice(start, i).trim());
+      start = i + 1;
+    }
+  }
+  if (start < args.length - 1) out.push(args.slice(start, args.length - 1).trim());
+  return out;
+};
+
+const allOptsTrue = () => Object.fromEntries(RUNTIME_OPTS.map((k) => [k, true]));
+const allOptsFalse = () => Object.fromEntries(RUNTIME_OPTS.map((k) => [k, false]));
+const PART_KEYS = { 1: 'attr', 2: 'event', 3: 'cls', 4: 'style', 5: 'ref', 8: 'text' };
+const HOOKS_RE = /\b(?:connectedCallback|disconnectedCallback|component(?:Will|Did)(?:Load|Render|Update)|createEvent)\b/;
+
+/** Fine-grained runtime capabilities used by a compiled component/TSX module. */
+const compiledOpts = ({ components = [], code = '', baseClasses = [] }) => {
+  const o = allOptsFalse();
+  const names = importedNames(code);
+  const setAllParts = () => { o.attr = o.event = o.cls = o.style = o.ref = o.text = true; };
+  for (let at = code.indexOf('template('); at >= 0; at = code.indexOf('template(', at + 1)) {
+    const [html = '', parts = '', svg = '', host = ''] = splitTopArgs(callArgs(code, at));
+    if (/<svg\b/i.test(html) || (svg && svg !== 'false')) o.svg = true;
+    if (parts) {
+      if (parts[0] === '[') {
+        for (const m of parts.matchAll(/\[\s*\d+\s*,\s*(\d+)\s*[,\]]/g)) {
+          const t = +m[1];
+          if (t === 6) { setAllParts(); o.svg = true; }
+          else if (PART_KEYS[t]) o[PART_KEYS[t]] = true;
+        }
+      } else setAllParts();
+    }
+    if (host && host !== 'null' && host !== 'undefined') {
+      o.host = true;
+      if (host[0] === '[') {
+        for (const m of host.matchAll(/\[\s*(\d+)\s*[,\]]/g)) {
+          const t = +m[1];
+          if (t === 6) { setAllParts(); o.svg = true; }
+          else if (PART_KEYS[t]) o[PART_KEYS[t]] = true;
+        }
+      } else setAllParts();
+    }
+  }
+  if (components.some((c) => c.encapsulation === 'scoped')) o.scoped = true;
+  if (names.has('setMode') || names.has('getMode') || /\bstyle\s*:\s*\{/.test(code)) o.mode = true;
+  if (components.some((c) => c.properties?.some((p) => p.reflect) || c.serializers?.length || c.deserializers?.length) || /\b(?:serializers|deserializers)\s*:/.test(code)) o.reflect = true;
+  // Base classes (`components: []`) can also carry reflected members in any `members: { ... }` block.
+  if (!o.reflect && !components.length) {
+    for (const m of code.matchAll(/\bmembers\s*:\s*\{([^}]*)\}/g)) {
+      for (const num of m[1].matchAll(/:\s*(?:\[\s*)?(\d+)/g)) if (+num[1] & 32) o.reflect = true;
+    }
+  }
+  if (components.some((c) => c.listeners?.length) || /\blisteners\s*:/.test(code)) o.listen = true;
+  if (components.some((c) => c.watchers?.length) || /\bwatchers\s*:/.test(code)) o.watch = true;
+  if (HOOKS_RE.test(code) || components.some((c) => c.events?.length)) o.hooks = true;
+  // A decorator stencilrs does not know (`__rs_decorate`) gets the prototype before `define()` does, and may put a lifecycle
+  // callback on it (`track(proto)` of the signals module adds `connectedCallback`): the scan cannot see that, so hooks stay.
+  if (code.includes('__rs_decorate(')) o.hooks = true;
+  if (baseClasses.length > 0 || names.has('Mixin') || /\bextends\s+(?!__rs_Base\b|Base\b)[A-Za-z_$]/.test(code)) o.extend = true;
+  return o;
+};
+
+/** Fine-grained runtime capabilities for a module stencilrs did not compile. */
+const otherOpts = (code) => {
+  const hasStencil = code.includes('@stencil/core') || code.includes('@popcorn245/stencilrs');
+  if (!hasStencil) {
+    // Plain mixin factories (`export const M = (B) => class extends B { componentWillLoad() {} }`) don't import `@stencil/core`.
+    if (HOOKS_RE.test(code)) {
+      const o = allOptsFalse();
+      o.hooks = true;
+      return o;
+    }
+    return null;
+  }
+  const names = importedNames(code);
+  if ([...names].some((n) => CLASS_NAMES.has(n)) || code.includes('template(')) return allOptsTrue();
+  const o = allOptsFalse();
+  let any = false;
+  if (names.has('setMode') || names.has('getMode')) (o.mode = true), (any = true);
+  if (names.has('createEvent') || HOOKS_RE.test(code)) (o.hooks = true), (any = true);
+  if ([...names].some((n) => VNODE_NAMES.has(n))) {
+    o.attr = o.event = o.cls = o.style = o.ref = o.svg = true;
+    any = true;
+  }
+  return any ? o : null;
 };
 
 const SIGNALS_RE = /\b(?:from\s*|import\s*\(?\s*|require\s*\(\s*)['"](?:@stencil\/core\/signals|@popcorn245\/stencilrs\/signals)['"]/;
@@ -87,6 +198,7 @@ const VNODE_NAMES = new Set(['h', 'Fragment', 'FunctionalComponent', 'VNode', 'f
 const CLASS_NAMES = new Set(['Base', 'define', 'Mixin']);
 // A template's part list: `[node, 6]` is a spread, `[node, 7, name]` a `<slot>` outside shadow DOM (runtime.js `makePart`).
 const SPREAD_PART_RE = /\[\s*\d+\s*,\s*6\s*[,\]]/;
+const HOST_SPREAD_RE = /\[\s*6\s*[,\]]/;
 const SLOT_PART_RE = /\[\s*\d+\s*,\s*7\s*[,\]]/;
 
 const importedNames = (code) => {
@@ -116,7 +228,8 @@ export function compiledUses({ components = [], code = '', source = '' }) {
   let slot = false;
   for (let at = code.indexOf('template('); at >= 0; at = code.indexOf('template(', at + 1)) {
     const args = callArgs(code, at);
-    spread ||= SPREAD_PART_RE.test(args);
+    const [, , , host = ''] = splitTopArgs(args);
+    spread ||= SPREAD_PART_RE.test(args) || (!!host && HOST_SPREAD_RE.test(host));
     slot ||= SLOT_PART_RE.test(args);
   }
   return {
@@ -145,15 +258,18 @@ export function otherUses(code) {
  */
 export class FeatureScan {
   #files = new Map();
+  #opts = new Map();
 
   /** Forget everything (a build that starts again from nothing). */
   clear() {
     this.#files.clear();
+    this.#opts.clear();
   }
 
   /** A module compiled to a component module (or a base class: `components` empty): see `compiledUses`. */
   compiled(file, result) {
     this.#files.set(file, compiledUses(result));
+    this.#opts.set(file, compiledOpts(result));
   }
 
   /** A module that was not compiled: see `otherUses`. */
@@ -161,6 +277,24 @@ export class FeatureScan {
     const uses = otherUses(code);
     if (uses.light || uses.vnode || uses.signals) this.#files.set(file, uses);
     else this.#files.delete(file);
+    const o = otherOpts(code);
+    if (o) this.#opts.set(file, o);
+    else this.#opts.delete(file);
+  }
+
+  /** Fine-grained internal runtime capabilities for `moduleIds`, expanded for `vnode` / `light` / `signals` when needed. */
+  opts(moduleIds, { vnode = false, light = true, signals = false } = {}) {
+    const inBundle = moduleIds ? new Set([...moduleIds].map((id) => id.split('?')[0].replaceAll('\\', '/'))) : null;
+    const used = allOptsFalse();
+    for (const [file, o] of this.#opts) {
+      if (inBundle && !inBundle.has(file)) continue;
+      for (const k of RUNTIME_OPTS) if (o[k]) used[k] = true;
+    }
+    if (vnode) used.attr = used.event = used.cls = used.style = used.ref = used.svg = true;
+    // The signals module (not scanned: it is the package's own) patches `connectedCallback` / `disconnectedCallback` onto prototypes (`track`).
+    if (used.extend || signals) used.hooks = true;
+    if (!light) used.scoped = false;
+    return used;
   }
 
   /** `{ light, vnode, signals }` for the files in `moduleIds` (the bundle's modules; `undefined`: every file seen), the components found, and which files use each feature. */

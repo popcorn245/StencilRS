@@ -21,11 +21,13 @@
   "type": "module",
   "main": "index.js",
   "engines": {
-    "node": ">=22.12"
+    "node": ">=22.12",
+    "bun": ">=1.5.0"
   },
   "scripts": {
     "build:native": "napi build --platform --release --package stencilrs_napi --manifest-path crates/stencilrs_napi/Cargo.toml --output-dir . --no-js --dts target/napi.d.ts",
     "test": "cargo test && node --test \"test/**/*.test.js\"",
+    "test:bun": "bash scripts/test-bun.sh",
     "parity:snapshot": "npm --prefix parity run snapshot",
     "parity": "npm --prefix parity run compare",
     "parity:sourcemaps": "npm --prefix parity run sourcemaps",

@@ -38,13 +38,19 @@ pub struct Found {
 }
 
 /// Every ancestor of `class` (in `module`), read with `resolver` in build-accurate mode.
-pub fn ancestors(class: &Class, module: Module, resolver: Option<&Resolver>) -> Found {
+pub fn ancestors(
+    class: &Class,
+    module: Module,
+    resolver: Option<&Resolver>,
+    full_metadata: bool,
+) -> Found {
     let mut walk = Walk {
         found: Found::default(),
         visited: Vec::new(),
         seen: Vec::new(),
         root: class.span,
         resolver,
+        full_metadata,
     };
     walk.ancestors_of(class, module);
     walk.found
@@ -69,6 +75,7 @@ struct Walk<'r> {
     seen: Vec<(String, u32)>,
     root: Span,
     resolver: Option<&'r Resolver>,
+    full_metadata: bool,
 }
 
 impl Walk<'_> {
@@ -106,6 +113,7 @@ impl Walk<'_> {
             module.source,
             module.file,
             self.resolver,
+            self.full_metadata,
         ));
         if keep_looking {
             self.ancestors_of(class, module);

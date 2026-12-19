@@ -3,20 +3,22 @@
 //! summary of its exports: type flags for prop classification, and value types / literal
 //! defaults for initializers.
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use oxc::allocator::Allocator;
 use oxc::ast::ast::{
-    Declaration, Expression, ObjectPropertyKind, Program, Statement, TSType, TSTypeName,
+    Declaration, Expression, ObjectPropertyKind, Program, PropertyKey, Statement,
+    TSEnumDeclaration, TSLiteral, TSSignature, TSType, TSTypeName, TSTypeOperatorOperator,
+    TSTypeQueryExprName, TSTypeReference,
 };
 use oxc::parser::Parser;
 use oxc::span::{GetSpan, SourceType};
 
-use crate::cache::{self, Dep};
+use crate::cache::{self, Dep, ShallowModule};
 use crate::complex_type::{ExportedType, TypeEnv};
 use crate::consts::{Lit, literal, name_literal, static_member_literals};
 use crate::default_value::initializer_text;
@@ -91,10 +93,118 @@ struct Frame {
     complete: bool,
 }
 
+/// Result of a targeted single-export type lookup (`Resolver::exported_type`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExportedTypeLookup {
+    /// The module resolved and exports this type: `(flags_as_prop_type, keyof_as_prop_type)`.
+    Found(PropType, PropType),
+    /// The module resolved (so the import is not unresolved), but does not export this type.
+    NotExported,
+    /// The specifier is non-relative or its target file does not exist.
+    Unresolved,
+}
+
+#[derive(Clone, Copy, Default, Debug)]
+struct LocalFlags {
+    any: bool,
+    string: bool,
+    number: bool,
+    boolean: bool,
+}
+
+impl LocalFlags {
+    const ANY: LocalFlags = LocalFlags {
+        any: true,
+        string: false,
+        number: false,
+        boolean: false,
+    };
+    const STRING: LocalFlags = LocalFlags {
+        any: false,
+        string: true,
+        number: false,
+        boolean: false,
+    };
+    const NUMBER: LocalFlags = LocalFlags {
+        any: false,
+        string: false,
+        number: true,
+        boolean: false,
+    };
+    const BOOLEAN: LocalFlags = LocalFlags {
+        any: false,
+        string: false,
+        number: false,
+        boolean: true,
+    };
+    const NONE: LocalFlags = LocalFlags {
+        any: false,
+        string: false,
+        number: false,
+        boolean: false,
+    };
+
+    fn merge(&mut self, other: LocalFlags) {
+        self.any |= other.any;
+        self.string |= other.string;
+        self.number |= other.number;
+        self.boolean |= other.boolean;
+    }
+
+    fn into_prop_type(self) -> PropType {
+        if self.any {
+            return PropType::Any;
+        }
+        match (self.string, self.number, self.boolean) {
+            (true, false, false) => PropType::String,
+            (false, true, false) => PropType::Number,
+            (false, false, true) => PropType::Boolean,
+            (false, false, false) => PropType::Unknown,
+            _ => PropType::Any,
+        }
+    }
+
+    fn from_prop_type(t: PropType) -> LocalFlags {
+        match t {
+            PropType::Any => LocalFlags::ANY,
+            PropType::String => LocalFlags::STRING,
+            PropType::Number => LocalFlags::NUMBER,
+            PropType::Boolean => LocalFlags::BOOLEAN,
+            PropType::Unknown => LocalFlags::NONE,
+        }
+    }
+}
+
+fn prop_type_to_flags(pt: PropType, resolver: &Resolver) -> Flags {
+    static CANONICAL: OnceLock<[Flags; 5]> = OnceLock::new();
+    let table = CANONICAL.get_or_init(|| {
+        let resolving = Locals::default().with_resolver(Some(resolver), "");
+        let plain = Locals::default();
+        [
+            name_flags("String", &plain),
+            name_flags("String", &resolving),
+            name_flags("Number", &resolving),
+            name_flags("Boolean", &resolving),
+            name_flags("Object", &resolving),
+        ]
+    });
+    match pt {
+        PropType::Any => table[0],
+        PropType::String => table[1],
+        PropType::Number => table[2],
+        PropType::Boolean => table[3],
+        PropType::Unknown => table[4],
+    }
+}
+
 pub struct Resolver {
     cache: RefCell<FxHashMap<PathBuf, Slot>>,
     /// Modules read as the entry point of a walk (see `module_at`).
     roots: RefCell<FxHashMap<PathBuf, Slot>>,
+    /// Shallow per-file type export indexes read during this call: `(module, complete)`.
+    shallow_cache: RefCell<FxHashMap<PathBuf, (Option<Arc<ShallowModule>>, bool)>>,
+    /// Top-level targeted `(path, export_name)` results read during this call.
+    export_types: RefCell<FxHashMap<(PathBuf, String), (Option<(PropType, PropType)>, Arc<Vec<Dep>>)>>,
     frames: RefCell<Vec<Frame>>,
     depth: Cell<u8>,
     /// Whether the caller reads `ModuleSummary::defs` (`complexType`). They are numbered by
@@ -122,6 +232,8 @@ impl Resolver {
         Resolver {
             cache: RefCell::default(),
             roots: RefCell::default(),
+            shallow_cache: RefCell::default(),
+            export_types: RefCell::default(),
             frames: RefCell::default(),
             depth: Cell::new(0),
             defs,
@@ -132,16 +244,283 @@ impl Resolver {
         }
     }
 
+    /// Whether this resolver collects `ModuleSummary::defs` (`complexType`).
+    pub(crate) fn has_defs(&self) -> bool {
+        self.defs
+    }
+
     /// Every file this resolver's answers came from: the modules read and the tsconfigs looked at.
     /// A result computed with it is valid while none of them changes.
     pub fn deps(&self) -> Vec<Dep> {
-        let mut out: Vec<Dep> = self.tsconfig_deps.as_ref().clone();
-        for d in self.top_deps.borrow().iter() {
-            if !out.iter().any(|o| o.path == d.path) {
-                out.push(d.clone());
+        let top = self.top_deps.borrow();
+        if top.is_empty() {
+            return self.tsconfig_deps.as_ref().clone();
+        }
+        let mut out: Vec<Dep> = Vec::with_capacity(self.tsconfig_deps.len() + top.len());
+        out.extend(self.tsconfig_deps.iter().cloned());
+        if out.len() + top.len() <= 16 {
+            for d in top.iter() {
+                if !out.iter().any(|o| o.path() == d.path()) {
+                    out.push(d.clone());
+                }
+            }
+        } else {
+            let mut seen: FxHashSet<&Path> = self.tsconfig_deps.iter().map(Dep::path).collect();
+            for d in top.iter() {
+                if seen.insert(d.path()) {
+                    out.push(d.clone());
+                }
             }
         }
         out
+    }
+
+    /// Targeted single-export type lookup: resolves only `name` from `specifier` without eagerly
+    /// summarizing unrelated re-exports of a barrel file (like `interface.d.ts`).
+    pub fn exported_type(&self, importer: &str, specifier: &str, name: &str) -> ExportedTypeLookup {
+        if !specifier.starts_with('.') {
+            return ExportedTypeLookup::Unresolved;
+        }
+        let Some(dir) = Path::new(importer).parent() else {
+            return ExportedTypeLookup::Unresolved;
+        };
+        let (found, probe_deps) = resolve_file_deps(&dir.join(specifier));
+        self.merge(&probe_deps, true);
+        let Some(path) = found else {
+            return ExportedTypeLookup::Unresolved;
+        };
+        match self.exported_type_at(&path, name) {
+            Some((flags, keyof)) => ExportedTypeLookup::Found(flags, keyof),
+            None => ExportedTypeLookup::NotExported,
+        }
+    }
+
+    fn exported_type_at(&self, path: &Path, name: &str) -> Option<(PropType, PropType)> {
+        if !self.frames.borrow().is_empty() {
+            let mut visited = Vec::new();
+            return self.exported_type_walk(path, name, &mut visited, 0);
+        }
+        if let Some((result, deps)) = self
+            .export_types
+            .borrow()
+            .get(&(path.to_path_buf(), name.to_owned()))
+            .cloned()
+        {
+            self.merge(&deps, true);
+            return result;
+        }
+        if let Some((result, deps)) = cache::exported_type(path, name) {
+            self.merge(&deps, true);
+            self.export_types.borrow_mut().insert(
+                (path.to_path_buf(), name.to_owned()),
+                (result, deps),
+            );
+            return result;
+        }
+        self.frames.borrow_mut().push(Frame {
+            deps: Vec::new(),
+            complete: true,
+        });
+        let mut visited = Vec::new();
+        let result = self.exported_type_walk(path, name, &mut visited, 0);
+        let frame = self
+            .frames
+            .borrow_mut()
+            .pop()
+            .expect("the frame pushed above");
+        // Drop any cycle-truncated shallow entries created during this walk.
+        self.shallow_cache
+            .borrow_mut()
+            .retain(|_, (_, complete)| *complete);
+        let deps = Arc::new(frame.deps);
+        cache::store_exported_type(path, name, result, deps.clone());
+        self.merge(&deps, true);
+        self.export_types
+            .borrow_mut()
+            .insert((path.to_path_buf(), name.to_owned()), (result, deps));
+        result
+    }
+
+    fn exported_type_walk(
+        &self,
+        path: &Path,
+        name: &str,
+        visited: &mut Vec<(PathBuf, String)>,
+        depth: u8,
+    ) -> Option<(PropType, PropType)> {
+        if depth >= MAX_DEPTH {
+            self.merge(&[], false);
+            return None;
+        }
+        if visited.iter().any(|(p, n)| p == path && n == name) {
+            self.merge(&[], false);
+            return None;
+        }
+        visited.push((path.to_path_buf(), name.to_owned()));
+        let found = (|| {
+            let shallow = self.shallow_module(path)?;
+            if let Some((re_spec, orig_name)) = shallow.named_reexports.get(name)
+                && re_spec.starts_with('.')
+                && let Some(dir) = path.parent()
+            {
+                let (next, probe_deps) = resolve_file_deps(&dir.join(re_spec));
+                self.merge(&probe_deps, true);
+                if let Some(next) = next
+                    && let Some(hit) = self.exported_type_walk(&next, orig_name, visited, depth + 1)
+                {
+                    return Some(hit);
+                }
+            }
+            if let Some(&hit) = shallow.local_types.get(name) {
+                return Some(hit);
+            }
+            for star_spec in &shallow.star_reexports {
+                if star_spec.starts_with('.')
+                    && let Some(dir) = path.parent()
+                {
+                    let (next, probe_deps) = resolve_file_deps(&dir.join(star_spec));
+                    self.merge(&probe_deps, true);
+                    if let Some(next) = next
+                        && let Some(hit) = self.exported_type_walk(&next, name, visited, depth + 1)
+                    {
+                        return Some(hit);
+                    }
+                }
+            }
+            None
+        })();
+        visited.pop();
+        found
+    }
+
+    fn shallow_module(&self, path: &Path) -> Option<Arc<ShallowModule>> {
+        if let Some((cached, complete)) = self.shallow_cache.borrow().get(path).cloned() {
+            if let Some(m) = cached.as_ref() {
+                self.merge(&m.deps, complete);
+            } else {
+                self.merge(&[], false);
+            }
+            return cached;
+        }
+        if self.depth.get() >= MAX_DEPTH {
+            self.merge(&[], false);
+            return None;
+        }
+        if let Some(shallow) = cache::shallow_module(path) {
+            self.merge(&shallow.deps, true);
+            self.shallow_cache
+                .borrow_mut()
+                .insert(path.to_path_buf(), (Some(shallow.clone()), true));
+            return Some(shallow);
+        }
+        self.shallow_cache
+            .borrow_mut()
+            .insert(path.to_path_buf(), (None, false));
+        self.depth.set(self.depth.get() + 1);
+        self.frames.borrow_mut().push(Frame {
+            deps: vec![Dep::of(path)],
+            complete: true,
+        });
+        let built = self.build_shallow(path);
+        let frame = self
+            .frames
+            .borrow_mut()
+            .pop()
+            .expect("the frame pushed above");
+        self.depth.set(self.depth.get() - 1);
+        let complete = frame.complete && built.is_some();
+        let deps = Arc::new(frame.deps);
+        let shallow = built.map(|(local_types, named_reexports, star_reexports)| {
+            Arc::new(ShallowModule {
+                local_types,
+                named_reexports,
+                star_reexports,
+                deps: deps.clone(),
+            })
+        });
+        if let Some(s) = shallow.as_ref().filter(|_| complete) {
+            cache::store_shallow_module(path, s.clone());
+        }
+        self.merge(&deps, complete);
+        self.shallow_cache
+            .borrow_mut()
+            .insert(path.to_path_buf(), (shallow.clone(), complete));
+        shallow
+    }
+
+    #[allow(clippy::type_complexity)]
+    fn build_shallow(
+        &self,
+        path: &Path,
+    ) -> Option<(
+        FxHashMap<String, (PropType, PropType)>,
+        FxHashMap<String, (String, String)>,
+        Vec<String>,
+    )> {
+        let source = std::fs::read_to_string(path).ok()?;
+        let allocator = Allocator::default();
+        let source_type = SourceType::from_path(path)
+            .unwrap_or_else(|_| SourceType::ts())
+            .with_module(true);
+        let parsed = Parser::new(&allocator, &source, source_type).parse();
+        let raw_file = path.to_string_lossy();
+        let file_str = if raw_file.contains('\\') {
+            raw_file.replace('\\', "/")
+        } else {
+            raw_file.into_owned()
+        };
+        let locals = Locals::collect(&parsed.program).with_resolver(Some(self), &file_str);
+        let mut local_types = FxHashMap::default();
+        let mut named_reexports = FxHashMap::default();
+        let mut star_reexports = Vec::new();
+        for stmt in &parsed.program.body {
+            match stmt {
+                Statement::ExportDeclaration(e) => {
+                    let name = match &e.declaration {
+                        Declaration::TSTypeAliasDeclaration(t) => Some(t.id.name.as_str()),
+                        Declaration::TSInterfaceDeclaration(i) => Some(i.id.name.as_str()),
+                        Declaration::TSEnumDeclaration(en) => Some(en.id.name.as_str()),
+                        Declaration::ClassDeclaration(c) => c.id.as_ref().map(|id| id.name.as_str()),
+                        _ => None,
+                    };
+                    if let Some(n) = name
+                        && locals.types.contains_key(n)
+                    {
+                        let summary = type_summary_targeted(n, &locals, self, &file_str);
+                        local_types.insert(n.to_owned(), summary);
+                    }
+                }
+                Statement::ExportNamedDeclaration(e) => {
+                    for s in &e.specifiers {
+                        let local = s.local.name().as_str();
+                        let exported = s.exported.name().as_str();
+                        if locals.types.contains_key(local) {
+                            let summary = type_summary_targeted(local, &locals, self, &file_str);
+                            local_types.insert(exported.to_owned(), summary);
+                        } else if let Some(imp) = locals.imports.get(local) {
+                            named_reexports.insert(
+                                exported.to_owned(),
+                                (imp.source.to_owned(), imp.imported.clone()),
+                            );
+                        }
+                    }
+                }
+                Statement::ExportFromDeclaration(e) => {
+                    let src = e.source.value.as_str();
+                    for s in &e.specifiers {
+                        named_reexports.insert(
+                            s.exported.name().to_string(),
+                            (src.to_owned(), s.local.name().to_string()),
+                        );
+                    }
+                }
+                Statement::ExportAllDeclaration(e) if e.exported.is_none() => {
+                    star_reexports.push(e.source.value.to_string());
+                }
+                _ => {}
+            }
+        }
+        Some((local_types, named_reexports, star_reexports))
     }
 
     /// The summary of the module `specifier` imported from `importer`, if it is a relative
@@ -151,8 +530,8 @@ impl Resolver {
             return None;
         }
         let dir = Path::new(importer).parent()?;
-        let path = clean(&resolve_file(&dir.join(specifier))?);
-        self.module_at(path)
+        let path = resolve_file(&dir.join(specifier))?;
+        self.module_at((*path).clone())
     }
 
     /// The summary of a package's declaration file (`ionicons/icons` -> `node_modules/ionicons/
@@ -162,8 +541,8 @@ impl Resolver {
         if specifier.starts_with('.') || specifier.starts_with('/') {
             return None;
         }
-        let path = clean(&resolve_package(Path::new(importer).parent()?, specifier)?);
-        self.module_at(path)
+        let path = resolve_package(Path::new(importer).parent()?, specifier)?;
+        self.module_at((*path).clone())
     }
 
     /// A module asked for with nothing in progress is read as the entry point of a walk, and
@@ -180,7 +559,7 @@ impl Resolver {
         }
         if let Some((exports, deps)) = cache::root(&path) {
             let summary = Rc::new(ModuleSummary {
-                file: exports.file,
+                file: exports.file.to_string(),
                 types: exports.types,
                 values: exports.values,
                 defs: FxHashMap::default(),
@@ -207,7 +586,7 @@ impl Resolver {
             cache::store_root(
                 &path,
                 cache::Exports {
-                    file: s.file.clone(),
+                    file: Arc::from(s.file.as_str()),
                     types: s.types.clone(),
                     values: s.values.clone(),
                 },
@@ -238,7 +617,7 @@ impl Resolver {
             && let Some((exports, deps)) = cache::module(&path)
         {
             let summary = Rc::new(ModuleSummary {
-                file: exports.file,
+                file: exports.file.to_string(),
                 types: exports.types,
                 values: exports.values,
                 defs: FxHashMap::default(),
@@ -285,7 +664,7 @@ impl Resolver {
             cache::store_module(
                 &path,
                 cache::Exports {
-                    file: s.file.clone(),
+                    file: Arc::from(s.file.as_str()),
                     types: s.types.clone(),
                     values: s.values.clone(),
                 },
@@ -323,19 +702,11 @@ impl Resolver {
     /// The module being read depends on `deps` too.
     fn merge(&self, deps: &[Dep], complete: bool) {
         if let Some(frame) = self.frames.borrow_mut().last_mut() {
-            for d in deps {
-                if !frame.deps.iter().any(|f| f.path == d.path) {
-                    frame.deps.push(d.clone());
-                }
-            }
+            merge_deps(&mut frame.deps, deps);
             frame.complete &= complete;
         } else {
             let mut top = self.top_deps.borrow_mut();
-            for d in deps {
-                if !top.iter().any(|f| f.path == d.path) {
-                    top.push(d.clone());
-                }
-            }
+            merge_deps(&mut top, deps);
         }
     }
 
@@ -361,27 +732,89 @@ impl Resolver {
     }
 }
 
+fn merge_deps(dst: &mut Vec<Dep>, src: &[Dep]) {
+    if src.is_empty() {
+        return;
+    }
+    if dst.len() + src.len() <= 16 {
+        for d in src {
+            if !dst.iter().any(|f| f.path() == d.path()) {
+                dst.push(d.clone());
+            }
+        }
+    } else {
+        let mut seen: FxHashSet<PathBuf> = dst.iter().map(|d| d.path().to_path_buf()).collect();
+        for d in src {
+            if seen.insert(d.path().to_path_buf()) {
+                dst.push(d.clone());
+            }
+        }
+    }
+}
+
 /// `./x` → `./x.ts`, `./x.tsx`, `./x.d.ts`, `./x/index.ts`, … (and `./x.js` → `./x.ts`).
-fn resolve_file(base: &Path) -> Option<PathBuf> {
-    let s = base.to_string_lossy().to_string();
-    let stem = s.strip_suffix(".js").unwrap_or(&s).to_owned();
-    let candidates = [
-        s.clone(),
-        format!("{stem}.ts"),
-        format!("{stem}.tsx"),
-        format!("{stem}.d.ts"),
-        format!("{stem}/index.ts"),
-        format!("{stem}/index.d.ts"),
-        format!("{stem}/index.tsx"),
-    ];
-    candidates
-        .into_iter()
-        .map(PathBuf::from)
-        .find(|p| p.is_file() && p.extension().is_some_and(|e| e == "ts" || e == "tsx"))
+fn resolve_file(base: &Path) -> Option<Arc<PathBuf>> {
+    resolve_file_deps(base).0
+}
+
+fn resolve_file_deps(base: &Path) -> (Option<Arc<PathBuf>>, Arc<Vec<Dep>>) {
+    let key = clean(base);
+    if let Some(hit) = cache::resolved_file(&key) {
+        return hit;
+    }
+    let s = key.to_string_lossy();
+    let stem = s.strip_suffix(".js").unwrap_or(&s);
+    let mut deps = Vec::with_capacity(4);
+    let mut check = |cand: PathBuf| -> Option<Arc<PathBuf>> {
+        let dep = Dep::of(&cand);
+        let exists = dep.stamp().is_some();
+        deps.push(dep);
+        exists.then(|| Arc::new(cand))
+    };
+    let mut found = if key.extension().is_some_and(|e| e == "ts" || e == "tsx") {
+        check(key.clone())
+    } else {
+        None
+    };
+    if found.is_none() {
+        let stem_path = Path::new(stem);
+        found = check(PathBuf::from(format!("{stem}.ts")))
+            .or_else(|| check(PathBuf::from(format!("{stem}.tsx"))))
+            .or_else(|| check(PathBuf::from(format!("{stem}.d.ts"))))
+            .or_else(|| check(stem_path.join("index.ts")))
+            .or_else(|| check(stem_path.join("index.d.ts")))
+            .or_else(|| check(stem_path.join("index.tsx")));
+    }
+    let arc_deps = Arc::new(deps);
+    cache::store_resolved_file(&key, found.clone(), arc_deps.clone());
+    (found, arc_deps)
+}
+
+fn resolve_file_with_deps(base: &Path, collect_deps: Option<&mut Vec<Dep>>) -> Option<Arc<PathBuf>> {
+    let (found, deps) = resolve_file_deps(base);
+    if let Some(out) = collect_deps {
+        out.extend(deps.iter().cloned());
+    }
+    found
 }
 
 /// The declaration file of `specifier` in the nearest `node_modules` above `from`.
-fn resolve_package(from: &Path, specifier: &str) -> Option<PathBuf> {
+fn resolve_package(from: &Path, specifier: &str) -> Option<Arc<PathBuf>> {
+    let from = clean(from);
+    if let Some(hit) = cache::resolved_package(&from, specifier) {
+        return hit;
+    }
+    let mut deps = Vec::new();
+    let found = resolve_package_uncached(&from, specifier, &mut deps);
+    cache::store_resolved_package(&from, specifier, found.clone(), Arc::new(deps));
+    found
+}
+
+fn resolve_package_uncached(
+    from: &Path,
+    specifier: &str,
+    deps: &mut Vec<Dep>,
+) -> Option<Arc<PathBuf>> {
     let mut parts = specifier.split('/');
     let first = parts.next()?;
     let name = if first.starts_with('@') {
@@ -395,12 +828,28 @@ fn resolve_package(from: &Path, specifier: &str) -> Option<PathBuf> {
     } else {
         format!("./{}", rest.join("/"))
     };
-    let dir = from
-        .ancestors()
-        .map(|d| d.join("node_modules").join(&name))
-        .find(|d| d.join("package.json").is_file())?;
-    let pkg: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(dir.join("package.json")).ok()?).ok()?;
+    let mut found_pkg: Option<(PathBuf, PathBuf, Dep)> = None;
+    for ancestor in from.ancestors() {
+        let dir = ancestor.join("node_modules").join(&name);
+        let pkg_path = dir.join("package.json");
+        let dep = Dep::of(&pkg_path);
+        let exists = dep.stamp().is_some();
+        deps.push(dep.clone());
+        if exists {
+            found_pkg = Some((dir, pkg_path, dep));
+            break;
+        }
+    }
+    let (dir, pkg_path, pkg_dep) = found_pkg?;
+    let pkg = if let Some(cached) = cache::pkg_json(&pkg_path) {
+        cached
+    } else {
+        let parsed: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&pkg_path).ok()?).ok()?;
+        let arc = Arc::new(parsed);
+        cache::store_pkg_json(&pkg_path, arc.clone(), pkg_dep);
+        arc
+    };
     // `exports["./sub"]` (a string, or a conditions object with `types`).
     let from_exports = pkg.get("exports").and_then(|e| e.get(&sub)).and_then(|e| {
         e.as_str().map(str::to_owned).or_else(|| {
@@ -425,12 +874,354 @@ fn resolve_package(from: &Path, specifier: &str) -> Option<PathBuf> {
     candidates.into_iter().find_map(|c| {
         let c = clean(&c);
         // A `.js` entry stands for the `.d.ts` beside it.
-        resolve_file(&c).or_else(|| {
+        resolve_file_with_deps(&c, Some(deps)).or_else(|| {
             let s = c.to_string_lossy();
             let stem = s.rsplit_once('.').map_or(&*s, |(a, _)| a);
-            resolve_file(Path::new(&format!("{stem}.d.ts")))
+            resolve_file_with_deps(Path::new(&format!("{stem}.d.ts")), Some(deps))
         })
     })
+}
+
+/// Classify a `@Prop()` type annotation in build-accurate mode (`defs == false`) using targeted
+/// per-export resolution so barrel files like `interface.d.ts` do not eagerly walk unrelated
+/// re-exports.
+pub(crate) fn classify_annotation_targeted(
+    ty: &TSType,
+    locals: &Locals,
+    resolver: &Resolver,
+    file: &str,
+) -> PropType {
+    let mut bindings = Vec::new();
+    flags_of_targeted(ty, locals, resolver, file, &mut bindings, 0).into_prop_type()
+}
+
+fn type_summary_targeted(
+    name: &str,
+    locals: &Locals,
+    resolver: &Resolver,
+    file: &str,
+) -> (PropType, PropType) {
+    let mut bindings = Vec::new();
+    let flags = identifier_flags_targeted(name, &[], locals, resolver, file, &mut bindings, 0)
+        .into_prop_type();
+    let keyof = keyof_identifier_targeted(name, locals, resolver, file, 0).into_prop_type();
+    (flags, keyof)
+}
+
+const TARGETED_MAX_DEPTH: u8 = 16;
+
+fn flags_of_targeted(
+    ty: &TSType,
+    locals: &Locals,
+    resolver: &Resolver,
+    file: &str,
+    bindings: &mut Vec<(String, LocalFlags)>,
+    depth: u8,
+) -> LocalFlags {
+    if depth > TARGETED_MAX_DEPTH {
+        return LocalFlags::ANY;
+    }
+    match ty {
+        TSType::TSAnyKeyword(_) => LocalFlags::ANY,
+        TSType::TSStringKeyword(_) | TSType::TSTemplateLiteralType(_) => LocalFlags::STRING,
+        TSType::TSNumberKeyword(_) => LocalFlags::NUMBER,
+        TSType::TSBooleanKeyword(_) => LocalFlags::BOOLEAN,
+        TSType::TSLiteralType(lit) => match &lit.literal {
+            TSLiteral::StringLiteral(_) | TSLiteral::TemplateLiteral(_) => LocalFlags::STRING,
+            TSLiteral::NumericLiteral(_) => LocalFlags::NUMBER,
+            TSLiteral::UnaryExpression(u)
+                if matches!(u.argument, Expression::NumericLiteral(_)) =>
+            {
+                LocalFlags::NUMBER
+            }
+            TSLiteral::BooleanLiteral(_) => LocalFlags::BOOLEAN,
+            _ => LocalFlags::NONE,
+        },
+        TSType::TSUnionType(union) => {
+            let mut f = LocalFlags::NONE;
+            for member in &union.types {
+                f.merge(flags_of_targeted(
+                    member,
+                    locals,
+                    resolver,
+                    file,
+                    bindings,
+                    depth + 1,
+                ));
+            }
+            f
+        }
+        TSType::TSParenthesizedType(p) => {
+            flags_of_targeted(&p.type_annotation, locals, resolver, file, bindings, depth + 1)
+        }
+        TSType::TSTypeReference(r) => {
+            reference_flags_targeted(r, locals, resolver, file, bindings, depth)
+        }
+        TSType::TSTypeOperatorType(op) => match op.operator {
+            TSTypeOperatorOperator::Keyof => {
+                keyof_flags_targeted(&op.type_annotation, locals, resolver, file, depth)
+            }
+            _ => LocalFlags::NONE,
+        },
+        TSType::TSTypeQuery(_) => LocalFlags::from_prop_type(classify_annotation(ty, locals)),
+        TSType::TSIndexedAccessType(_)
+        | TSType::TSConditionalType(_)
+        | TSType::TSImportType(_)
+        | TSType::TSMappedType(_)
+        | TSType::TSInferType(_) => LocalFlags::NONE,
+        _ => LocalFlags::NONE,
+    }
+}
+
+fn reference_flags_targeted(
+    r: &TSTypeReference,
+    locals: &Locals,
+    resolver: &Resolver,
+    file: &str,
+    bindings: &mut Vec<(String, LocalFlags)>,
+    depth: u8,
+) -> LocalFlags {
+    match &r.type_name {
+        TSTypeName::IdentifierReference(id) => {
+            let args = r.type_arguments.as_ref().map_or(&[][..], |a| &a.params[..]);
+            identifier_flags_targeted(
+                id.name.as_str(),
+                args,
+                locals,
+                resolver,
+                file,
+                bindings,
+                depth,
+            )
+        }
+        TSTypeName::QualifiedName(q) => match &q.left {
+            TSTypeName::IdentifierReference(id) => match locals.types.get(id.name.as_str()) {
+                Some(LocalType::Enum(decl)) => enum_flags_targeted(decl),
+                Some(_) => LocalFlags::NONE,
+                None => match locals.imports.get(id.name.as_str()) {
+                    Some(imp) => match resolver.exported_type(file, imp.source, &imp.imported) {
+                        ExportedTypeLookup::Found(pt, _) => LocalFlags::from_prop_type(pt),
+                        ExportedTypeLookup::NotExported => LocalFlags::NONE,
+                        ExportedTypeLookup::Unresolved => LocalFlags::ANY,
+                    },
+                    None => LocalFlags::NONE,
+                },
+            },
+            _ => LocalFlags::ANY,
+        },
+        TSTypeName::ThisExpression(_) => LocalFlags::NONE,
+    }
+}
+
+fn identifier_flags_targeted(
+    name: &str,
+    args: &[TSType],
+    locals: &Locals,
+    resolver: &Resolver,
+    file: &str,
+    bindings: &mut Vec<(String, LocalFlags)>,
+    depth: u8,
+) -> LocalFlags {
+    if depth > TARGETED_MAX_DEPTH {
+        return LocalFlags::ANY;
+    }
+    if let Some((_, f)) = bindings.iter().rev().find(|(n, _)| n == name) {
+        return *f;
+    }
+    match locals.types.get(name) {
+        Some(LocalType::Alias(ty)) => {
+            return alias_flags_targeted(name, ty, args, locals, resolver, file, bindings, depth);
+        }
+        Some(LocalType::Enum(decl)) => return enum_flags_targeted(decl),
+        Some(LocalType::Interface(_) | LocalType::Class(_)) => return LocalFlags::NONE,
+        None => {}
+    }
+    if let Some(imp) = locals.imports.get(name) {
+        match resolver.exported_type(file, imp.source, &imp.imported) {
+            ExportedTypeLookup::Found(pt, _) => return LocalFlags::from_prop_type(pt),
+            ExportedTypeLookup::Unresolved => return LocalFlags::ANY,
+            ExportedTypeLookup::NotExported => {}
+        }
+    }
+    match name {
+        "Uppercase" | "Lowercase" | "Capitalize" | "Uncapitalize" => LocalFlags::STRING,
+        "PropertyKey" => LocalFlags {
+            string: true,
+            number: true,
+            ..LocalFlags::NONE
+        },
+        "NonNullable" | "Readonly" | "NoInfer" => args.first().map_or(LocalFlags::NONE, |t| {
+            flags_of_targeted(t, locals, resolver, file, bindings, depth + 1)
+        }),
+        "String" => LocalFlags::STRING,
+        "Number" => LocalFlags::NUMBER,
+        "Boolean" => LocalFlags::BOOLEAN,
+        _ => LocalFlags::NONE,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn alias_flags_targeted(
+    name: &str,
+    body: &TSType,
+    args: &[TSType],
+    locals: &Locals,
+    resolver: &Resolver,
+    file: &str,
+    bindings: &mut Vec<(String, LocalFlags)>,
+    depth: u8,
+) -> LocalFlags {
+    let Some(params) = locals.alias_params.get(name) else {
+        return flags_of_targeted(body, locals, resolver, file, bindings, depth + 1);
+    };
+    let defaults = locals.alias_defaults.get(name);
+    let mut bound: Vec<(String, LocalFlags)> = Vec::new();
+    for (i, param) in params.iter().enumerate() {
+        let flags = match args.get(i) {
+            Some(arg) => flags_of_targeted(arg, locals, resolver, file, bindings, depth + 1),
+            None => {
+                let default = defaults.and_then(|d| d.get(i).copied().flatten());
+                match default {
+                    Some(d) => {
+                        let n = bindings.len();
+                        bindings.extend(bound.iter().cloned());
+                        let f = flags_of_targeted(d, locals, resolver, file, bindings, depth + 1);
+                        bindings.truncate(n);
+                        f
+                    }
+                    None => LocalFlags::ANY,
+                }
+            }
+        };
+        bound.push(((*param).to_owned(), flags));
+    }
+    let n = bindings.len();
+    bindings.extend(bound);
+    let f = flags_of_targeted(body, locals, resolver, file, bindings, depth + 1);
+    bindings.truncate(n);
+    f
+}
+
+fn keyof_flags_targeted(
+    ty: &TSType,
+    locals: &Locals,
+    resolver: &Resolver,
+    file: &str,
+    depth: u8,
+) -> LocalFlags {
+    match ty {
+        TSType::TSTypeLiteral(lit) => signature_flags_targeted(&lit.members),
+        TSType::TSTypeReference(r) => match &r.type_name {
+            TSTypeName::IdentifierReference(id) => {
+                keyof_identifier_targeted(id.name.as_str(), locals, resolver, file, depth)
+            }
+            _ => LocalFlags::ANY,
+        },
+        TSType::TSTypeQuery(q) => match &q.expr_name {
+            TSTypeQueryExprName::IdentifierReference(id) => {
+                match locals.const_init(id.name.as_str()) {
+                    Some(init) => match unwrap_as_const(init).1 {
+                        Expression::ObjectExpression(obj) => {
+                            let mut f = LocalFlags::NONE;
+                            for p in &obj.properties {
+                                match p {
+                                    ObjectPropertyKind::ObjectProperty(p) => match &p.key {
+                                        PropertyKey::NumericLiteral(_) => f.number = true,
+                                        PropertyKey::StaticIdentifier(_)
+                                        | PropertyKey::StringLiteral(_) => f.string = true,
+                                        _ => f.any = true,
+                                    },
+                                    ObjectPropertyKind::SpreadProperty(_) => f.any = true,
+                                }
+                            }
+                            f
+                        }
+                        _ => LocalFlags::ANY,
+                    },
+                    None => match locals.imported_value(id.name.as_str()) {
+                        Some(v) if !v.members.is_empty() => LocalFlags::STRING,
+                        _ => LocalFlags::ANY,
+                    },
+                }
+            }
+            _ => LocalFlags::ANY,
+        },
+        _ => LocalFlags::ANY,
+    }
+}
+
+fn keyof_identifier_targeted(
+    name: &str,
+    locals: &Locals,
+    resolver: &Resolver,
+    file: &str,
+    depth: u8,
+) -> LocalFlags {
+    if depth > TARGETED_MAX_DEPTH {
+        return LocalFlags::ANY;
+    }
+    match locals.types.get(name) {
+        Some(LocalType::Interface(members)) => signature_flags_targeted(members),
+        Some(LocalType::Class(members)) => {
+            if members.is_empty() {
+                LocalFlags::NONE
+            } else {
+                LocalFlags::STRING
+            }
+        }
+        Some(LocalType::Alias(inner)) => {
+            keyof_flags_targeted(inner, locals, resolver, file, depth + 1)
+        }
+        Some(LocalType::Enum(_)) => LocalFlags::NONE,
+        None => match locals.imports.get(name) {
+            Some(imp) => match resolver.exported_type(file, imp.source, &imp.imported) {
+                ExportedTypeLookup::Found(_, keyof) => LocalFlags::from_prop_type(keyof),
+                _ => LocalFlags::ANY,
+            },
+            None => LocalFlags::ANY,
+        },
+    }
+}
+
+fn signature_flags_targeted(members: &[TSSignature]) -> LocalFlags {
+    let mut f = LocalFlags::NONE;
+    for m in members {
+        let key = match m {
+            TSSignature::TSPropertySignature(p) => Some(&p.key),
+            TSSignature::TSMethodSignature(p) => Some(&p.key),
+            _ => None,
+        };
+        match key {
+            Some(PropertyKey::NumericLiteral(_)) => f.number = true,
+            Some(PropertyKey::StaticIdentifier(_) | PropertyKey::StringLiteral(_)) => {
+                f.string = true
+            }
+            _ => f.any = true,
+        }
+    }
+    f
+}
+
+fn enum_flags_targeted(decl: &TSEnumDeclaration) -> LocalFlags {
+    let mut f = LocalFlags::NONE;
+    for member in &decl.body.members {
+        match &member.initializer {
+            Some(Expression::StringLiteral(_) | Expression::TemplateLiteral(_)) => f.string = true,
+            _ => f.number = true,
+        }
+    }
+    if decl.body.members.is_empty() {
+        f.number = true;
+    }
+    f
+}
+
+fn classify_ann(ty: &TSType, locals: &Locals) -> PropType {
+    if let Some(resolver) = locals.resolver.filter(|r| !r.defs) {
+        classify_annotation_targeted(ty, locals, resolver, &locals.file)
+    } else {
+        classify_annotation(ty, locals)
+    }
 }
 
 fn type_summary(name: &str, locals: &Locals) -> TypeSummary {
@@ -477,7 +1268,7 @@ pub fn value_summary(init: &Expression, locals: &Locals, source: &str) -> ValueS
                     name.clone(),
                     ValueSummary {
                         returns: Some((
-                            classify_annotation(ret, locals),
+                            classify_ann(ret, locals),
                             ret.span().source_text(source).to_owned(),
                         )),
                         ..ValueSummary::default()
@@ -488,7 +1279,7 @@ pub fn value_summary(init: &Expression, locals: &Locals, source: &str) -> ValueS
     }
     let returns = function_return(inner).map(|ret| {
         (
-            classify_annotation(ret, locals),
+            classify_ann(ret, locals),
             ret.span().source_text(source).to_owned(),
         )
     });
@@ -534,8 +1325,16 @@ fn summarize_local(
     defs: bool,
 ) {
     if locals.types.contains_key(name) {
-        out.types
-            .insert(exported.to_owned(), type_summary(name, locals));
+        let ts = if let Some(resolver) = locals.resolver.filter(|_| !defs) {
+            let (f, k) = type_summary_targeted(name, locals, resolver, &locals.file);
+            TypeSummary {
+                flags: prop_type_to_flags(f, resolver),
+                keyof: prop_type_to_flags(k, resolver),
+            }
+        } else {
+            type_summary(name, locals)
+        };
+        out.types.insert(exported.to_owned(), ts);
         if let Some(def) = env.local_def(name).filter(|_| defs) {
             let class_or_enum = matches!(
                 locals.types.get(name),
@@ -548,6 +1347,21 @@ fn summarize_local(
                     decl_file: env.file.to_owned(),
                     class_or_enum,
                     def,
+                },
+            );
+        }
+    } else if !defs
+        && let Some(resolver) = locals.resolver
+        && let Some(imp) = locals.imports.get(name)
+    {
+        if let ExportedTypeLookup::Found(f, k) =
+            resolver.exported_type(&locals.file, imp.source, &imp.imported)
+        {
+            out.types.insert(
+                exported.to_owned(),
+                TypeSummary {
+                    flags: prop_type_to_flags(f, resolver),
+                    keyof: prop_type_to_flags(k, resolver),
                 },
             );
         }
@@ -585,7 +1399,7 @@ fn summarize_local(
             out.values.insert(
                 exported.to_owned(),
                 ValueSummary {
-                    prop_type: Some(classify_annotation(t, locals)),
+                    prop_type: Some(classify_ann(t, locals)),
                     original: t.span().source_text(source).to_owned(),
                     ..ValueSummary::default()
                 },
@@ -594,7 +1408,7 @@ fn summarize_local(
         Some(LocalValue::Function(returns)) => {
             let returns = returns.map(|t| {
                 (
-                    classify_annotation(t, locals),
+                    classify_ann(t, locals),
                     t.span().source_text(source).to_owned(),
                 )
             });
@@ -785,40 +1599,107 @@ fn clean(path: &Path) -> PathBuf {
     out
 }
 
+fn abs_path(file: &str) -> PathBuf {
+    let p = Path::new(file);
+    if p.is_absolute() {
+        p.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .map(|c| c.join(p))
+            .unwrap_or_else(|_| p.to_path_buf())
+    }
+}
+
 /// Whether the tsconfig that governs `file` turns on `strictNullChecks` (directly or through
-/// `strict`) and `stableTypeOrdering`, following `extends` through relative paths. Cached per
-/// folder, and read again when any tsconfig it looked at (or looked for) changes.
+/// `strict`) and `stableTypeOrdering`, following `extends` through relative paths. Cached by both
+/// resolved `tsconfig.json` file path and every walked directory, so sibling subdirectories read
+/// and parse the shared `tsconfig.json` once.
 fn tsconfig_options(file: &str) -> (bool, bool, Arc<Vec<Dep>>) {
-    let abs = std::env::current_dir()
-        .map(|c| c.join(file))
-        .unwrap_or_else(|_| PathBuf::from(file));
+    let p = Path::new(file);
+    if p.is_absolute() {
+        let Some(start) = p.parent() else {
+            return (false, false, Arc::default());
+        };
+        let (strict, stable, _, deps) = tsconfig_for_dir(start);
+        return (strict, stable, deps);
+    }
+    let abs = abs_path(file);
     let Some(start) = abs.parent() else {
         return (false, false, Arc::default());
     };
-    if let Some(hit) = cache::tsconfig(start) {
+    let (strict, stable, _, deps) = tsconfig_for_dir(start);
+    (strict, stable, deps)
+}
+
+fn tsconfig_for_dir(start: &Path) -> (bool, bool, Option<Arc<PathBuf>>, Arc<Vec<Dep>>) {
+    if let Some(hit) = cache::tsconfig_dir(start) {
         return hit;
     }
-    let mut deps = Vec::new();
-    let mut options = Options::default();
+    let mut walked: Vec<(PathBuf, Dep)> = Vec::new();
     let mut dir = Some(start);
-    while let Some(d) = dir {
+    let (strict, stable, tsconfig_dir, tail_deps) = loop {
+        let Some(d) = dir else {
+            break (false, false, None, Arc::default());
+        };
+        if !walked.is_empty()
+            && let Some(hit) = cache::tsconfig_dir(d)
+        {
+            break hit;
+        }
         let candidate = d.join("tsconfig.json");
         let dep = Dep::of(&candidate);
-        let found = dep.stamp.is_some();
-        deps.push(dep);
-        if found {
-            tsconfig_chain(&candidate, 0, &mut deps, &mut options);
-            break;
+        if dep.stamp().is_some() {
+            let (strict, stable, file_deps) = if let Some(hit) = cache::tsconfig_file(&candidate) {
+                hit
+            } else {
+                let mut deps = vec![dep];
+                let mut options = Options::default();
+                tsconfig_chain(&candidate, 0, &mut deps, &mut options);
+                let strict = options.strict.unwrap_or(false);
+                let stable = options.stable.unwrap_or(false);
+                let deps = Arc::new(deps);
+                cache::store_tsconfig_file(&candidate, strict, stable, deps.clone());
+                (strict, stable, deps)
+            };
+            let found_dir = Arc::new(d.to_owned());
+            cache::store_tsconfig_dir(
+                d,
+                strict,
+                stable,
+                Some(found_dir.clone()),
+                file_deps.clone(),
+            );
+            break (strict, stable, Some(found_dir), file_deps);
         }
+        walked.push((d.to_owned(), dep));
         dir = d.parent();
+    };
+    if walked.is_empty() {
+        if tsconfig_dir.is_none() {
+            cache::store_tsconfig_dir(start, strict, stable, None, tail_deps.clone());
+        }
+        return (strict, stable, tsconfig_dir, tail_deps);
     }
-    let (strict, stable) = (
-        options.strict.unwrap_or(false),
-        options.stable.unwrap_or(false),
-    );
-    let deps = Arc::new(deps);
-    cache::store_tsconfig(start, strict, stable, deps.clone());
-    (strict, stable, deps)
+    let mut result_deps = tail_deps.clone();
+    for i in (0..walked.len()).rev() {
+        let mut d_deps = Vec::with_capacity((walked.len() - i) + tail_deps.len());
+        for (_, absent) in &walked[i..] {
+            d_deps.push(absent.clone());
+        }
+        d_deps.extend(tail_deps.iter().cloned());
+        let arc_deps = Arc::new(d_deps);
+        cache::store_tsconfig_dir(
+            &walked[i].0,
+            strict,
+            stable,
+            tsconfig_dir.clone(),
+            arc_deps.clone(),
+        );
+        if i == 0 {
+            result_deps = arc_deps;
+        }
+    }
+    (strict, stable, tsconfig_dir, result_deps)
 }
 
 /// The compiler options read from a tsconfig and what it extends; the nearest one to set an
@@ -863,7 +1744,7 @@ fn tsconfig_chain(path: &Path, depth: u8, deps: &mut Vec<Dep>, options: &mut Opt
     let Some(dir) = path.parent() else {
         return;
     };
-    let mut next = dir.join(parent);
+    let mut next = clean(&dir.join(parent));
     if next.extension().is_none() {
         next.set_extension("json");
     }
@@ -1175,6 +2056,172 @@ mod tests {
             Some(src.join("tab").join("tab.tsx"))
         );
     }
+
+    #[test]
+    fn targeted_exported_type_ignores_unrelated_barrel_reexports_and_invalidates_on_edit() {
+        let dir = folder("targeted-barrel");
+        write(
+            &dir.join("barrel.ts"),
+            "export * from './heavy';\nexport { Other } from './other';\nexport type Color = 'red' | 'blue';\n",
+            0,
+        );
+        write(&dir.join("heavy.ts"), "export type Heavy = number;", 0);
+        write(&dir.join("other.ts"), "export type Other = boolean;", 0);
+        let importer = dir.join("c.tsx").to_string_lossy().into_owned();
+
+        // Resolving `Color` (declared locally in barrel.ts) does not read heavy.ts or other.ts.
+        let r = Resolver::new(&importer, false);
+        assert_eq!(
+            r.exported_type(&importer, "./barrel", "Color"),
+            ExportedTypeLookup::Found(PropType::String, PropType::Any)
+        );
+        let dep_names: Vec<String> = r
+            .deps()
+            .iter()
+            .filter_map(|d| d.path().file_name().map(|n| n.to_string_lossy().into_owned()))
+            .collect();
+        assert!(dep_names.contains(&"barrel.ts".to_owned()));
+        assert!(!dep_names.contains(&"heavy.ts".to_owned()));
+        assert!(!dep_names.contains(&"other.ts".to_owned()));
+
+        // Editing barrel.ts invalidates the cached export type.
+        write(
+            &dir.join("barrel.ts"),
+            "export * from './heavy';\nexport { Other } from './other';\nexport type Color = number;\n",
+            1,
+        );
+        let r2 = Resolver::new(&importer, false);
+        assert_eq!(
+            r2.exported_type(&importer, "./barrel", "Color"),
+            ExportedTypeLookup::Found(PropType::Number, PropType::Any)
+        );
+
+        // Named re-export `Other` reads only barrel.ts + other.ts (not heavy.ts), and tracks edits to other.ts.
+        let r3 = Resolver::new(&importer, false);
+        assert_eq!(
+            r3.exported_type(&importer, "./barrel", "Other"),
+            ExportedTypeLookup::Found(PropType::Boolean, PropType::Any)
+        );
+        let dep_names3: Vec<String> = r3
+            .deps()
+            .iter()
+            .filter_map(|d| d.path().file_name().map(|n| n.to_string_lossy().into_owned()))
+            .collect();
+        assert!(dep_names3.contains(&"other.ts".to_owned()));
+        assert!(!dep_names3.contains(&"heavy.ts".to_owned()));
+
+        write(&dir.join("other.ts"), "export type Other = string;", 1);
+        let r4 = Resolver::new(&importer, false);
+        assert_eq!(
+            r4.exported_type(&importer, "./barrel", "Other"),
+            ExportedTypeLookup::Found(PropType::String, PropType::Any)
+        );
+
+        // Star re-export `Heavy` resolves and invalidates when heavy.ts changes.
+        let r5 = Resolver::new(&importer, false);
+        assert_eq!(
+            r5.exported_type(&importer, "./barrel", "Heavy"),
+            ExportedTypeLookup::Found(PropType::Number, PropType::Any)
+        );
+        write(&dir.join("heavy.ts"), "export type Heavy = boolean;", 1);
+        let r6 = Resolver::new(&importer, false);
+        assert_eq!(
+            r6.exported_type(&importer, "./barrel", "Heavy"),
+            ExportedTypeLookup::Found(PropType::Boolean, PropType::Any)
+        );
+    }
+
+    #[test]
+    fn targeted_exported_type_handles_cycles_safely() {
+        let dir = folder("targeted-cycle");
+        write(
+            &dir.join("a.ts"),
+            "export { B } from './b';\nexport type A = string;\n",
+            0,
+        );
+        write(
+            &dir.join("b.ts"),
+            "export { A } from './a';\nexport type B = number;\n",
+            0,
+        );
+        let importer = dir.join("c.tsx").to_string_lossy().into_owned();
+        let r = Resolver::new(&importer, false);
+        assert_eq!(
+            r.exported_type(&importer, "./a", "B"),
+            ExportedTypeLookup::Found(PropType::Number, PropType::Any)
+        );
+        assert_eq!(
+            r.exported_type(&importer, "./b", "A"),
+            ExportedTypeLookup::Found(PropType::String, PropType::Any)
+        );
+        assert_eq!(
+            r.exported_type(&importer, "./a", "Missing"),
+            ExportedTypeLookup::NotExported
+        );
+    }
+
+    #[test]
+    fn targeted_exported_type_invalidates_when_missing_or_higher_priority_file_is_created() {
+        let dir = folder("targeted-created");
+        write(
+            &dir.join("barrel.ts"),
+            "export { Late } from './missing';\nexport { Sub } from './sub';\nexport * from './star_missing';\n",
+            0,
+        );
+        write(&dir.join("sub.d.ts"), "export type Sub = string;", 0);
+        let importer = dir.join("c.tsx").to_string_lossy().into_owned();
+
+        // 1. Missing named re-export caches NotExported, then creating missing.ts invalidates it.
+        assert_eq!(
+            Resolver::new(&importer, false).exported_type(&importer, "./barrel", "Late"),
+            ExportedTypeLookup::NotExported
+        );
+        write(&dir.join("missing.ts"), "export type Late = number;", 0);
+        assert_eq!(
+            Resolver::new(&importer, false).exported_type(&importer, "./barrel", "Late"),
+            ExportedTypeLookup::Found(PropType::Number, PropType::Any)
+        );
+
+        // 2. Missing star re-export caches NotExported, then creating star_missing.ts invalidates it.
+        assert_eq!(
+            Resolver::new(&importer, false).exported_type(&importer, "./barrel", "StarType"),
+            ExportedTypeLookup::NotExported
+        );
+        write(&dir.join("star_missing.ts"), "export type StarType = boolean;", 0);
+        assert_eq!(
+            Resolver::new(&importer, false).exported_type(&importer, "./barrel", "StarType"),
+            ExportedTypeLookup::Found(PropType::Boolean, PropType::Any)
+        );
+
+        // 3. Higher-priority sub.ts created beside sub.d.ts invalidates cached Sub.
+        assert_eq!(
+            Resolver::new(&importer, false).exported_type(&importer, "./barrel", "Sub"),
+            ExportedTypeLookup::Found(PropType::String, PropType::Any)
+        );
+        write(&dir.join("sub.ts"), "export type Sub = number;", 1);
+        assert_eq!(
+            Resolver::new(&importer, false).exported_type(&importer, "./barrel", "Sub"),
+            ExportedTypeLookup::Found(PropType::Number, PropType::Any)
+        );
+
+        // 4. Top-level missing import records absent probe deps on Resolver::deps().
+        let r_missing = Resolver::new(&importer, false);
+        assert_eq!(
+            r_missing.exported_type(&importer, "./later", "X"),
+            ExportedTypeLookup::Unresolved
+        );
+        assert!(
+            r_missing
+                .deps()
+                .iter()
+                .any(|d| d.path().file_name().is_some_and(|n| n == "later.ts") && d.stamp().is_none())
+        );
+        write(&dir.join("later.ts"), "export type X = string;", 0);
+        assert_eq!(
+            Resolver::new(&importer, false).exported_type(&importer, "./later", "X"),
+            ExportedTypeLookup::Found(PropType::String, PropType::Any)
+        );
+    }
 }
 
 /// The tag a generated element type name stands for: `HTMLIonTabElement` -> `ion-tab`. Stencil
@@ -1238,16 +2285,14 @@ fn rest_prev_is_ident(text: &str, at: usize) -> bool {
         .is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '$')
 }
 
-fn find_tsconfig_dir(file: &str) -> Option<PathBuf> {
-    let abs = std::env::current_dir().ok()?.join(file);
-    let mut dir = abs.parent();
-    while let Some(d) = dir {
-        if d.join("tsconfig.json").is_file() {
-            return Some(d.to_owned());
-        }
-        dir = d.parent();
+fn find_tsconfig_dir(file: &str) -> Option<Arc<PathBuf>> {
+    let p = Path::new(file);
+    if p.is_absolute() {
+        return tsconfig_for_dir(p.parent()?).2;
     }
-    None
+    let abs = abs_path(file);
+    let start = abs.parent()?;
+    tsconfig_for_dir(start).2
 }
 
 impl Resolver {

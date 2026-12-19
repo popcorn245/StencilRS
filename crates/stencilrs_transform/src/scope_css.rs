@@ -12,6 +12,7 @@
 //! [`inject_scoping_selector`], [`collapse_ws`]); each says which pattern it stands for. The
 //! rest only run when a cheap check finds the literal they need.
 
+use std::borrow::Cow;
 use std::sync::LazyLock;
 
 use fancy_regex::Regex;
@@ -112,18 +113,6 @@ fn ci(literal: &str) -> String {
             }
         })
         .collect()
-}
-
-/// JS `escapeRegExpSpecialCharacters`.
-fn escape(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for c in text.chars() {
-        if ".*+?^${}()|[]\\".contains(c) {
-            out.push('\\');
-        }
-        out.push(c);
-    }
-    out
 }
 
 /// JS `str.replace(re, fn)`: every match when `all`, else the first.
@@ -273,7 +262,10 @@ static SAFE_PART_RE: LazyLock<Regex> = LazyLock::new(|| re(r"__part-([0-9]+)__")
 /// not followed by an ASCII word character, whose preceding character (`$1`, put back
 /// unchanged) the previous match did not consume. That last rule skips `SEL` written twice
 /// in a row. A backtracking regex over a whole stylesheet was the slowest step by far.
-fn replace_selector(css: &str, selector: &str, polyfill: &str) -> String {
+fn replace_selector<'a>(css: &'a str, selector: &str, polyfill: &str) -> Cow<'a, str> {
+    if !css.contains(selector) {
+        return Cow::Borrowed(css);
+    }
     let mut out = String::with_capacity(css.len());
     let mut last = 0;
     for (i, _) in css.match_indices(selector) {
@@ -288,8 +280,11 @@ fn replace_selector(css: &str, selector: &str, polyfill: &str) -> String {
         out.push_str(polyfill);
         last = end;
     }
+    if last == 0 {
+        return Cow::Borrowed(css);
+    }
     out.push_str(&css[last..]);
-    out
+    Cow::Owned(out)
 }
 
 static SUPPORTS_SELECTOR_RE: LazyLock<Regex> =
@@ -431,38 +426,51 @@ fn escape_blocks(input: &str) -> (String, Vec<String>) {
     (result, blocks)
 }
 
-fn insert_polyfill_host_in_css_text(css: &str) -> Result<String> {
+fn insert_polyfill_host_in_css_text(css: &str) -> Result<Cow<'_, str>> {
     let mut supports_blocks = Vec::new();
-    let css = if css.contains("@supports") {
-        replace_all(&SUPPORTS_SELECTOR_RE, css, |c| {
+    let css: Cow<'_, str> = if css.contains("@supports") {
+        Cow::Owned(replace_all(&SUPPORTS_SELECTOR_RE, css, |c| {
             supports_blocks.push(group(c, 1).to_string());
             Ok(format!(
                 "@supports selector(__supports_{}__)",
                 supports_blocks.len() - 1
             ))
-        })?
+        })?)
     } else {
-        css.to_string()
+        Cow::Borrowed(css)
     };
-    let css = replace_selector(&css, ":host-context", POLYFILL_HOST_CONTEXT);
-    let css = replace_selector(&css, ":host", POLYFILL_HOST);
-    let mut css = replace_selector(&css, "::slotted", POLYFILL_SLOTTED);
-    for (i, original) in supports_blocks.iter().enumerate() {
-        css = css.replacen(&format!("__supports_{i}__"), original, 1);
+    let css: Cow<'_, str> = match replace_selector(&css, ":host-context", POLYFILL_HOST_CONTEXT) {
+        Cow::Borrowed(_) => css,
+        Cow::Owned(s) => Cow::Owned(s),
+    };
+    let css: Cow<'_, str> = match replace_selector(&css, ":host", POLYFILL_HOST) {
+        Cow::Borrowed(_) => css,
+        Cow::Owned(s) => Cow::Owned(s),
+    };
+    let mut css: Cow<'_, str> = match replace_selector(&css, "::slotted", POLYFILL_SLOTTED) {
+        Cow::Borrowed(_) => css,
+        Cow::Owned(s) => Cow::Owned(s),
+    };
+    if !supports_blocks.is_empty() {
+        let mut owned = css.into_owned();
+        for (i, original) in supports_blocks.iter().enumerate() {
+            owned = owned.replacen(&format!("__supports_{i}__"), original, 1);
+        }
+        css = Cow::Owned(owned);
     }
     Ok(css)
 }
 
-fn convert_colon_rule(
-    css: &str,
+fn convert_colon_rule<'a>(
+    css: &'a str,
     polyfill: &str,
     re: &Regex,
     part_replacer: fn(&str, &str, &str) -> String,
-) -> Result<String> {
+) -> Result<Cow<'a, str>> {
     if !contains_ci(css, polyfill) {
-        return Ok(css.to_string());
+        return Ok(Cow::Borrowed(css));
     }
-    replace_all(re, css, |m| {
+    Ok(Cow::Owned(replace_all(re, css, |m| {
         let suffix = group(m, 3);
         if !group(m, 2).is_empty() {
             let mut r = Vec::new();
@@ -477,7 +485,7 @@ fn convert_colon_rule(
         } else {
             Ok(format!("{POLYFILL_HOST_NO_COMBINATOR}{suffix}"))
         }
-    })
+    })?))
 }
 
 fn colon_host_part_replacer(host: &str, part: &str, suffix: &str) -> String {
@@ -497,12 +505,15 @@ struct SlottedSelector {
     updated_selector: String,
 }
 
-fn convert_colon_slotted(css: &str, slot_scope_id: &str) -> Result<(String, Vec<SlottedSelector>)> {
-    let slot_class = format!(".{slot_scope_id} > ");
+fn convert_colon_slotted<'a>(
+    css: &'a str,
+    slot_scope_id: &str,
+) -> Result<(Cow<'a, str>, Vec<SlottedSelector>)> {
     let mut selectors = Vec::new();
     if !contains_ci(css, POLYFILL_SLOTTED) {
-        return Ok((css.to_string(), selectors));
+        return Ok((Cow::Borrowed(css), selectors));
     }
+    let slot_class = format!(".{slot_scope_id} > ");
     let css = replace_all(&CSS_COLON_SLOTTED_RE, css, |m| {
         let suffix = group(m, 3);
         if group(m, 2).is_empty() {
@@ -529,11 +540,18 @@ fn convert_colon_slotted(css: &str, slot_scope_id: &str) -> Result<(String, Vec<
         }
         Ok(slotted_selector)
     })?;
-    Ok((css, selectors))
+    Ok((Cow::Owned(css), selectors))
 }
 
-fn convert_shadow_dom_selectors(css: &str) -> String {
-    css.replace("::shadow", " ").replace("::content", " ")
+fn convert_shadow_dom_selectors(css: &str) -> Cow<'_, str> {
+    let has_shadow = css.contains("::shadow");
+    let has_content = css.contains("::content");
+    match (has_shadow, has_content) {
+        (false, false) => Cow::Borrowed(css),
+        (true, false) => Cow::Owned(css.replace("::shadow", " ")),
+        (false, true) => Cow::Owned(css.replace("::content", " ")),
+        (true, true) => Cow::Owned(css.replace("::shadow", " ").replace("::content", " ")),
+    }
 }
 
 fn is_line_terminator(c: char) -> bool {
@@ -593,7 +611,23 @@ impl ScopeMatcher {
 }
 
 /// `selector.replace(/\s{2,}/g, " ")`.
-fn collapse_ws(s: &str) -> String {
+fn collapse_ws(s: &str) -> Cow<'_, str> {
+    let mut run_len = 0usize;
+    let mut needs_collapse = false;
+    for c in s.chars() {
+        if is_js_ws(c) {
+            run_len += 1;
+            if run_len >= 2 {
+                needs_collapse = true;
+                break;
+            }
+        } else {
+            run_len = 0;
+        }
+    }
+    if !needs_collapse {
+        return Cow::Borrowed(s);
+    }
     let mut out = String::with_capacity(s.len());
     let mut run_start = None;
     let mut run_len = 0;
@@ -612,7 +646,7 @@ fn collapse_ws(s: &str) -> String {
     if let Some(start) = run_start {
         out.push_str(if run_len >= 2 { " " } else { &s[start..] });
     }
-    out
+    Cow::Owned(out)
 }
 
 /// Does the text contain the literal, ASCII case-insensitively (what the `i` flag matches)?
@@ -684,6 +718,31 @@ fn apply_simple_selector_scope(
 /// means the rest of the selector is unnested `(...)` groups. The lookahead rescans to the
 /// end at every combinator, so this decides it for every position in one backwards pass.
 fn combinators(selector: &str) -> Vec<(usize, &str, usize)> {
+    let has_parens = selector.as_bytes().iter().any(|&b| b == b'(' || b == b')');
+    if !has_parens {
+        let mut out = Vec::new();
+        let mut chars = selector.char_indices().peekable();
+        while let Some((i, c)) = chars.next() {
+            let is_sep = match c {
+                ' ' | '>' | '+' => true,
+                '~' => chars.peek().is_none_or(|&(_, n)| n != '='),
+                _ => false,
+            };
+            if !is_sep {
+                continue;
+            }
+            let mut end = i + 1;
+            while let Some(&(j, n)) = chars.peek() {
+                if !is_js_ws(n) {
+                    break;
+                }
+                end = j + n.len_utf8();
+                chars.next();
+            }
+            out.push((i, &selector[i..i + 1], end));
+        }
+        return out;
+    }
     // `outside[i]`: does `selector[i..]` match `(?:[^()]*\([^()]*\))*[^()]*$`? Read backwards,
     // that is two states: between groups, or inside one.
     let mut outside = vec![false; selector.len() + 1];
@@ -858,8 +917,11 @@ fn scope_selectors(
     })
 }
 
-fn replace_shadow_css_host(css: &str, host_scope_id: &str) -> String {
-    css.replace(POLYFILL_HOST_NO_COMBINATOR, &format!(".{host_scope_id}"))
+fn replace_shadow_css_host<'a>(css: &'a str, host_scope_id: &str) -> Cow<'a, str> {
+    if !css.contains(POLYFILL_HOST_NO_COMBINATOR) {
+        return Cow::Borrowed(css);
+    }
+    Cow::Owned(css.replace(POLYFILL_HOST_NO_COMBINATOR, &format!(".{host_scope_id}")))
 }
 
 fn scope_css_text(
@@ -882,34 +944,136 @@ fn scope_css_text(
         colon_host_context_part_replacer,
     )?;
     let (css, slotted) = convert_colon_slotted(&css, slot_scope_id)?;
-    let mut css = convert_shadow_dom_selectors(&css);
-    if !scope_id.is_empty() {
-        css = scope_selectors(
+    let css = convert_shadow_dom_selectors(&css);
+    let css: Cow<'_, str> = if !scope_id.is_empty() {
+        Cow::Owned(scope_selectors(
             &css,
             &ScopeMatcher::new(scope_id),
             scope_id,
             host_scope_id,
             slot_scope_id,
-        )?;
-    }
+        )?)
+    } else {
+        css
+    };
     let css = replace_shadow_css_host(&css, host_scope_id);
-    let css = if css.contains('*') {
-        replace_all(&STAR_RE, &css, |m| Ok(format!(" {} ", group(m, 1))))?
+    let css: Cow<'_, str> = if css.contains('*') {
+        Cow::Owned(replace_all(&STAR_RE, &css, |m| {
+            Ok(format!(" {} ", group(m, 1)))
+        })?)
     } else {
         css
     };
     let slotted = slotted
         .into_iter()
         .map(|s| SlottedSelector {
-            org_selector: replace_shadow_css_host(&s.org_selector, host_scope_id),
-            updated_selector: replace_shadow_css_host(&s.updated_selector, host_scope_id),
+            org_selector: replace_shadow_css_host(&s.org_selector, host_scope_id).into_owned(),
+            updated_selector: replace_shadow_css_host(&s.updated_selector, host_scope_id)
+                .into_owned(),
         })
         .collect();
     Ok((trim(&css).to_string(), slotted))
 }
 
+/// Replace every occurrence of `needle` followed by `\s*[,{]` or end-of-string (matching JS
+/// `new RegExp(escape(needle) + "(?=\\s*[,{]|$)", "g")`), without compiling a regex per selector.
+fn replace_slotted_selector(hay: &str, needle: &str, replacement: &str) -> Option<String> {
+    if needle.is_empty() || !hay.contains(needle) {
+        return None;
+    }
+    let mut out = String::with_capacity(hay.len());
+    let mut last = 0;
+    let mut search = 0;
+    let mut matched = false;
+    while let Some(rel) = hay[search..].find(needle) {
+        let start = search + rel;
+        let end = start + needle.len();
+        let after = &hay[end..];
+        let ok = after.is_empty() || after.trim_start_matches(is_js_ws).starts_with([',', '{']);
+        if ok {
+            out.push_str(&hay[last..start]);
+            out.push_str(replacement);
+            last = end;
+            search = end;
+            matched = true;
+        } else {
+            search = start + hay[start..].chars().next().map_or(1, char::len_utf8);
+        }
+    }
+    if !matched {
+        return None;
+    }
+    out.push_str(&hay[last..]);
+    Some(out)
+}
+
+/// True when `expand_part_selectors` is guaranteed to return `css` unchanged: no `::part(`,
+/// balanced `{}` braces (no `%BLOCK%` artifacts), no empty/whitespace-only selectors before `{` or
+/// `;`, and every top-level `,` is already normalized as `", "` between non-empty trimmed parts.
+fn can_skip_expand_part_selectors(css: &str) -> bool {
+    if css.contains("::part(") || css.contains(BLOCK_PLACEHOLDER) {
+        return false;
+    }
+    let mut depth = 0usize;
+    let mut has_selector = false;
+    for (i, c) in css.char_indices() {
+        match c {
+            '{' => {
+                if depth == 0 && !has_selector {
+                    return false;
+                }
+                depth += 1;
+                has_selector = false;
+            }
+            '}' => {
+                if depth == 0 {
+                    return false;
+                }
+                depth -= 1;
+                has_selector = false;
+            }
+            ';' if depth == 0 => {
+                if !has_selector {
+                    return false;
+                }
+                has_selector = false;
+            }
+            ',' if depth == 0 => {
+                // Previous char must not be whitespace or a rule boundary (`;`, `{`, `}`).
+                let prev_ok = css[..i]
+                    .chars()
+                    .next_back()
+                    .is_some_and(|ch| !is_js_ws(ch) && !matches!(ch, ';' | '{' | '}' | ','));
+                if !prev_ok {
+                    return false;
+                }
+                // Must be followed by a single ASCII space and then a non-whitespace, non-boundary char.
+                let Some(rest) = css[i + 1..].strip_prefix(' ') else {
+                    return false;
+                };
+                let next_ok = rest
+                    .chars()
+                    .next()
+                    .is_some_and(|ch| !is_js_ws(ch) && !matches!(ch, ';' | '{' | '}' | ','));
+                if !next_ok {
+                    return false;
+                }
+                has_selector = true;
+            }
+            _ if depth == 0 && !is_js_ws(c) => {
+                has_selector = true;
+            }
+            _ => {}
+        }
+    }
+    depth == 0
+}
+
 /// `selector::part(a b)` also matches `selector [part~="a"][part~="b"]`.
 fn expand_part_selectors(css: &str) -> Result<String> {
+    if can_skip_expand_part_selectors(css) {
+        return Ok(css.to_string());
+    }
     process_rules(css, |mut rule| {
         if rule.selector.starts_with('@') {
             return Ok(rule);
@@ -964,10 +1128,10 @@ pub fn scope_css(
     } else {
         Vec::new()
     };
-    let mut css = if has_comment {
-        replace_all(&COMMENT_RE, css, |_| Ok(String::new()))?
+    let mut css: Cow<'_, str> = if has_comment {
+        Cow::Owned(replace_all(&COMMENT_RE, css, |_| Ok(String::new()))?)
     } else {
-        css.to_string()
+        Cow::Borrowed(css)
     };
     let mut org_selectors: Vec<(String, String)> = Vec::new();
     if comment_original_selector {
@@ -983,20 +1147,26 @@ pub fn scope_css(
                 Ok(rule)
             })
         }
-        css = comment_selectors(&css, &mut org_selectors)?;
+        css = Cow::Owned(comment_selectors(&css, &mut org_selectors)?);
     }
     let (scoped, slotted) = scope_css_text(&css, scope_id, &host_scope_id, &slot_scope_id)?;
-    let mut css = std::iter::once(scoped.as_str())
-        .chain(comments_with_hash)
-        .collect::<Vec<_>>()
-        .join("\n");
+    let mut css = if comments_with_hash.is_empty() {
+        scoped
+    } else {
+        std::iter::once(scoped.as_str())
+            .chain(comments_with_hash)
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
     for (placeholder, comment) in &org_selectors {
         css = css.replacen(placeholder.as_str(), comment, 1);
     }
     for s in &slotted {
-        let re = re(&format!(r"{}(?=\s*[,{{]|$)", escape(&s.org_selector)));
-        let hay = css.clone();
-        css = replace_all(&re, &hay, |_| Ok(s.updated_selector.clone()))?;
+        if let Some(replaced) =
+            replace_slotted_selector(&css, &s.org_selector, &s.updated_selector)
+        {
+            css = replaced;
+        }
     }
     expand_part_selectors(&css)
 }

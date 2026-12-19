@@ -429,6 +429,32 @@ nonce must be fresh per response. The `<script type="rs/state">` data block carr
 apply to it. Without a nonce the output is byte-identical to before. `engine.nonce(...)` is middleware that sets `res.locals.stencil.nonce`
 (the same as `res.render(view, { stencil: { nonce } })`); a nonce per request is part of the render options, so it misses `renderCache`.
 
+### Single-pass rendering: `singlePass` (on by default)
+
+```js
+const render = await createRenderer(load, { renderer: 'string', singlePass: false }); // off; or per render: render(html, { singlePass: false }), or STENCILRS_SINGLE_PASS=0
+```
+
+The string renderer writes a page in one pass over its component tree when it can. The string variant of an SSR build (`stringRenderer: true`) gives each eligible
+component a compiled `static __ssr`: a function that writes the component's HTML and state from its props, with no instance, no template values and no `JSON.stringify`.
+Eligible is a light or scoped component with no lifecycle hook, constructor, `@Listen`, `@Watch`, `@Event`, reflected prop or base class, literal member defaults, and a
+`render()` that is variable declarations and one returned JSX tree of plain elements, text, static child components and `.map()` / `Array.from({ length })` lists of them.
+Other light and scoped components with no lifecycle hook, `@Listen`, reflected prop, style modes or async `render()` go through the single pass's own instance path.
+
+Which pages it takes:
+
+- The first render of a page (by its markup) is the general renderer's. The single pass takes the page from the second render on, and only if that first render met
+  nothing it does not model: a shadow component, a hook, an `h()` vnode, `<Host>`, a value that is not a string, number, boolean or template, and so on. A page it does not
+  take costs nothing more than before, and no `render()` runs twice for it.
+- If a later render meets such a thing after all (a value of another type than in the first render), the general renderer renders that page again from the start, so a
+  `render()` with side effects (a module-level counter) runs twice that once. The component where it happened is not tried in a single pass again, and a page that keeps
+  falling back (more than one render in nine) stops being tried.
+- The output is the general renderer's, byte for byte, in every mode (`spike/compare/check-identical.mjs`).
+
+The 500-card page (`spike/compare/bench-ab.mjs`, 4 shared vCPUs, median / p25 ms): `singlePass` on 0.57 / 0.48, off 1.63 / 1.25, `solid-js` `renderToString` 0.70 / 0.56.
+The Express bench's scoped page (`list-50-scoped`): 0.10 ms on, 0.58 ms off. Its shadow page (`list-50`) is the general renderer's either way.
+`stringRenderer: { ssrRender: false }` (or `STENCILRS_SSR_RENDER=0`) builds the variant without the compiled functions.
+
 ### Smaller resumable HTML: `compactIds` (`'auto'` by default)
 
 ```js

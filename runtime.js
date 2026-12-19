@@ -34,6 +34,22 @@ const F_HYDRATE = typeof __RS_FEAT_HYDRATE__ === 'undefined' || !!__RS_FEAT_HYDR
 const F_RESUME = F_HYDRATE && (typeof __RS_FEAT_RESUME__ === 'undefined' || !!__RS_FEAT_RESUME__);
 // Components without shadow DOM: slot relocation, scoped and global style injection, `scoped` classes.
 const F_LIGHT = typeof __RS_FEAT_LIGHT__ === 'undefined' || !!__RS_FEAT_LIGHT__;
+// Fine-grained internal build-scan capabilities (all on unless folded out by `runtime-features.js`).
+const F_SCOPED = F_LIGHT && (typeof __RS_OPT_SCOPED__ === 'undefined' || !!__RS_OPT_SCOPED__);
+const O_ATTR = typeof __RS_OPT_ATTR__ === 'undefined' || !!__RS_OPT_ATTR__;
+const O_EVENT = typeof __RS_OPT_EVENT__ === 'undefined' || !!__RS_OPT_EVENT__;
+const O_CLS = typeof __RS_OPT_CLS__ === 'undefined' || !!__RS_OPT_CLS__;
+const O_STYLE = typeof __RS_OPT_STYLE__ === 'undefined' || !!__RS_OPT_STYLE__;
+const O_REF = typeof __RS_OPT_REF__ === 'undefined' || !!__RS_OPT_REF__;
+const O_TEXT = typeof __RS_OPT_TEXT__ === 'undefined' || !!__RS_OPT_TEXT__;
+const O_SVG = typeof __RS_OPT_SVG__ === 'undefined' || !!__RS_OPT_SVG__;
+const O_HOST = typeof __RS_OPT_HOST__ === 'undefined' || !!__RS_OPT_HOST__;
+const O_MODE = typeof __RS_OPT_MODE__ === 'undefined' || !!__RS_OPT_MODE__;
+const O_REFLECT = typeof __RS_OPT_REFLECT__ === 'undefined' || !!__RS_OPT_REFLECT__;
+const O_LISTEN = typeof __RS_OPT_LISTEN__ === 'undefined' || !!__RS_OPT_LISTEN__;
+const O_WATCH = typeof __RS_OPT_WATCH__ === 'undefined' || !!__RS_OPT_WATCH__;
+const O_HOOKS = typeof __RS_OPT_HOOKS__ === 'undefined' || !!__RS_OPT_HOOKS__;
+const O_EXTEND = typeof __RS_OPT_EXTEND__ === 'undefined' || !!__RS_OPT_EXTEND__;
 // Signals as part values (`{count}`), Stencil's and TC39's.
 const F_SIGNALS = typeof __RS_FEAT_SIGNALS__ === 'undefined' || !!__RS_FEAT_SIGNALS__;
 // `h()` vnodes rendered by node parts, and spreads: code that calls `h` directly (functional components).
@@ -52,6 +68,12 @@ let noHydrate = false;
 let held = [];
 let loading;
 const SVG_NS = 'http://www.w3.org/2000/svg';
+const isArr = Array.isArray;
+const defProp = Object.defineProperty;
+const hasOwn = Object.hasOwn;
+const mkText = (s = '') => document.createTextNode(s);
+const mkCmt = () => document.createComment('');
+const err = (e) => console.error(e);
 
 /**
  * A compiled template. `html` marks each element with dynamic parts with an `rs` attribute and
@@ -59,34 +81,62 @@ const SVG_NS = 'http://www.w3.org/2000/svg';
  * `host` lists the parts bound to the host element (`<Host>` attributes), which come first in
  * the values.
  */
-export const template = (html, parts = [], svg = false, host = null) => ({ html, parts, svg, host, el: null, marks: 0 });
+export const template = (html, parts = [], svg = false, host = null) => ({ h: html, p: parts, g: svg, H: host, e: null });
 
 /** A template and the values of its parts: what compiled JSX evaluates to. */
 export const t = (tmpl, v, k) => ({ $t: tmpl, v, k });
 
 const prepare = (tmpl) => {
-  globalThis.$rsLazy?.(tmpl.html); // a `lazy` build (lazy-client.js): loads the tags this template writes that are not there yet
-  if (F_RESUME && (!F_LAZYH || H)) H.prepare(tmpl.html);
+  globalThis.$rsLazy?.(tmpl.h); // a `lazy` build (lazy-client.js): loads the tags this template writes that are not there yet
+  if (F_RESUME && (!F_LAZYH || H)) H.prepare(tmpl.h);
   const te = document.createElement('template');
-  te.innerHTML = tmpl.svg ? `<svg>${tmpl.html}</svg>` : tmpl.html;
+  te.innerHTML = O_SVG && tmpl.g ? `<svg>${tmpl.h}</svg>` : tmpl.h;
   let content = te.content;
-  if (tmpl.svg) {
+  if (O_SVG && tmpl.g) {
     const svg = content.firstChild;
     content = document.createDocumentFragment();
     while (svg.firstChild) content.appendChild(svg.firstChild);
   }
-  // Number the marked nodes in document order; strip the attribute marks.
-  const walker = document.createTreeWalker(content, 129 /* elements and comments */);
-  const order = [];
-  let i = 0;
-  for (let n = walker.nextNode(); n; n = walker.nextNode(), i++) {
-    if (n.nodeType === 8 ? n.data === MARK : n.hasAttribute(MARK)) {
-      order.push(i);
-      if (n.nodeType === 1) n.removeAttribute(MARK);
+  // Walk the template once to strip `rs` marks and record compact navigation ops
+  // (`0` = firstChild, `>0` = N nextSiblings, `-1` = mark, `-2` = parentNode) so clones skip TreeWalker.
+  const ops = [];
+  let hasSvg = O_SVG && tmpl.g;
+  const walk = (parent) => {
+    let any = false, skip = 0, entered = false;
+    for (let n = parent.firstChild; n; n = n.nextSibling) {
+      const nt = n.nodeType;
+      const isMark = nt === 8 ? n.data === MARK : nt === 1 && n.hasAttribute(MARK);
+      if (isMark && nt === 1) {
+        n.removeAttribute(MARK);
+        if (O_SVG && !hasSvg && n.namespaceURI === SVG_NS) hasSvg = true;
+      }
+      const len = ops.length;
+      if (isMark || (nt === 1 && n.firstChild)) {
+        if (!entered) {
+          ops.push(0);
+          if (skip) ops.push(skip);
+        } else ops.push(skip + 1);
+        if (isMark) ops.push(-1);
+        const sub = nt === 1 && n.firstChild ? walk(n) : false;
+        if (isMark || sub) {
+          if (sub) ops.push(-2);
+          any = entered = true;
+          skip = 0;
+        } else {
+          ops.length = len;
+          skip++;
+        }
+      } else skip++;
     }
-  }
-  tmpl.el = content;
-  tmpl.order = order;
+    return any;
+  };
+  walk(content);
+  while (ops.length && ops[ops.length - 1] === -2) ops.pop();
+  const first = content.firstChild;
+  tmpl.e = content;
+  tmpl.s = first && !first.nextSibling && first.nodeType === 1 ? first : null;
+  tmpl.o = ops;
+  if (O_SVG) tmpl.S = hasSvg;
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -100,44 +150,36 @@ const prepare = (tmpl) => {
 // number instead of creating it, so the server's DOM is kept as it is. Any disagreement (a
 // missing number, another tag) throws MISMATCH and the host renders again from scratch.
 
-const MISMATCH = { mismatch: true };
-const claim = (host, shape, make) => {
-  if (!host) return make();
-  const map = F_HYDRATE && host.__adoptMap;
-  if (map) {
-    const n = map.get(host.__seq++);
-    if (n === undefined || (n.nodeType === 1 ? n.localName : n.nodeType) !== shape) throw MISMATCH;
-    return n;
-  }
+const claimServer = (host, make) => {
   const n = make();
-  if (SERVER) {
+  if (SERVER && host) {
     (n.__rsn ||= []).push(host.__seq++);
     n.__rsh = host;
   }
   return n;
 };
-const adopting = (host) => F_HYDRATE && !!(host && host.__adoptMap);
+const claim = (host, shape, make) => (F_HYDRATE && host && host.__adoptMap ? H.claim(host, shape) : SERVER ? claimServer(host, make) : make());
 
-const instantiate = (orig, host) => {
-  const tmpl = F_LIGHT ? rescope(orig, host) : orig;
-  if (!tmpl.el) prepare(tmpl);
-  if (F_HYDRATE && adopting(host)) {
+const instantiate = (orig, host, trackTop) => {
+  const tmpl = F_SCOPED ? rescope(orig, host) : orig;
+  if (!tmpl.e) prepare(tmpl);
+  if (F_HYDRATE && host && host.__adoptMap) {
     const inst = H.adopt(tmpl, host);
     inst.h = host;
-    inst.tmpl = orig;
+    inst.t = orig;
     return inst;
   }
-  const inst = cloneInstance(tmpl, host);
+  const inst = cloneInstance(tmpl, host, trackTop);
   inst.h = host;
-  inst.tmpl = orig;
+  inst.t = orig;
   if (SERVER && host) {
-    for (const n of inst.top) if (n !== inst.start) claim(host, 0, () => n);
-    for (const p of inst.marked) claim(host, 0, () => p);
+    for (const n of inst.o) if (n !== inst.a) claimServer(host, () => n);
+    for (const p of inst.m) claimServer(host, () => p);
     // A template with something the client must run (an event, a ref, a spread, a slot): a
     // list holding one can't be kept as the server left it (see `setList`).
-    if ((tmpl.live ??= tmpl.parts.some(([, type]) => type === 2 || (type >= 5 && type !== 8)))) host.__live = (host.__live | 0) + 1;
+    if ((tmpl.l ??= tmpl.p.some(([, type]) => type === 2 || (type >= 5 && type !== 8)))) host.__live = (host.__live | 0) + 1;
   }
-  inst.marked = null;
+  inst.m = null;
   return inst;
 };
 
@@ -158,56 +200,75 @@ const rescope = (tmpl, host) => {
   if (!sc) return tmpl;
   const old = `sc-${host.constructor.__meta.tag}`;
   // A template of the component's own file carries `sc-<tag>`; one from another module carries none and takes the scope of the host rendering it.
-  const own = (tmpl.$o ??= / class="(?:[^"]* )?sc-/.test(tmpl.html));
+  const own = (tmpl.$o ??= / class="(?:[^"]* )?sc-/.test(tmpl.h));
   // (A scoped component with no styles has no scope class on its own elements either.)
   if (own ? sc === old : !host.constructor.__meta.style) return tmpl;
   return ((tmpl.$m ||= {})[sc] ||= {
     ...tmpl,
-    el: null,
-    html: own
-      ? tmpl.html.replace(/ class="([^"]*)"/g, (_, c) => ` class="${c.split(' ').map((k) => (k === old ? sc : k === `${old}-s` ? `${sc}-s` : k)).join(' ')}"`)
-      : stamp(tmpl.html, sc),
+    e: null,
+    h: own
+      ? tmpl.h.replace(/ class="([^"]*)"/g, (_, c) => ` class="${c.split(' ').map((k) => (k === old ? sc : k === `${old}-s` ? `${sc}-s` : k)).join(' ')}"`)
+      : stamp(tmpl.h, sc),
   });
 };
 
-/** The marked nodes of a template's content (or a clone of it), in order: `order` is their places among its elements and comments. */
-const pick = (frag, order) => {
+/** The marked nodes of a template's content (or a clone of it), in order, by replaying `ops` via firstChild/nextSibling. */
+const pick = (root, ops, i = 0) => {
   const marked = [];
-  if (order.length) {
-    const walker = document.createTreeWalker(frag, 129);
-    let i = 0, j = 0, want = order[0];
-    for (let n = walker.nextNode(); n; n = walker.nextNode(), i++) {
-      if (i === want) {
-        marked.push(n);
-        want = order[++j];
-        if (want === undefined) break;
-      }
-    }
+  let cur = root;
+  for (; i < ops.length; i++) {
+    let o = ops[i];
+    if (o === -1) marked.push(cur);
+    else if (o === -2) cur = cur.parentNode;
+    else if (o === 0) cur = cur.firstChild;
+    else while (o--) cur = cur.nextSibling;
   }
   return marked;
 };
 
-const cloneInstance = (tmpl, host) => {
-  const frag = document.importNode(tmpl.el, true);
-  const marked = pick(frag, tmpl.order);
-  const parts = tmpl.parts.map(([m, type, name]) => makePart(type, marked[m], name, marked[m].namespaceURI === SVG_NS, host));
+/** Whether a template placed before `marker` could have its top-level nodes relocated by another light-DOM host. */
+const needsTop = (marker, host) => {
+  if (marker.__lp !== undefined) return true;
+  const p = marker.parentNode;
+  return !!p && p !== host && !p.__flat && (p.nodeType === 11 ? !p.host : p.nodeType === 1 && p.localName.includes('-'));
+};
+
+const cloneInstance = (tmpl, host, trackTop) => {
+  const single = !SERVER && !(F_LIGHT && trackTop) && tmpl.s;
+  const frag = document.importNode(single || tmpl.e, true);
+  const marked = pick(frag, tmpl.o, single ? 1 : 0);
+  const hasSvg = O_SVG && tmpl.S;
+  const ps = tmpl.p;
+  const n = ps.length;
+  const parts = new Array(n);
+  for (let i = 0; i < n; i++) {
+    const p = ps[i], node = marked[p[0]];
+    parts[i] = makePart(p[1], node, p[2], O_SVG && hasSvg && node.namespaceURI === SVG_NS, host);
+  }
+  if (single) return { t: tmpl, f: frag, p: parts, a: frag, b: frag, o: null, P: null, m: marked };
   // An empty text node first, so the instance is a contiguous range from `start` to `end`
   // (a hole at either edge inserts its content inside it).
-  const start = document.createTextNode('');
+  const start = mkText();
   frag.insertBefore(start, frag.firstChild);
-  // The top-level nodes and holes, for when a slotting host scatters them (see `place`).
-  const top = Array.from(frag.childNodes);
+  // The top-level nodes and holes, for when a slotting host scatters them (see `place`), or when the server claims them.
+  const top = (F_LIGHT && trackTop) || (SERVER && host) ? Array.from(frag.childNodes) : null;
   let topParts = null;
-  for (const p of parts) if ((p instanceof NodePart || (F_LIGHT && p instanceof SlotPart)) && p.m.parentNode === frag) (topParts ||= new Map()).set(p.m, p);
-  return { tmpl, frag, parts, start, end: frag.lastChild, top, topParts, marked };
+  if (F_LIGHT && trackTop) {
+    for (const p of parts) if ((p instanceof NodePart || p instanceof SlotPart) && p.m.parentNode === frag) (topParts ||= new Map()).set(p.m, p);
+  }
+  return { t: tmpl, f: frag, p: parts, a: start, b: frag.lastChild, o: top, P: topParts, m: marked };
+};
+
+const setPart = (p, v, host) => {
+  if (F_SIGNALS && (p.$s !== undefined || (v !== null && typeof v === 'object' && v.$t === undefined && !isArr(v) && isSignal(v)))) bind(p, v, host);
+  else p.set(v);
 };
 
 const update = (inst, values, offset = 0) => {
-  const parts = inst.parts;
+  const parts = inst.p;
   for (let i = 0; i < parts.length; i++) {
-    const v = values[i + offset];
-    if (F_SIGNALS && (bound || (v !== null && typeof v === 'object' && isSignal(v)))) bind(parts[i], v, inst.h);
-    else parts[i].set(v);
+    if (F_SIGNALS) setPart(parts[i], values[i + offset], inst.h);
+    else parts[i].set(values[i + offset]);
   }
 };
 
@@ -227,8 +288,6 @@ const update = (inst, values, offset = 0) => {
 
 let sig = F_SIGNALS ? globalThis.__RS_SIGNALS__ || null : null;
 if (F_SIGNALS) globalThis.__RS_BIND__ = (s) => (sig = s);
-/** Whether any part was ever bound: until then, parts take their values without a look. */
-let bound = false;
 const subscribes = (v) => typeof v.peek === 'function' && typeof v.subscribe === 'function';
 const isSignal = (v) => subscribes(v) || (sig !== null && sig.is(v));
 const follow = (p) => {
@@ -243,10 +302,10 @@ const follow = (p) => {
 // per write by the caller, or null), written straight to a hole already showing text (NodePart) or
 // to a text-only element's text (TextPart, no `defer`). Anything else goes through `set`.
 const put = (p, v, t) => {
-  if (t !== null && p.text && !p.defer && (p instanceof NodePart || p instanceof TextPart)) {
+  if (t !== null && p.t && !(F_HYDRATE && p.defer) && (p instanceof NodePart || (O_TEXT && p instanceof TextPart))) {
     if (p instanceof NodePart) {
-      if (p.v !== v) (p.v = v), (p.text.data = t);
-    } else if (p.s !== t) (p.s = t), (p.text.data = t);
+      if (p.v !== v) (p.v = v), (p.t.data = t);
+    } else if (p.s !== t) (p.s = t), (p.t.data = t);
   } else p.set(v);
 };
 // Stencil signals: one subscription per source signal, however many parts show it, fanned out to
@@ -313,10 +372,9 @@ const join = (s, p) => {
   };
 };
 const bind = (p, v, host) => {
-  if (v !== null && typeof v === 'object' && isSignal(v)) {
+  if (v !== null && typeof v === 'object' && v.$t === undefined && !isArr(v) && isSignal(v)) {
     if (p.$s === v) return;
     if (p.$u) p.$u();
-    bound = true;
     p.$s = v;
     if (host) {
       (host.__sb ||= new Set()).add(p);
@@ -336,9 +394,9 @@ const unbind = (p, host) => {
 };
 /** Ends the bindings in what a node part holds (the part's own binding stays). */
 const unbindIn = (p, host) => {
-  if (p.inst) for (const q of p.inst.parts) unbindAll(q, p.inst.h);
-  else if (p.list) for (const e of p.list) unbindAll(e.part, host);
-  else if (p.hkids) unbindAll(p.hkids, host);
+  if (p.i) for (const q of p.i.p) unbindAll(q, p.i.h);
+  else if (p.l) for (const e of p.l) unbindAll(e.p, host);
+  else if (p.K) unbindAll(p.K, host);
 };
 const unbindAll = (p, host) => {
   if (p.$s !== undefined) unbind(p, host);
@@ -369,23 +427,21 @@ const removeRange = (start, end) => {
 // through the host (`__adopt`), and such ranges are removed or moved node by node.
 const nativeInsert = Node.prototype.insertBefore;
 const ins = (parent, node, ref) => nativeInsert.call(parent, node, ref);
-const place = (node, ref) => {
-  const lp = F_LIGHT ? ref.__lp : undefined;
-  if (lp === undefined) ins(ref.parentNode, node, ref);
-  else lp.__adopt(node, ref);
-};
-const drop = (n) => {
-  detach(n);
-  const lp = F_LIGHT ? n.__lp : undefined;
-  if (lp !== undefined) {
-    lp.__slotted.delete(n);
-    if (n.__slot) n.__slot.remove(n);
-    n.__slot = null;
-  }
-};
+const place = (node, ref) => (F_LIGHT && ref.__lp !== undefined ? ref.__lp.__adopt(node, ref) : ins(ref.parentNode, node, ref));
+const drop = F_LIGHT
+  ? (n) => {
+      detach(n);
+      const lp = n.__lp;
+      if (lp !== undefined) {
+        lp.__slotted.delete(n);
+        if (n.__slot) n.__slot.remove(n);
+        n.__slot = null;
+      }
+    }
+  : detach;
 const instNodes = (inst, out) => {
-  for (const n of inst.top) {
-    const p = inst.topParts && inst.topParts.get(n);
+  for (const n of inst.o) {
+    const p = inst.P && inst.P.get(n);
     if (p) partNodes(p, out);
     out.push(n);
   }
@@ -397,23 +453,23 @@ const partNodes = (p, out) => {
     return partNodes(p.fallback, out);
   }
   if (F_HYDRATE && p.defer) H.undefer(p);
-  if (p.inst) instNodes(p.inst, out);
-  else if (p.text) out.push(p.text);
-  else if (p.node) out.push(p.node);
-  else if (F_VNODE && p.hel) out.push(p.hel);
-  else if (p.list) for (const e of p.list) entryNodes(e, out);
+  if (p.i) instNodes(p.i, out);
+  else if (p.t) out.push(p.t);
+  else if (p.n) out.push(p.n);
+  else if (F_VNODE && p.e) out.push(p.e);
+  else if (p.l) for (const e of p.l) entryNodes(e, out);
   return out;
 };
 const entryNodes = (e, out) => {
-  out.push(e.start);
-  partNodes(e.part, out);
-  out.push(e.part.m);
+  out.push(e.s);
+  partNodes(e.p, out);
+  out.push(e.p.m);
   return out;
 };
 const removeEntry = (e) => {
-  if (F_SIGNALS && bound) unbindAll(e.part, e.part.host);
-  if (F_LIGHT && e.start.__lp !== undefined) for (const n of entryNodes(e, [])) drop(n);
-  else removeRange(e.start, e.part.m);
+  if (F_SIGNALS && e.p.h?.__sb?.size) unbindAll(e.p, e.p.h);
+  if (F_LIGHT && e.s.__lp !== undefined) for (const n of entryNodes(e, [])) drop(n);
+  else removeRange(e.s, e.p.m);
 };
 
 const moveRange = (start, end, parent, before) => {
@@ -429,236 +485,317 @@ const moveRange = (start, end, parent, before) => {
 // Parts
 
 const off = (what) => {
-  throw new Error(`stencilrs runtime: ${what} is not in this build (runtimeFeatures)`);
+  throw new Error(`stencilrs: ${what} not in build`);
 };
 const makePart = (type, node, name, svg, host) => {
   switch (type) {
     case 0: return new NodePart(node, host);
-    case 1: {
+    case 1: if (O_ATTR) {
       const p = new AttrPart(node, name, svg);
       if (SERVER) p.h = host;
       return p;
-    }
-    case 2: {
+    } break;
+    case 2: if (O_EVENT) {
       const p = new EventPart(node, name);
-      // The server lists the events each component listens to, for resuming (see `resumable`).
-      // and, on each element, what it listens to and for whom (`r:e`), so an event wakes only
-      // the component whose handler it reaches.
       if (SERVER && host) {
-        (host.__evs ||= new Set()).add(p.type);
-        (node.__rse ||= new Set()).add(p.type);
+        (host.__evs ||= new Set()).add(p.t);
+        (node.__rse ||= new Set()).add(p.t);
         node.__rseh = host;
       }
       return p;
-    }
-    case 3: return new ClassPart(node);
-    case 4: return new StylePart(node);
-    case 5: return new RefPart(node);
+    } break;
+    case 3: if (O_CLS) return new ClassPart(node); break;
+    case 4: if (O_STYLE) return new StylePart(node); break;
+    case 5: if (O_REF) return new RefPart(node); break;
     case 6: return F_VNODE ? new SpreadPart(node, svg) : off('spread');
-    case 7: return F_LIGHT ? new SlotPart(node, name, host) : off('<slot> outside shadow DOM');
-    case 8: return new TextPart(node, host);
-    default: throw new Error(`stencilrs runtime: unknown part type ${type}`);
+    case 7: return F_LIGHT ? new SlotPart(node, name, host) : off('slot');
+    case 8: if (O_TEXT) return new TextPart(node, host); break;
   }
+  throw new Error(`stencilrs: part ${type}`);
+};
+
+const keyOf = (item) => (item != null && item.k != null ? item.k : undefined);
+const mountEntries = (host, items, lo, hi, next, anchor, parent, adopt, slotted) => {
+  if (F_HYDRATE && adopt) return H.mount(host, items, lo, hi, next);
+  if (!SERVER && !(F_LIGHT && slotted)) {
+    const df = document.createDocumentFragment();
+    if (F_LIGHT && parent && parent.nodeType === 1 && !parent.localName.includes('-')) df.__flat = true;
+    const inSvg = F_VNODE && parent && parent.namespaceURI === SVG_NS;
+    for (let i = lo; i <= hi; i++) {
+      const item = items[i];
+      const s = mkText();
+      const m = mkCmt();
+      const p = new NodePart(m, host);
+      df.appendChild(s);
+      df.appendChild(m);
+      if (!inSvg) p.set(item);
+      next[i] = { k: keyOf(item), s, p };
+    }
+    ins(parent, df, anchor);
+    if (inSvg) for (let i = lo; i <= hi; i++) next[i].p.set(items[i]);
+    return;
+  }
+  for (let i = lo; i <= hi; i++) {
+    const s = claimServer(host, mkText);
+    next[i] = { k: keyOf(items[i]), s, p: new NodePart(claimServer(host, mkCmt), host) };
+  }
+  let ref = anchor;
+  for (let i = hi; i >= lo; i--) {
+    const e = next[i];
+    place(e.s, ref);
+    place(e.p.m, ref);
+    e.p.set(items[i]);
+    ref = e.s;
+  }
+};
+
+/** Items are matched by `key` when they have one, by position otherwise. */
+const setList = (part, items) => {
+  const host = part.h;
+  const newLen = items.length;
+  const old = part.l;
+  const oldLen = old ? old.length : 0;
+  if (newLen === 0) {
+    for (let j = 0; j < oldLen; j++) removeEntry(old[j]);
+    part.l = [];
+    return;
+  }
+  const parent = part.m.parentNode;
+  const adopt = F_HYDRATE && !!(host && host.__adoptMap);
+  const slotted = F_LIGHT && part.m.__lp !== undefined;
+  // Fast path (a): initial mount (`oldLen === 0`).
+  if (oldLen === 0) {
+    const a = SERVER && host ? host.__seq : 0;
+    const live = SERVER && host ? host.__live | 0 : 0;
+    const next = new Array(newLen);
+    mountEntries(host, items, 0, newLen - 1, next, part.m, parent, adopt, slotted);
+    part.l = next;
+    // On the server: the claims a first render of this list took, when nothing in it has to run
+    // on the client. The serializer writes them on the marker, so a client can skip the list.
+    if (SERVER && host && (host.__live | 0) === live) {
+      part.m.__rsr = [a, host.__seq - 1];
+      next[0].s.__rsdOf = part.m;
+    }
+    return;
+  }
+  // Fast path (b): common prefix & suffix trim, updating matched entries in-place in one pass.
+  let head = 0;
+  while (head < oldLen && head < newLen && old[head].k === keyOf(items[head])) {
+    old[head].p.set(items[head]);
+    head++;
+  }
+  if (head === oldLen && head === newLen) return;
+  let oldEnd = oldLen - 1;
+  let newEnd = newLen - 1;
+  while (oldEnd >= head && newEnd >= head) {
+    const ek = old[oldEnd].k;
+    const ik = keyOf(items[newEnd]);
+    if (ek === undefined ? (ik === undefined && oldEnd === newEnd) : ek === ik) {
+      old[oldEnd].p.set(items[newEnd]);
+      oldEnd--;
+      newEnd--;
+    } else break;
+  }
+  // Pure deletion (tail, middle, or head: no new entries, no moves).
+  if (head > newEnd) {
+    for (let j = head; j <= oldEnd; j++) removeEntry(old[j]);
+    old.splice(head, oldEnd - head + 1);
+    return;
+  }
+  const next = new Array(newLen);
+  for (let i = 0; i < head; i++) next[i] = old[i];
+  const shift = oldLen - newLen;
+  for (let i = newEnd + 1; i < newLen; i++) next[i] = old[i + shift];
+  const anchor = oldEnd + 1 < oldLen ? old[oldEnd + 1].s : part.m;
+  // Pure insertion (append, prepend, or middle insert: no removals, no moves).
+  if (head > oldEnd) {
+    mountEntries(host, items, head, newEnd, next, anchor, parent, adopt, slotted);
+    part.l = next;
+    return;
+  }
+  // General middle reconciliation (only over `head..oldEnd` vs `head..newEnd`).
+  const midOldLen = oldEnd - head + 1;
+  const midNewLen = newEnd - head + 1;
+  let byKey = null;
+  for (let j = head; j <= oldEnd; j++) if (old[j].k !== undefined) (byKey ||= new Map()).set(old[j].k, j);
+  const from = new Int32Array(midNewLen); // old index of each middle entry, -1 when new
+  const used = new Uint8Array(midOldLen);
+  let maxFrom = -1;
+  let moved = false;
+  for (let m = 0; m < midNewLen; m++) {
+    const i = head + m;
+    const k = keyOf(items[i]);
+    let j;
+    if (k !== undefined) j = byKey ? byKey.get(k) : undefined;
+    else if (i <= oldEnd && old[i].k === undefined) j = i;
+    if (j !== undefined && !used[j - head]) {
+      used[j - head] = 1;
+      next[i] = old[j];
+      from[m] = j;
+      if (j < maxFrom) moved = true;
+      else maxFrom = j;
+    } else {
+      const s = F_HYDRATE || SERVER ? claim(host, 3, mkText) : mkText();
+      const cm = F_HYDRATE || SERVER ? claim(host, 8, mkCmt) : mkCmt();
+      next[i] = { k, s, p: new NodePart(cm, host) };
+      from[m] = -1;
+    }
+  }
+  for (let j = 0; j < midOldLen; j++) if (!used[j]) removeEntry(old[head + j]);
+  // Fast path (c): skip `lis()` when kept entries are already monotonically increasing.
+  const keep = moved ? lis(from) : null;
+  let ref = anchor;
+  for (let m = midNewLen - 1; m >= 0; m--) {
+    const i = head + m;
+    const e = next[i];
+    if (from[m] === -1) {
+      if (!adopt) {
+        place(e.s, ref);
+        place(e.p.m, ref);
+      }
+    } else if (keep !== null && !keep[m]) {
+      if (F_LIGHT && e.s.__lp !== undefined) for (const n of entryNodes(e, [])) place(n, ref);
+      else moveRange(e.s, e.p.m, parent, ref);
+    }
+    e.p.set(items[i]);
+    ref = e.s;
+  }
+  part.l = next;
 };
 
 /** A child hole: text, a template, a node, a list of those, or nothing. Content sits before the marker. */
 class NodePart {
   constructor(marker, host) {
     this.m = marker;
-    this.host = host;
+    this.h = host;
     this.v = undefined;
-    this.hel = null;
-    this.inst = null;
-    this.text = null;
-    this.node = null;
-    this.list = null;
-    this.defer = null;
+    this.i = this.t = this.n = this.l = null;
+    if (F_VNODE) this.e = null;
+    if (F_HYDRATE) this.defer = null;
   }
-  clear() {
+  c() {
     if (F_HYDRATE && this.defer) H.undefer(this);
-    if (F_SIGNALS && bound) unbindIn(this, this.host);
-    if (this.inst) {
-      if (F_LIGHT && this.inst.start.__lp !== undefined) for (const n of instNodes(this.inst, [])) drop(n);
-      else removeRange(this.inst.start, this.inst.end);
-      this.inst = null;
-    } else if (this.text) {
-      drop(this.text);
-      this.text = null;
-    } else if (this.node) {
-      drop(this.node);
-      this.node = null;
-    } else if (this.list) {
-      for (const e of this.list) removeEntry(e);
-      this.list = null;
-    } else if (F_VNODE && this.hel) {
-      drop(this.hel);
-      this.hel = null;
+    if (F_SIGNALS && this.h?.__sb?.size) unbindIn(this, this.h);
+    if (this.i) {
+      if (F_LIGHT && this.i.a.__lp !== undefined) for (const n of instNodes(this.i, [])) drop(n);
+      else removeRange(this.i.a, this.i.b);
+      this.i = null;
+    } else if (this.t) {
+      drop(this.t);
+      this.t = null;
+    } else if (this.n) {
+      drop(this.n);
+      this.n = null;
+    } else if (this.l) {
+      for (const e of this.l) removeEntry(e);
+      this.l = null;
+    } else if (F_VNODE && this.e) {
+      drop(this.e);
+      this.e = null;
     }
   }
-  set(v) {
+  set(v, off = 0) {
+    if (this.t && !(F_HYDRATE && this.defer) && (typeof v === 'string' || typeof v === 'number')) {
+      if (v !== this.v) {
+        this.v = v;
+        const s = typeof v === 'string' ? v : String(v);
+        if (this.t.data !== s) this.t.data = s;
+      }
+      return;
+    }
     if (v === this.v && (v === null || typeof v !== 'object')) return;
     if (F_HYDRATE && this.defer) {
-      if (same(v, this.defer.v)) return;
+      if (H.same(v, this.defer.v)) return;
       H.undefer(this);
     }
-    if (v == null || v === false || v === true) {
-      this.clear();
+    if (v == null || typeof v === 'boolean') {
+      this.c();
     } else if (F_VNODE && v.$h === 1) {
       setH.call(this, v);
     } else if (v.$d === 1) {
       // A `<Dynamic>` of a @Page (page.js): the server wrote it between two comments and the nodes stay as they are. Nothing here renders it.
     } else if (v.$t !== undefined) {
-      if (this.inst && this.inst.tmpl === v.$t) {
-        update(this.inst, v.v);
+      if (this.i && this.i.t === v.$t) {
+        update(this.i, v.v, off);
       } else {
-        this.clear();
-        const inst = instantiate(v.$t, this.host);
-        update(inst, v.v);
-        place(inst.frag, this.m);
-        this.inst = inst;
+        this.c();
+        const inst = instantiate(v.$t, this.h, F_LIGHT && !off && needsTop(this.m, this.h));
+        update(inst, v.v, off);
+        if (inst.f !== null) place(inst.f, this.m);
+        this.i = inst;
       }
-    } else if (Array.isArray(v)) {
-      const d = this.m.__rsd;
-      if (F_HYDRATE && d && !this.list && adopting(this.host)) {
+    } else if (isArr(v)) {
+      if (F_HYDRATE && this.m.__rsd && !this.l && this.h && this.h.__adoptMap) {
+        const d = this.m.__rsd;
         // Server-rendered with nothing in it to run (no events, refs or slots of this host, and
         // every component in it resumes with its own state): kept as it is until it changes.
         this.defer = { v, a: d.a, b: d.b, first: d.first };
         this.m.__rsd = undefined;
-        this.host.__seq = d.b + 1;
+        this.h.__seq = d.b + 1;
         this.v = v;
         return;
       }
-      if (!this.list) this.clear();
-      this.setList(v);
+      if (!this.l) this.c();
+      setList(this, v);
     } else if (v instanceof Node) {
-      if (this.node !== v) {
-        if (F_HYDRATE && adopting(this.host)) throw MISMATCH; // a node from outside: the server's is another
-        this.clear();
+      if (this.n !== v) {
+        if (F_HYDRATE && this.h && this.h.__adoptMap) throw H.M; // a node from outside: the server's is another
+        this.c();
         place(v, this.m);
-        this.node = v;
+        this.n = v;
       }
     } else {
-      const s = String(v);
-      if (this.text) {
-        if (this.text.data !== s) this.text.data = s;
+      const s = typeof v === 'string' ? v : String(v);
+      if (this.t) {
+        if (this.t.data !== s) this.t.data = s;
       } else {
-        this.clear();
-        const adopt = adopting(this.host);
-        this.text = claim(this.host, 3, () => document.createTextNode(s));
-        if (!adopt) place(this.text, this.m);
-        else if (this.text.data !== s) this.text.data = s;
+        this.c();
+        const adopt = F_HYDRATE && !!(this.h && this.h.__adoptMap);
+        this.t = F_HYDRATE || SERVER ? claim(this.h, 3, () => mkText(s)) : mkText(s);
+        if (!adopt) place(this.t, this.m);
+        else if (this.t.data !== s) this.t.data = s;
       }
     }
     this.v = v;
-  }
-  /** Items are matched by `key` when they have one, by position otherwise. */
-  setList(items) {
-    const host = this.host;
-    const a = SERVER && host ? host.__seq : 0;
-    const live = SERVER && host ? host.__live | 0 : 0;
-    const parent = this.m.parentNode;
-    const old = this.list || [];
-    const byKey = new Map();
-    for (let i = 0; i < old.length; i++) byKey.set(old[i].k, i);
-    const next = new Array(items.length);
-    const from = new Int32Array(items.length); // old index of each new entry, -1 when new
-    const used = new Uint8Array(old.length);
-    for (let i = 0; i < items.length; i++) {
-      const item = items[i];
-      const k = item != null && item.k != null ? item.k : `\0${i}`;
-      const j = byKey.get(k);
-      if (j !== undefined && !used[j]) {
-        used[j] = 1;
-        next[i] = old[j];
-        from[i] = j;
-      } else {
-        const start = claim(this.host, 3, () => document.createTextNode(''));
-        next[i] = { k, start, part: new NodePart(claim(this.host, 8, () => document.createComment('')), this.host) };
-        from[i] = -1;
-      }
-    }
-    for (let j = 0; j < old.length; j++) if (!used[j]) removeEntry(old[j]);
-    // Entries on the longest run that kept their relative order stay put; the rest move.
-    const keep = lis(from);
-    let ref = this.m;
-    const adopt = adopting(this.host);
-    for (let i = next.length - 1; i >= 0; i--) {
-      const e = next[i];
-      if (from[i] === -1) {
-        if (!adopt) {
-          place(e.start, ref);
-          place(e.part.m, ref);
-        }
-      } else if (!keep[i]) {
-        if (F_LIGHT && e.start.__lp !== undefined) for (const n of entryNodes(e, [])) place(n, ref);
-        else moveRange(e.start, e.part.m, parent, ref);
-      }
-      e.part.set(items[i]);
-      ref = e.start;
-    }
-    this.list = next;
-    // On the server: the claims a first render of this list took, when nothing in it has to run
-    // on the client. The serializer writes them on the marker, so a client can skip the list.
-    if (SERVER && host && !old.length && next.length && (host.__live | 0) === live) {
-      this.m.__rsr = [a, host.__seq - 1];
-      next[0].start.__rsdOf = this.m;
-    }
   }
 }
 
 /** A vnode from `h()` called directly: one element, patched in place while the tag holds. */
 function setH(v) {
   if (v.tag === Fragment) {
-    if (!this.list) this.clear();
-    this.setList(v.children);
+    if (!this.l) this.c();
+    setList(this, v.children);
     return;
   }
-  if (!this.hel || this.htag !== v.tag) {
-    this.clear();
+  if (!this.e || this.T !== v.tag) {
+    this.c();
     const parent = this.m.parentNode;
     const svg = v.tag === 'svg' || (!!parent && parent.namespaceURI === SVG_NS && parent.localName !== 'foreignObject');
-    const adopt = adopting(this.host);
+    const adopt = F_HYDRATE && !!(this.h && this.h.__adoptMap);
     if (F_RESUME && (!F_LAZYH || H)) H.ensure(v.tag);
     globalThis.$rsLazy?.(v.tag);
-    const el = claim(this.host, v.tag, () => (svg ? document.createElementNS(SVG_NS, v.tag) : document.createElement(v.tag)));
-    const marker = claim(this.host, 8, () => el.appendChild(document.createComment('')));
+    const mk = () => (svg ? document.createElementNS(SVG_NS, v.tag) : document.createElement(v.tag));
+    const el = F_HYDRATE || SERVER ? claim(this.h, v.tag, mk) : mk();
+    const marker = F_HYDRATE || SERVER ? claim(this.h, 8, () => el.appendChild(mkCmt())) : el.appendChild(mkCmt());
     // Its props may hold handlers and refs, which the client must run.
-    if (SERVER && this.host) this.host.__live = (this.host.__live | 0) + 1;
-    this.hel = el;
-    this.hsc = null;
-    this.htag = v.tag;
-    this.hprops = new SpreadPart(el, svg);
-    this.hkids = new NodePart(marker, this.host);
+    if (SERVER && this.h) this.h.__live = (this.h.__live | 0) + 1;
+    this.e = el;
+    this.S = null;
+    this.T = v.tag;
+    this.P = new SpreadPart(el, svg);
+    this.K = new NodePart(marker, this.h);
     if (!adopt) place(el, this.m);
   }
-  this.hprops.set(v.props);
+  this.P.set(v.props);
   // A dynamic tag from another module has no compiled scope: it takes the host's, as a template does (`rescope`).
-  const hm = this.host?.constructor.__meta;
-  const sc = (v.sc || hm?.style ? this.host && scopeOf(this.host) : '') || v.sc;
-  if (sc && this.hsc !== sc) {
-    this.hsc = sc;
-    if (!this.hel.classList.contains(sc)) this.hel.classList.add(sc);
+  const hm = this.h?.constructor.__meta;
+  const sc = (F_SCOPED && (v.sc || hm?.style) ? this.h && scopeOf(this.h) : '') || v.sc;
+  if (sc && this.S !== sc) {
+    this.S = sc;
+    if (!this.e.classList.contains(sc)) this.e.classList.add(sc);
   }
-  this.hkids.set(v.children);
+  this.K.set(v.children);
 }
-
-/** Whether two part values render the same: templates, vnodes, arrays and plain objects by content. */
-const same = (a, b) => {
-  if (a === b) return true;
-  if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') return Number.isNaN(a) && Number.isNaN(b);
-  if (Array.isArray(a)) {
-    if (!Array.isArray(b) || a.length !== b.length) return false;
-    for (let i = 0; i < a.length; i++) if (!same(a[i], b[i])) return false;
-    return true;
-  }
-  if (a.$t !== undefined) return a.$t === b.$t && a.k === b.k && same(a.v, b.v);
-  if (F_VNODE && a.$h === 1) return b.$h === 1 && a.tag === b.tag && a.k === b.k && same(a.props, b.props) && same(a.children, b.children);
-  if (Object.getPrototypeOf(a) !== Object.prototype || Object.getPrototypeOf(b) !== Object.prototype) return false;
-  const ka = Object.keys(a);
-  if (ka.length !== Object.keys(b).length) return false;
-  for (const k of ka) if (!same(a[k], b[k])) return false;
-  return true;
-};
 
 /** Marks the positions of a longest increasing subsequence of `a` (ignoring -1). */
 const lis = (a) => {
@@ -685,59 +822,51 @@ const lis = (a) => {
 /** Stencil's `setAccessor` for one name: a property when the element has it, an attribute otherwise. */
 class AttrPart {
   constructor(el, name, svg) {
-    this.el = el;
+    this.e = el;
     this.n = name;
-    this.svg = svg;
     this.v = undefined;
     // A custom element's members are properties, whatever their name (`type`); `list` and `form` of a
     // native element are read-only or reflect differently, so they stay attributes.
-    this.ce = !svg && el.localName.includes('-');
-    this.prop = !svg && (this.ce || (name !== 'list' && name !== 'type' && name !== 'form')) && name in el;
+    this.c = !svg && el.localName.includes('-');
+    this.p = !svg && (this.c || (name !== 'list' && name !== 'type' && name !== 'form')) && name in el;
   }
   set(v) {
     if (v === this.v) return;
     this.v = v;
-    const { el, n } = this;
+    const { e, n } = this;
     const complex = v != null && (typeof v === 'object' || typeof v === 'function');
     if (SERVER && complex && this.h) this.h.__live = (this.h.__live | 0) + 1;
-    // The element may not be upgraded when the part is made (a template's clone is in an inert document,
-    // and a tag can be defined later or held back), so its members aren't on it: those of its class are.
+    const tag = e.localName;
     let C;
-    const prop = this.prop || (this.prop = this.ce && (n in el || ((C = customElements.get(el.localName)) !== undefined && n in C.prototype)));
+    const prop = this.p || (this.p = this.c && (n in e || ((C = customElements.get(tag)) !== undefined && n in C.prototype)));
     if (prop || complex) {
-      el[n] = v == null && typeof el[n] === 'string' ? '' : v;
-      if (complex || prop) return;
-    } else if (this.ce && !n.includes('-') && !(C ??= customElements.get(el.localName))) {
-      // Not defined yet, so its members aren't there to find, but will be: Stencil's proxies exist before
-      // anything renders. The value goes on as a property too, which the element takes when it is
-      // upgraded: for a `Base` there, the attribute is removed again unless the member reflects. If the tag
-      // turns out to be one that observes attributes only, that is what it has.
-      if (v == null) delete el[n];
-      else el[n] = v;
-      (el.__pa ||= new Set()).add(n.toLowerCase());
+      e[n] = v == null && typeof e[n] === 'string' ? '' : v;
+      return;
+    }
+    if (this.c && !n.includes('-') && !(C ??= customElements.get(tag))) {
+      if (v == null) delete e[n];
+      else e[n] = v;
+      (e.__pa ||= new Set()).add(n.toLowerCase());
       if (!this.w) {
-        // Defined by something else (a Stencil build of its own): the member it has by then is the value's way in.
         this.w = true;
-        customElements.whenDefined(el.localName).then(() => {
-          if (!el.constructor.__meta && n in el && el.hasAttribute(n)) {
-            el.removeAttribute(n);
-            el[n] = this.v;
+        customElements.whenDefined(tag).then(() => {
+          if (!e.constructor.__meta && n in e && e.hasAttribute(n)) {
+            e.removeAttribute(n);
+            e[n] = this.v;
           }
         });
       }
     }
     if (v == null || v === false) {
-      if (v !== false || el.getAttribute(n) === '') el.removeAttribute(n);
-    } else {
-      el.setAttribute(n, v === true ? '' : v);
-    }
+      if (v !== false || e.getAttribute(n) === '') e.removeAttribute(n);
+    } else e.setAttribute(n, v === true ? '' : v);
   }
 }
 
 /** The text of `textarea`, `title` or `style`: `<textarea>{value}</textarea>`. */
 const textOf = (v) => {
-  if (v == null || v === true || v === false) return null;
-  if (!Array.isArray(v)) return String(v);
+  if (v == null || typeof v === 'boolean') return null;
+  if (!isArr(v)) return String(v);
   let s = null;
   for (const x of v) {
     const t = textOf(x);
@@ -747,37 +876,31 @@ const textOf = (v) => {
 };
 /**
  * Text children of an element that holds only text (no comment marker fits in it, so this is a
- * part of the element, not a hole). As Stencil's vdom does, the text is a text node child, so it
- * sets the textarea's default value: after the user typed, a re-render changes `defaultValue` and
- * leaves what is shown (`value`) alone. On hydration it adopts the text the server wrote.
+ * part of the element, not a hole).
  */
 class TextPart {
   constructor(el, host) {
-    this.el = el;
-    this.host = host;
+    this.e = el;
+    this.h = host;
     this.s = undefined;
-    this.text = null;
+    this.t = null;
   }
   set(v) {
     const s = textOf(v);
     if (s === this.s) return;
     this.s = s;
     if (s === null) {
-      if (this.text) drop(this.text);
-      this.text = null;
-    } else if (this.text) {
-      this.text.data = s;
+      if (this.t) drop(this.t);
+      this.t = null;
+    } else if (this.t) {
+      this.t.data = s;
+    } else if (F_HYDRATE && this.h && this.h.__adoptMap && this.e.firstChild) {
+      const first = this.e.firstChild;
+      if (first.nodeType !== 3 || first.nextSibling) throw H.M;
+      this.t = first;
+      if (first.data !== s) first.data = s;
     } else {
-      const first = this.el.firstChild;
-      if (F_HYDRATE && adopting(this.host) && first) {
-        // Nothing else can be in it.
-        if (first.nodeType !== 3 || first.nextSibling) throw MISMATCH;
-        this.text = first;
-        if (first.data !== s) first.data = s;
-      } else {
-        this.text = document.createTextNode(s);
-        ins(this.el, this.text, null);
-      }
+      ins(this.e, (this.t = mkText(s)), null);
     }
   }
 }
@@ -785,55 +908,56 @@ class TextPart {
 /** `onClick` and friends: one listener per element and event, calling the latest handler. */
 class EventPart {
   constructor(el, name) {
-    this.el = el;
+    this.e = el;
     // Stencil: `onClick` → `click` (a known window event), `onIonChange` → `ionChange`.
     const lower = name.toLowerCase();
-    if (name[2] === '-') this.type = name.slice(3);
-    else if (lower in globalThis) this.type = lower.slice(2);
-    else this.type = name[2].toLowerCase() + name.slice(3);
-    this.fn = null;
-    this.on = false;
-    (el.__rsev ||= {})[this.type] = this; // for replaying events the page caught early
+    this.t = name[2] === '-' ? name.slice(3) : lower in globalThis ? lower.slice(2) : name[2].toLowerCase() + name.slice(3);
+    this.f = null;
+    this.o = false;
+    if (F_RESUME) (el.__rsev ||= {})[this.t] = this; // for replaying events the page caught early
+  }
+  handleEvent(e) {
+    if (this.f) this.f(e);
   }
   set(fn) {
-    this.fn = fn;
-    if (!this.on && fn) {
-      this.on = true;
-      this.el.addEventListener(this.type, (e) => this.fn && this.fn(e));
+    this.f = fn;
+    if (!this.o && fn) {
+      this.o = true;
+      this.e.addEventListener(this.t, this);
     }
   }
 }
 
-const addClasses = (s, v) => {
-  if (v.indexOf(' ') < 0 && v.indexOf('\n') < 0 && v.indexOf('\t') < 0) {
-    if (v) s.add(v); // one name, the usual key of a class map
-    return;
-  }
-  for (const c of v.split(/\s+/)) if (c) s.add(c);
-};
-const classSet = (v) => {
-  const s = new Set();
-  if (!v) return s;
-  if (typeof v === 'string') addClasses(s, v);
-  else for (const k in v) if (v[k]) addClasses(s, k);
-  return s;
+const markClasses = (map, v, gen, cl) => {
+  if (v.includes(' ') || v.includes('\n') || v.includes('\t')) {
+    for (const c of v.split(/\s+/)) if (c) (map[c] === undefined && cl.add(c), (map[c] = gen));
+  } else if (v) (map[v] === undefined && cl.add(v), (map[v] = gen));
 };
 
 /** `class` as a string or `{ name: bool }`: adds and removes only its own classes, as Stencil does. */
 class ClassPart {
   constructor(el) {
-    this.el = el;
-    this.cur = new Set();
+    this.e = el;
+    this.c = Object.create(null);
+    this.g = 0;
     this.v = undefined;
   }
   set(v) {
     if (v === this.v && typeof v !== 'object') return;
     this.v = v;
-    const next = classSet(v);
-    const cl = this.el.classList;
-    for (const c of this.cur) if (!next.has(c)) cl.remove(c);
-    for (const c of next) if (!this.cur.has(c)) cl.add(c);
-    this.cur = next;
+    const cl = this.e.classList;
+    const cur = this.c;
+    const gen = ++this.g;
+    if (v) {
+      if (typeof v === 'string') markClasses(cur, v, gen, cl);
+      else for (const k in v) if (v[k]) markClasses(cur, k, gen, cl);
+    }
+    for (const c in cur) {
+      if (cur[c] !== gen) {
+        cl.remove(c);
+        delete cur[c];
+      }
+    }
   }
 }
 
@@ -843,39 +967,46 @@ const cssPropName = (k) => (k.includes('-') ? k : k === 'cssFloat' ? 'float' : k
 
 class StylePart {
   constructor(el) {
-    this.el = el;
-    this.cur = {};
+    this.e = el;
+    this.c = {};
+    this.s = null;
   }
   set(v) {
-    const style = this.el.style;
+    const style = this.e.style;
     if (typeof v === 'string') {
+      if (this.s === v) return;
+      this.s = v;
       style.cssText = v;
-      this.cur = {};
+      for (const k in this.c) delete this.c[k];
       return;
     }
-    v = v || {};
-    for (const k in this.cur) if (!(k in v)) k.includes('-') ? style.removeProperty(k) : (style[k] = '');
+    this.s = null;
+    const cur = this.c;
+    for (const k in cur) {
+      if (!v || !(k in v)) {
+        k.includes('-') ? style.removeProperty(k) : (style[k] = '');
+        delete cur[k];
+      }
+    }
+    if (!v) return;
     for (const k in v) {
       const x = v[k];
-      if (this.cur[k] === x) continue;
+      if (cur[k] === x) continue;
+      cur[k] = x;
       // `'red !important'`: assigning it through `style[k]` / `setProperty(k, v)` is dropped by the browser (Stencil rc.20+)
       if (typeof x === 'string' && x.includes('!') && importantRe.test(x)) style.setProperty(cssPropName(k), x.replace(importantRe, ''), 'important');
       else k.includes('-') ? style.setProperty(k, x) : (style[k] = x);
     }
-    this.cur = { ...v };
   }
 }
 
 class RefPart {
   constructor(el) {
-    this.el = el;
-    this.fn = null;
+    this.e = el;
+    this.f = null;
   }
   set(fn) {
-    if (fn !== this.fn) {
-      this.fn = fn;
-      if (fn) fn(this.el);
-    }
+    if (fn !== this.f && (this.f = fn)) fn(this.e);
   }
 }
 
@@ -928,7 +1059,7 @@ class SlotPart {
       const n = nodes[i];
       let at = n.parentNode === parent;
       if (at) for (let x = n.nextSibling; x !== ref; x = x.nextSibling) if (x.nodeType !== 8 && x.nodeType !== 3) at = false;
-      if (!at && !(adopting(this.host) && n.parentNode === parent)) ins(parent, n, ref);
+      if (!at && !(F_HYDRATE && this.host && this.host.__adoptMap && n.parentNode === parent)) ins(parent, n, ref);
       ref = n;
     }
   }
@@ -1007,14 +1138,14 @@ const parseProp = (v, flags) => {
 };
 
 const sheets = new WeakMap(); // class -> { [sty-id]: sheet }: one sheet per component and mode
-const cssText = (style) => (Array.isArray(style) ? style.map(cssText).join('') : typeof style === 'function' ? style() : style) || '';
+const cssText = (style) => (isArr(style) ? style.map(cssText).join('') : typeof style === 'function' ? style() : style) || '';
 /**
  * The style an element uses and its id (`sty-id`, the sheet's key): `tag`, or `tag-mode`. A component with style modes has
  * `style: { $, ios, md }`; the element's mode comes from `setMode`'s resolver, and `$` (the mode-less style) stands in for a mode without one.
  */
 const styleOf = (el, meta) => {
   const s = meta.style;
-  if (!s || typeof s !== 'object' || Array.isArray(s)) return [s, meta.tag];
+  if (!O_MODE || !s || typeof s !== 'object' || isArr(s)) return [s, meta.tag];
   const m = getMode(el);
   return m && s[m] ? [s[m], `${meta.tag}-${m}`] : [s.$, meta.tag];
 };
@@ -1095,7 +1226,7 @@ const relocates = (Cstr) => {
   if (r === undefined) {
     r = false;
     for (let c = Cstr; c && c !== Base; c = Object.getPrototypeOf(c)) {
-      if (!Object.hasOwn(c, '__slot') || c.__slot) {
+      if (!hasOwn(c, '__slot') || c.__slot) {
         r = true;
         break;
       }
@@ -1158,11 +1289,11 @@ class Light extends HTMLElement {
   }
   append(...nodes) {
     if (this.__slotParts === undefined) return super.append(...nodes);
-    for (const n of nodes) this.__adopt(typeof n === 'string' ? document.createTextNode(n) : n, null);
+    for (const n of nodes) this.__adopt(typeof n === 'string' ? mkText(n) : n, null);
   }
   prepend(...nodes) {
     if (this.__slotParts === undefined) return super.prepend(...nodes);
-    for (const n of nodes) this.__adopt(typeof n === 'string' ? document.createTextNode(n) : n, null);
+    for (const n of nodes) this.__adopt(typeof n === 'string' ? mkText(n) : n, null);
   }
   removeChild(n) {
     if (this.__slotParts !== undefined && n.__lp === this) {
@@ -1173,26 +1304,215 @@ class Light extends HTMLElement {
   }
 }
 
+/** Shared microtask flush queue for dirty components (`schedEl`). */
+let dirty = [];
+let flushing = false;
+const flush = () => {
+  const q = dirty;
+  dirty = [];
+  flushing = false;
+  let i = 0;
+  try {
+    for (; i < q.length; i++) {
+      const el = q[i];
+      el.__f &= ~QUEUED;
+      renderEl(el, false);
+    }
+  } finally {
+    for (; i < q.length; i++) q[i].__f &= ~QUEUED;
+  }
+};
+
+const sr = (el, m) => el.shadowRoot || el.attachShadow({ mode: 'open', delegatesFocus: !!m.delegatesFocus });
+
+const startEl = (el) => {
+  if (SERVER) return O_HOOKS ? loadEl(el) : mountEl(el);
+  let a = el;
+  while ((a = a.parentNode || a.host) && !(a instanceof Base));
+  const go = () => (O_HOOKS ? loadEl(el) : mountEl(el));
+  if (a && !(F_RESUME && a.__lazy) && !(a.__f & HAS_LOADED) && a.__f & CONNECTED_ONCE) {
+    (a._w ||= []).push(() => queueMicrotask(go));
+    (a._c ||= []).push(el.__onReady);
+  } else queueMicrotask(go);
+};
+
+const loadEl = (el) => {
+  if (O_HOOKS && el.__eq) {
+    const q = el.__eq;
+    el.__eq = null;
+    for (const ev of q) el.dispatchEvent(ev);
+  }
+  let will;
+  if (O_HOOKS) {
+    try {
+      will = el.componentWillLoad?.();
+    } catch (e) {
+      err(e);
+    }
+  }
+  if (O_HOOKS && will?.then) {
+    will.then(
+      () => mountEl(el),
+      (e) => {
+        err(e);
+        mountEl(el);
+      },
+    );
+  } else mountEl(el);
+};
+
+const mountEl = (el) => {
+  const meta = el.constructor.__meta;
+  const ssr = F_HYDRATE && !SERVER && (!F_LAZYH || H) ? H.sid(el) : null;
+  if (ssr !== null) {
+    el.removeAttribute('s-rs');
+    if (!H.hydrateEl(el, ssr, meta)) {
+      if (F_HOT && hot) console.warn(`stencilrs: <${meta.tag}> rendered differently on the client than on the server, so it rendered again from scratch.`, el);
+      H.rehydrate(el, !!meta.shadow, ssr);
+    }
+  }
+  if (!(el.__f & HAS_LOADED)) {
+    if (meta.shadow) {
+      const root = sr(el, meta);
+      if (meta.style) shadowStyle(root, el.constructor, styleOf(el, meta));
+      el._t = root;
+    } else {
+      if (F_LIGHT) {
+        if (meta.style) injectStyle(el.getRootNode(), el.constructor, styleOf(el, meta));
+        if (F_SCOPED && meta.scoped) el.classList.add(`${scopeOf(el)}-h`);
+        // Slot relocation: the host's own children wait here until a <slot> part takes them.
+        if (relocates(el.constructor)) {
+          el.__slotted = new Set();
+          el.__slotParts = new Map();
+          for (const n of Array.from(el.childNodes)) {
+            n.__lp = el;
+            el.__slotted.add(n);
+            el.__stash(n);
+          }
+        }
+      }
+      el._t = el;
+    }
+    el.__f &= ~DIRTY;
+    renderEl(el, true);
+    el.__f |= HAS_LOADED;
+    if (F_SCOPED && meta.scoped && el.__slotParts) for (const sp of el.__slotParts.values()) if (sp.m.parentNode === el) { el.classList.add(`${scopeOf(el)}-s`); break; }
+  }
+  if (el._w) for (const f of el._w.splice(0)) f();
+  if (el.__f & DIRTY) schedEl(el);
+  const kids = el._c;
+  el._c = null;
+  if (kids) Promise.all(kids).then(() => didLoad(el));
+  else didLoad(el);
+};
+
+const didLoad = (el) => {
+  el.classList.add('hydrated');
+  if (O_HOOKS) {
+    try {
+      el.componentDidLoad?.();
+    } catch (e) {
+      err(e);
+    }
+  }
+  el.__f |= READY;
+  el._r?.(el);
+};
+
+const renderEl = (el, first) => {
+  if (typeof el.render !== 'function') return;
+  if (SERVER) el.__rc = (el.__rc | 0) + 1;
+  el.__f |= RENDERING;
+  try {
+    if (O_HOOKS) {
+      el.componentWillRender?.();
+      if (!first) el.componentWillUpdate?.();
+    }
+    const outer = rendering;
+    rendering = el;
+    let out;
+    try {
+      out = el.render();
+    } finally {
+      rendering = outer;
+    }
+    if (!el._o) {
+      const adopt = F_HYDRATE && !!el.__adoptMap;
+      const marker = F_HYDRATE || SERVER ? claim(el, 8, mkCmt) : mkCmt();
+      if (!adopt) ins(el._t, marker, null);
+      el._o = new NodePart(marker, el);
+    }
+    let off = 0;
+    if (O_HOST && out?.$t?.H) {
+      if (el._H !== out.$t) {
+        el._H = out.$t;
+        el._h = out.$t.H.map(([type, name]) => makePart(type, el, name, false, el));
+      }
+      for (; off < el._h.length; off++) {
+        if (F_SIGNALS) setPart(el._h[off], out.v[off], el);
+        else el._h[off].set(out.v[off]);
+      }
+    }
+    el._o.set(out, off);
+    if (F_LIGHT && el.__late !== undefined) {
+      const late = el.__late;
+      el.__late = undefined;
+      for (let i = 0; i < late.length; i += 2) late[i].__place(late[i + 1]);
+    }
+    if (F_LIGHT && el.__slotted !== undefined && el.__slotted.size) {
+      for (const n of el.__slotted) if (n.nodeType === 1 && !el.contains(n)) el.__stash(n);
+    }
+  } catch (e) {
+    if (F_HYDRATE && (!F_LAZYH || H) && e === H.M) throw e;
+    err(e);
+  } finally {
+    el.__f &= ~RENDERING;
+  }
+  if (O_HOOKS) {
+    try {
+      el.componentDidRender?.();
+      if (!first) el.componentDidUpdate?.();
+    } catch (e) {
+      err(e);
+    }
+  }
+};
+
+const schedEl = (el) => {
+  if (F_RESUME && el.__lazy) return H.resume(el);
+  if (!(el.__f & HAS_LOADED)) {
+    el.__f |= DIRTY;
+    return;
+  }
+  if (el.__f & QUEUED) return;
+  el.__f |= QUEUED;
+  dirty.push(el);
+  if (!flushing) {
+    flushing = true;
+    queueMicrotask(flush);
+  }
+};
+
 /** What every compiled component extends. */
 export class Base extends (F_LIGHT ? Light : HTMLElement) {
   constructor() {
     super();
-    // Properties set on the element before it was upgraded would shadow the accessors; a fresh element (the usual case) has none.
-    const own = Object.getOwnPropertyNames(this).length !== 0;
-    this.__f = 0;
-    this.__v = new Map();
-    this.__seq = 0;
     const meta = this.constructor.__meta;
+    this.__f = 0;
+    this.__v = meta ? new Array(meta.slots) : [];
+    if (SERVER) this.__seq = 0;
     let early = null;
-    if (own) for (const name of meta.names) {
-      if (Object.hasOwn(this, name)) {
-        (early ||= []).push([name, this[name]]);
-        delete this[name];
-        // An attribute a template wrote only because this tag wasn't defined yet (`AttrPart`).
-        if (this.__pa !== undefined && this.__pa.has(name.toLowerCase()) && !(meta.members[name][0] & REFLECT) && !meta.serializers[name]) this.removeAttribute(name.toLowerCase());
+    if (meta && Object.getOwnPropertyNames(this).length) {
+      for (const name of meta.names) {
+        if (hasOwn(this, name)) {
+          (early ||= []).push([name, this[name]]);
+          delete this[name];
+          const low = name.toLowerCase();
+          if (this.__pa?.has(low) && !(O_REFLECT && (meta.members[name][0] & REFLECT || meta.serializers[name]))) this.removeAttribute(low);
+        }
       }
     }
-    this.__early = early;
+    this._e = early;
     if (F_HOT && hot) hot.track(this);
   }
   componentOnReady() {
@@ -1201,243 +1521,73 @@ export class Base extends (F_LIGHT ? Light : HTMLElement) {
   }
   /** Made on first use: most components on a resumed page are never asked. */
   get __onReady() {
-    return (this.__rp ||= this.__f & READY ? Promise.resolve(this) : new Promise((r) => (this.__rr = r)));
+    return (this._p ||= this.__f & READY ? Promise.resolve(this) : new Promise((r) => (this._r = r)));
   }
   connectedCallback() {
     const meta = this.constructor.__meta;
     if (!(this.__f & CONNECTED_ONCE)) {
       const server = F_HYDRATE && !SERVER && this.hasAttribute('s-rs');
-      // `lazyHydration`: a host the server rendered connects once the hydration chunk is here (nothing renders over the server's nodes before it adopts them).
-      // It is usually here already (`registerTag` held the tags back); this is a page that was not seen as server-rendered when its tags were defined.
       if (F_LAZYH && server && !H) return whenHydrate(() => this.isConnected && this.connectedCallback());
       this.__f |= CONNECTED_ONCE;
-      // Server-rendered on a resumable page: the component takes its state from the page, which
-      // it does whether or not it waits (a parent that waits won't pass it its props).
       const id = server ? H.sid(this) : null;
-      // A build without hydration (`runtimeFeatures`) on a page the server rendered would render everything again beside the server's nodes: say so, once.
-      if (!F_HYDRATE && !SERVER && !noHydrate && this.hasAttribute('s-rs')) console.error('stencilrs: server-rendered page, build without hydration (runtimeFeatures)'), (noHydrate = 1);
+      if (!F_HYDRATE && !SERVER && !noHydrate && this.hasAttribute('s-rs')) err('stencilrs: server-rendered page, build without hydration (runtimeFeatures)'), (noHydrate = 1);
       const wait = F_RESUME && id !== null && H.resumable(this, id);
-      if (this.__early) {
-        for (const [k, v] of this.__early) this[k] = v;
-        this.__early = null;
+      if (this._e) {
+        for (const [k, v] of this._e) this[k] = v;
+        this._e = null;
       }
-      // As Stencil: the shadow root exists before the component's own connectedCallback runs.
-      if (meta.shadow && !this.shadowRoot) this.attachShadow({ mode: 'open', delegatesFocus: !!meta.delegatesFocus });
-      // The server already reflected what it rendered.
-      if (id === null) meta.reflectAll(this);
-      for (const [ev, method, target] of meta.listeners) {
-        const t = target === 'window' ? window : target === 'document' ? document : target === 'body' ? document.body : this;
-        t.addEventListener(ev, (e) => this[method](e));
+      if (meta.shadow) sr(this, meta);
+      if (O_REFLECT && id === null) meta.reflectAll(this);
+      if (O_LISTEN) {
+        for (const [ev, method, target] of meta.listeners) {
+          (target === 'window' ? window : target === 'document' ? document : target === 'body' ? document.body : this).addEventListener(ev, (e) => this[method](e));
+        }
       }
-      // As Stencil on the lazy loader, whose instance connects once every host of the wave exists: an event emitted
-      // from here waits for the load (`createEvent`), so a listener an ancestor defined later in the wave gets it.
-      if (!SERVER && this.__connected) {
-        this.__eq = [];
+      if (O_HOOKS && this.__connected) {
+        if (!SERVER) this.__eq = [];
         try {
           this.__connected();
         } finally {
-          this.__eq.hold = false;
+          if (this.__eq) this.__eq.hold = false;
         }
-      } else {
-        this.__connected?.();
       }
-      if (wait) {
-        H.park(this, id);
-      } else {
-        this.__start();
-      }
+      if (wait) H.park(this, id);
+      else startEl(this);
     } else {
-      // Bindings paused while it was away follow their signals again.
       if (F_SIGNALS && this.__sb) for (const p of this.__sb) if (!p.$u) p.$u = follow(p);
-      this.__connected?.();
+      if (O_HOOKS) this.__connected?.();
     }
   }
   disconnectedCallback() {
-    // Unwatched, a shared signal no longer holds this element.
     if (F_SIGNALS && this.__sb) {
       for (const p of this.__sb) {
         if (p.$u) p.$u();
         p.$u = null;
       }
     }
-    this.__disconnected?.();
-  }
-  /**
-   * Stencil's order: a first load never runs inside the connect, but on a microtask (so every tag the
-   * page defines in the same task is defined, its methods exist and its refs are set), and a component
-   * inside another that hasn't rendered yet waits for that render. The component above it in turn
-   * waits for this one's componentDidLoad (`__ch`). The server render keeps loading synchronously.
-   */
-  __start() {
-    if (SERVER) return this.__load();
-    let a = this;
-    while ((a = a.parentNode || a.host) && !(a instanceof Base));
-    const go = () => this.__load();
-    if (a && !a.__lazy && !(a.__f & HAS_LOADED) && a.__f & CONNECTED_ONCE) {
-      (a.__wr ||= []).push(() => queueMicrotask(go));
-      (a.__ch ||= []).push(this.__onReady);
-    } else {
-      queueMicrotask(go);
-    }
-  }
-  async __load() {
-    if (this.__eq) {
-      const q = this.__eq;
-      this.__eq = null;
-      for (const ev of q) this.dispatchEvent(ev);
-    }
-    try {
-      const will = this.componentWillLoad?.();
-      if (will && typeof will.then === 'function') await will;
-    } catch (e) {
-      console.error(e);
-    }
-    const meta = this.constructor.__meta;
-    const ssr = F_HYDRATE && !SERVER && (!F_LAZYH || H) ? H.sid(this) : null;
-    if (ssr !== null) {
-      this.removeAttribute('s-rs');
-      if (!H.hydrateEl(this, ssr, meta)) {
-        if (F_HOT && hot) console.warn(`stencilrs: <${meta.tag}> rendered differently on the client than on the server, so it rendered again from scratch.`, this);
-        H.rehydrate(this, !!meta.shadow, ssr);
-      }
-    }
-    if (this.__f & HAS_LOADED) {
-      // hydrated in place
-    } else if (meta.shadow) {
-      const root = this.shadowRoot || this.attachShadow({ mode: 'open', delegatesFocus: !!meta.delegatesFocus });
-      if (meta.style) shadowStyle(root, this.constructor, styleOf(this, meta));
-      this.__target = root;
-    } else {
-      if (F_LIGHT) {
-        if (meta.style) injectStyle(this.getRootNode(), this.constructor, styleOf(this, meta));
-        if (meta.scoped) this.classList.add(`${scopeOf(this)}-h`);
-        // Slot relocation: the host's own children wait here until a <slot> part takes them.
-        // A render without a <slot> leaves them be, as in Stencil.
-        if (relocates(this.constructor)) {
-          this.__slotted = new Set();
-          this.__slotParts = new Map();
-          for (const n of Array.from(this.childNodes)) {
-            n.__lp = this;
-            this.__slotted.add(n);
-            this.__stash(n);
-          }
-        }
-      }
-      this.__target = this;
-    }
-    if (!(this.__f & HAS_LOADED)) {
-      this.__f &= ~DIRTY;
-      this.__render(true);
-      this.__f |= HAS_LOADED;
-      // Stencil puts `-s` on a slot's parent element: the host itself when a <slot> sits right under it (`.sc-x-s ion-button`).
-      if (F_LIGHT && meta.scoped && this.__slotParts) for (const sp of this.__slotParts.values()) if (sp.m.parentNode === this) { this.classList.add(`${scopeOf(this)}-s`); break; }
-    }
-    if (this.__wr) for (const f of this.__wr.splice(0)) f();
-    // State set during the first render's lifecycle (componentDidRender, say) renders again.
-    if (this.__f & DIRTY) this.__schedule();
-    // As Stencil: a component finishes loading after the components it rendered.
-    const kids = this.__ch;
-    this.__ch = null;
-    if (kids) await Promise.all(kids);
-    this.classList.add('hydrated');
-    try {
-      this.componentDidLoad?.();
-    } catch (e) {
-      console.error(e);
-    }
-    this.__f |= READY;
-    this.__rr?.(this);
-  }
-  __render(first) {
-    if (typeof this.render !== 'function') return;
-    if (SERVER) this.__rc = (this.__rc | 0) + 1;
-    this.__f |= RENDERING;
-    try {
-      this.componentWillRender?.();
-      if (!first) this.componentWillUpdate?.();
-      const outer = rendering;
-      rendering = this;
-      let out;
-      try {
-        out = this.render();
-      } finally {
-        rendering = outer;
-      }
-      if (!this.__root) {
-        const adopt = adopting(this);
-        const marker = claim(this, 8, () => document.createComment(''));
-        if (!adopt) ins(this.__target, marker, null);
-        this.__root = new NodePart(marker, this);
-      }
-      if (out != null && out.$t !== undefined && out.$t.host) {
-        // `<Host>`: its attributes bind to this element, its children render inside.
-        if (this.__hostT !== out.$t) {
-          this.__hostT = out.$t;
-          this.__host = out.$t.host.map(([type, name]) => makePart(type, this, name, false, this));
-        }
-        for (let i = 0; i < this.__host.length; i++) F_SIGNALS ? bind(this.__host[i], out.v[i], this) : this.__host[i].set(out.v[i]);
-        if (this.__root.inst && this.__root.inst.tmpl === out.$t) {
-          update(this.__root.inst, out.v, this.__host.length);
-        } else {
-          this.__root.clear();
-          const inst = instantiate(out.$t, this);
-          update(inst, out.v, this.__host.length);
-          ins(this.__root.m.parentNode, inst.frag, this.__root.m);
-          this.__root.inst = inst;
-          this.__root.v = out;
-        }
-      } else {
-        this.__root.set(out);
-      }
-      // Slotted children wait for their slot's fragment to be in the host (SlotPart.set): the ones already in place stay.
-      if (F_LIGHT && this.__late !== undefined) {
-        const late = this.__late;
-        this.__late = undefined;
-        for (let i = 0; i < late.length; i += 2) late[i].__place(late[i + 1]);
-      }
-      // Logical children whose slot this render removed go back to the host, hidden.
-      if (F_LIGHT && this.__slotted !== undefined && this.__slotted.size) {
-        for (const n of this.__slotted) if (n.nodeType === 1 && !this.contains(n)) this.__stash(n);
-      }
-    } catch (e) {
-      if (e === MISMATCH) throw e;
-      console.error(e);
-    } finally {
-      this.__f &= ~RENDERING;
-    }
-    try {
-      this.componentDidRender?.();
-      if (!first) this.componentDidUpdate?.();
-    } catch (e) {
-      console.error(e);
-    }
-  }
-  /** A render now, for a caller already on a microtask of its own (a signal watcher's flush). */
-  __rerender() {
-    if (this.__f & (QUEUED | RENDERING) || !(this.__f & HAS_LOADED) || (F_RESUME && this.__lazy)) return this.__schedule();
-    this.__render(false);
-  }
-  __schedule() {
-    if (F_RESUME && this.__lazy) return H.resume(this);
-    if (!(this.__f & HAS_LOADED)) {
-      this.__f |= DIRTY;
-      return;
-    }
-    if (this.__f & QUEUED) return;
-    this.__f |= QUEUED;
-    queueMicrotask(() => {
-      this.__f &= ~QUEUED;
-      this.__render(false);
-    });
+    if (O_HOOKS) this.__disconnected?.();
   }
   attributeChangedCallback(attr, _old, value) {
-    if (this.__f & REFLECTING) return;
+    if (O_REFLECT && this.__f & REFLECTING) return;
     const meta = this.constructor.__meta;
     const name = meta.attrs[attr];
     if (name === undefined) return;
-    const des = meta.deserializers[name];
+    const des = O_REFLECT && meta.deserializers[name];
     this[name] = des ? this[des[0]](value, name) : value;
   }
+}
+if (F_SIGNALS) {
+  Base.prototype.__schedule = function () { schedEl(this); };
+  Base.prototype.__rerender = function () {
+    if (this.__f & (QUEUED | RENDERING) || !(this.__f & HAS_LOADED) || (F_RESUME && this.__lazy)) return schedEl(this);
+    renderEl(this, false);
+  };
+}
+if (F_HOT) {
+  Base.prototype.__render = function (first) {
+    if (this.__hostT === null) (this._H = null), (this.__hostT = undefined);
+    renderEl(this, first);
+  };
 }
 
 /** `<Host>` and `<Fragment>` for `h()` called directly; compiled JSX never reaches them. */
@@ -1505,7 +1655,8 @@ export const getAssetPath = (path) => new URL(path, assetPath ? new URL(assetPat
 /** Re-render a component (Stencil's `forceUpdate`). */
 export const forceUpdate = (el) => {
   if (F_RESUME && (!F_LAZYH || H)) H.ensure(el.localName); // a held-back tag: define it, which upgrades the element
-  el.__schedule?.();
+  if (el instanceof Base) schedEl(el);
+  else el.__schedule?.();
 };
 
 /**
@@ -1526,72 +1677,90 @@ export const define = (Cstr, meta, register = true) => {
   const existing = register ? customElements.get(meta.tag) : undefined;
   // A tag can't be defined twice: in dev the new class moves onto the registered one.
   if (existing && existing !== Cstr && existing.__meta) return F_HOT && hot ? hot.swap(existing, Cstr, meta) : undefined;
-  meta.listeners ||= [];
-  meta.names = Object.keys(meta.members);
-  meta.watchers ||= {};
+  if (O_LISTEN) meta.listeners ||= [];
+  meta.names = Object.keys(members);
+  if (O_WATCH) meta.watchers ||= {};
   meta.attrs = {};
   const proto = Cstr.prototype;
-  meta.serializers ||= {};
-  meta.deserializers ||= {};
-  const reflected = [];
-  const reflect = (el, name, value) => {
-    const [flags, attr] = meta.members[name];
-    const ser = meta.serializers[name];
-    if (ser) value = el[ser[0]](value, name);
-    else if (!(flags & REFLECT)) return;
-    el.__f |= REFLECTING;
-    if (value == null || value === false) el.removeAttribute(attr);
-    else el.setAttribute(attr, value === true ? '' : typeof value === 'object' ? JSON.stringify(value) : value);
-    el.__f &= ~REFLECTING;
-  };
-  meta.reflectAll = (el) => {
-    for (const name of reflected) if (el.__v.get(name) != null) reflect(el, name, el.__v.get(name));
-  };
-  for (const [name, [flags, attr]] of Object.entries(meta.members)) {
+  if (O_REFLECT) {
+    meta.serializers ||= {};
+    meta.deserializers ||= {};
+  }
+  const reflected = O_REFLECT ? [] : null;
+  const needSlotOf = F_RESUME || O_EXTEND || F_HOT || F_SERVER;
+  const parent = O_EXTEND ? Object.getPrototypeOf(Cstr).__meta : undefined;
+  const prev = !register && F_HOT ? customElements.get(meta.tag)?.__meta : undefined;
+  const slotOf = needSlotOf ? { __proto__: null, ...(parent?.slotOf ?? null), ...(prev?.slotOf ?? null) } : null;
+  let nslots = O_EXTEND || F_HOT ? Math.max(parent?.slots || 0, prev?.slots || 0) : 0;
+  if (F_SERVER) meta.slotList = meta.names.map((name) => (slotOf[name] ??= nslots++));
+  else if (needSlotOf) for (const name of meta.names) slotOf[name] ??= nslots++;
+  else nslots = meta.names.length;
+  if (needSlotOf) meta.slotOf = slotOf;
+  meta.slots = nslots;
+  const reflect = O_REFLECT
+    ? (el, attr, ser, name, value) => {
+        if (ser) value = el[ser[0]](value, name);
+        el.__f |= REFLECTING;
+        if (value == null || value === false) el.removeAttribute(attr);
+        else el.setAttribute(attr, value === true ? '' : typeof value === 'object' ? JSON.stringify(value) : value);
+        el.__f &= ~REFLECTING;
+      }
+    : null;
+  if (O_REFLECT) {
+    meta.reflectAll = (el) => {
+      for (const [attr, ser, name, x] of reflected) if (el.__v[x] != null) reflect(el, attr, ser, name, el.__v[x]);
+    };
+  }
+  let idx = 0;
+  for (const name of meta.names) {
+    const [flags, attr] = members[name];
+    const x = needSlotOf ? slotOf[name] : idx++;
     if (flags & PROP && attr) meta.attrs[attr] = name;
-    const reflects = !!(flags & PROP && attr && (flags & REFLECT || meta.serializers[name]));
-    if (reflects) reflected.push(name);
-    const watchers = meta.watchers[name];
-    Object.defineProperty(proto, name, {
+    const ser = O_REFLECT && meta.serializers[name];
+    const reflects = O_REFLECT && !!(flags & PROP && attr && (flags & REFLECT || ser));
+    if (reflects) reflected.push([attr, ser, name, x]);
+    const watchers = O_WATCH && meta.watchers[name];
+    defProp(proto, name, {
       configurable: true,
       enumerable: true,
       get() {
         if (F_RESUME && this.__ps !== undefined) H.loadState(this);
-        return this.__v.get(name);
+        return this.__v[x];
       },
       set(value) {
         if (flags & PROP) value = parseProp(value, flags);
         // In the constructor (defaults) and before the first connect: only stored.
         if (!(this.__f & CONNECTED_ONCE)) {
-          this.__v.set(name, value);
+          this.__v[x] = value;
           return;
         }
         if (F_RESUME && this.__ps !== undefined) H.loadState(this);
-        const old = this.__v.get(name);
+        const old = this.__v[x];
         if (old === value || (Number.isNaN(old) && Number.isNaN(value))) return;
         if (F_RESUME && this.__lazy) H.resume(this); // it renders what the server did, then this change
-        this.__v.set(name, value);
-        // Attributes can't be written from a constructor: before the first connect, reflecting waits.
-        if (reflects && this.__f & CONNECTED_ONCE) reflect(this, name, value);
+        this.__v[x] = value;
+        if (O_REFLECT && reflects) reflect(this, attr, ser, name, value);
         if (this.__f & HAS_LOADED) {
-          if (watchers) for (const m of watchers) this[m](value, old, name);
-          this.__schedule();
-        } else if (this.__f & CONNECTED_ONCE) {
+          if (O_WATCH && watchers) for (const m of watchers) this[m](value, old, name);
+          schedEl(this);
+        } else {
           this.__f |= DIRTY; // during the first render's lifecycle: render again once loaded
         }
       },
     });
   }
   // The user's connected/disconnected callbacks run inside Base's.
-  for (const [cb, own] of [['connectedCallback', '__connected'], ['disconnectedCallback', '__disconnected']]) {
-    if (Object.hasOwn(proto, cb)) {
-      Object.defineProperty(proto, own, { value: proto[cb], configurable: true });
-      delete proto[cb];
+  if (O_HOOKS) {
+    for (const [cb, own] of [['connectedCallback', '__connected'], ['disconnectedCallback', '__disconnected']]) {
+      if (hasOwn(proto, cb)) {
+        defProp(proto, own, { value: proto[cb], configurable: true });
+        delete proto[cb];
+      }
     }
   }
-  if (F_LIGHT && f & 8) Object.defineProperty(Cstr, '__slot', { value: false });
-  Object.defineProperty(Cstr, '__meta', { value: meta });
-  Object.defineProperty(Cstr, 'observedAttributes', { value: Object.keys(meta.attrs) });
+  if (F_LIGHT && f & 8) Cstr.__slot = false;
+  Cstr.__meta = meta;
+  Cstr.observedAttributes = Object.keys(meta.attrs);
   // A tag lazy define holds back is defined later (runtime-hydrate.js).
   if (register && !existing && !(F_LAZYH ? registerTag(Cstr, meta.tag, meta) : F_RESUME && !SERVER && H.defer(Cstr, meta.tag, meta))) customElements.define(meta.tag, Cstr);
 };
@@ -1615,5 +1784,25 @@ export const createEvent = (el, name, flags) => ({
   },
 });
 
-// What runtime-hydrate.js (hydration and resuming, loaded when a page was server-rendered) takes from this module.
-export { NodePart, SlotPart, makePart, claim, pick, ins, detach, unbind, relocates, styleOf, shadowStyle, injectStyle, canAdopt, MISMATCH, SVG_NS, HAS_LOADED, DIRTY };
+// Compact internal bridge for runtime-hydrate.js (one export instead of 18 named exports when `lazyHydration: true`).
+export const __H = F_HYDRATE
+  ? {
+      B: Base,
+      N: NodePart,
+      S: F_LIGHT && SlotPart,
+      p: makePart,
+      k: pick,
+      i: ins,
+      d: detach,
+      u: F_SIGNALS && unbind,
+      r: F_LIGHT && relocates,
+      o: styleOf,
+      w: shadowStyle,
+      j: F_LIGHT && injectStyle,
+      a: canAdopt,
+      L: O_HOOKS ? loadEl : mountEl,
+      R: renderEl,
+      l: setList,
+      K: keyOf,
+    }
+  : 0;
