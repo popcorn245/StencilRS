@@ -20,6 +20,7 @@
 //   --duration S       seconds per autocannon run (5)          --cache         also measure with `renderCache: true` (100% hit rate: an upper bound)
 //   --no-render / --no-express   skip a step                   --rows a,b      rows to run (stencil,stencilrs)
 //   --out <file>       write the numbers as JSON               --rebuild       build dist/ again
+//   --server-exec <bin> runtime for the server processes of step 2 (default: this one), e.g. `bun`, so autocannon stays on Node
 // 4 shared vCPUs (this container) give noisy absolute numbers: trust the ratios, and rerun on a quiet machine.
 import { spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -40,6 +41,7 @@ const here = fileURLToPath(new URL('.', import.meta.url)).replace(/[\\/]$/, '');
 const argv = process.argv.slice(2);
 const opt = (name, def) => (argv.includes(name) ? argv[argv.indexOf(name) + 1] : def);
 const flag = (name) => argv.includes(name);
+const SERVER_EXEC = opt('--server-exec', process.execPath);
 const num = (name, def) => {
   const v = Number(opt(name, def));
   if (!(v >= 0)) throw new Error(`${name} must be a number`);
@@ -72,7 +74,8 @@ if (flag('--rebuild') || rows.some((r) => !existsSync(ROWS[r].file))) {
   await buildAll(join(here, 'dist'), { client: false });
 }
 
-const result = { when: new Date().toISOString(), node: process.version, cpus: os.cpus().length, loadavg: os.loadavg(), rounds: ROUNDS, connections: CONNECTIONS, duration: DURATION, render: {}, express: {} };
+const runtimeName = (v) => (v.bun ? `Bun ${v.bun}` : `Node ${process.version}`);
+const result = { when: new Date().toISOString(), node: process.version, bun: process.versions.bun, serverExec: SERVER_EXEC, cpus: os.cpus().length, loadavg: os.loadavg(), rounds: ROUNDS, connections: CONNECTIONS, duration: DURATION, render: {}, express: {} };
 
 // ------------------------------------------------------------------------------------------------ 1. ms/render
 if (!flag('--no-render')) {
@@ -111,7 +114,7 @@ const freePort = () =>
   });
 const startServer = async (row, page, workers, cache) => {
   const port = await freePort();
-  const child = spawn(process.execPath, [join(here, 'server.mjs'), ROWS[row].file, ROWS[row].runtime, page, String(port), String(workers), ...(cache ? ['cache'] : [])], { stdio: ['ignore', 'pipe', 'inherit'] });
+  const child = spawn(SERVER_EXEC, [join(here, 'server.mjs'), ROWS[row].file, ROWS[row].runtime, page, String(port), String(workers), ...(cache ? ['cache'] : [])], { stdio: ['ignore', 'pipe', 'inherit'] });
   await new Promise((ok, fail) => {
     child.stdout.on('data', (d) => /listening/.test(String(d)) && ok());
     child.on('exit', (code) => fail(new Error(`server for ${row}/${page} exited ${code}`)));
@@ -162,7 +165,7 @@ if (Object.keys(result.express).length) {
   }
   out.push('');
 }
-out.push(`${result.cpus} CPUs, load average at start ${result.loadavg.map((n) => fmt(n)).join(' ')}, ${ROUNDS} interleaved rounds (median), ${CONNECTIONS} connections, ${DURATION} s per run, Node ${process.version}`);
+out.push(`${result.cpus} CPUs, load average at start ${result.loadavg.map((n) => fmt(n)).join(' ')}, ${ROUNDS} interleaved rounds (median), ${CONNECTIONS} connections, ${DURATION} s per run, ${runtimeName(process.versions)}${SERVER_EXEC === process.execPath ? '' : `, servers on ${SERVER_EXEC}`}`);
 console.log(out.join('\n'));
 if (opt('--out', null)) writeFileSync(opt('--out'), `${JSON.stringify(result, null, 2)}\n`);
 process.exit(0);
