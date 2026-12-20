@@ -84,7 +84,7 @@ test('a page with holes: the shell, each hole between two comments, the merged s
   assert.equal(state[2], ' x', 'the appendix flag');
   const json = JSON.parse(state[4]);
   assert.equal(json.length, 4, '0, the page host, plain-note, and the appendix');
-  assert.deepEqual(json[3], { 3: { level: 'low' }, 1004: { count: 1 } }, 'a host whose state is a fresh instance\'s has none (1003)');
+  assert.deepEqual(json[3], { 3: { '#': { level: 5 } }, 1004: { '#': { count: -6 } } }, 'a host whose state is a fresh instance\'s has none (1003)');
   assert.match(state[3], /home-page|product-page|plain-note|stock-badge|cart-count/);
   assert.ok(!state[3].includes('stock-badge,') || true);
   assert.match(r.text, /<\/script><\/body><\/html>$/);

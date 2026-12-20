@@ -45,7 +45,8 @@ test('render.part: no element around it, no claim of its own, explicit ids from 
   const a = render.part(bodyOf(holes, 0, { level: 'low' }), { idBase: 41 });
   assert.match(a.html, /^<stock-badge class="sc-stock-badge-h hydrated" s-rs="41"><button class="b sc-stock-badge" r:n="1,2" r:e="click">/, a.html);
   assert.ok(!a.html.includes('s-rs>') && !a.html.includes('<rs-'), 'no bare id, no wrapper');
-  assert.deepEqual(a.state, { 41: { level: 'low' } });
+  // The level goes by reference to the text the badge shows (`<!--^t5-->low`, state-refs.js).
+  assert.deepEqual(a.state, { 41: { '#': { level: 5 } } });
   assert.deepEqual(a.types, ['click']);
   assert.equal(a.hosts, 1);
   assert.match(a.styles, /<style sty-id="stock-badge">/);
@@ -54,7 +55,7 @@ test('render.part: no element around it, no claim of its own, explicit ids from 
   assert.match(b.html, /^<p class="cart"><i>1<\/i><i>2<\/i><cart-count[^>]* s-rs="1041"[^>]*>.*<cart-count[^>]* s-rs="1042"/s);
   assert.ok(!b.html.includes('r:n="') || !/<(p|i) [^>]*r:n/.test(b.html), 'the elements of the body carry no marks');
   assert.deepEqual(Object.keys(b.state), ['1041', '1042']);
-  assert.deepEqual(b.state[1042], { count: 6 });
+  assert.deepEqual(b.state[1042], { '#': { count: -6 } });
   assert.equal(b.hosts, 2);
 });
 
