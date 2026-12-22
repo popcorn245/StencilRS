@@ -485,6 +485,9 @@ export function stencilrs(options = {}) {
   let resolvedConfig = null;
   let foldScanner = null; // made on the first folding `buildStart`, once the options of `transform` are known
   const transpileOptionsOf = (code, file) => ({ file, resolveImports, componentExport, useDefineForClassFields, sourceMap: wantSourceMap, ...(specPage ? SPEC_PAGE_OPTIONS : {}), ...jsxFor(code, tsconfigJsx) });
+  // `runtime: 'stencilrs'`: what `transform` compiles a component of the browser with.
+  const fineOptionsOf = (code, file, pageServer = false) => ({ file, resolveImports, componentExport: 'stencilrs', useDefineForClassFields, pageServer, ...jsxFor(code, tsconfigJsx) });
+  const clientOptionsOf = (code, file) => (runtime === 'stencilrs' && !ssr && !specPage ? fineOptionsOf : transpileOptionsOf)(code, file);
   let foldScanned = new Set();
   let foldActive = false; // this build folds: components write no flags, the app-data module has them (all on when the scan cannot vouch for the set)
   let foldAllOn = null;
@@ -737,6 +740,7 @@ export function stencilrs(options = {}) {
   // For HMR, as @stencil/unplugin's cssFileToTagNames / cssRealToVirtualIds.
   const cssFileToTags = new Map();
   const cssFileToIds = new Map();
+  const cssWithDeps = new Set(); // ids of stylesheets that load others (Sass partials), for Vitest's cache
   const trackCss = (file, tag, id) => {
     if (!cssFileToTags.has(file)) cssFileToTags.set(file, new Set());
     cssFileToTags.get(file).add(tag);
@@ -789,9 +793,22 @@ export function stencilrs(options = {}) {
     // Before @stencil/unplugin and before Vite's own TSX transform.
     enforce: 'pre',
 
-    // Vitest's fs module cache keys on source and config, not on this binary: add it.
+    // Vitest keeps what a module compiled to on disk, keyed on its source, the config files and the plugins' names (`fsModuleCache`, on by
+    // default since Vitest 5). What else our output depends on is added here: this package, the options (`COMPILER=x` read in a config
+    // changes no file), and, for a component, what it compiles to now, which follows the files it reads (a type, a constant).
     configureVitest({ defineCacheKeyGenerator }) {
-      defineCacheKeyGenerator?.(() => `stencilrs:${buildId}`);
+      const own = statSync(fileURLToPath(import.meta.url));
+      const given = JSON.stringify([options, tsconfigJsx, useDefineForClassFields], (_k, v) => (typeof v === 'function' || v instanceof RegExp ? String(v) : v));
+      const base = `stencilrs:${buildId}:${own.size}-${Math.round(own.mtimeMs)}:${given}:`;
+      defineCacheKeyGenerator?.(({ id, sourceCode }) => {
+        const file = slash(id.split('?')[0]);
+        // Built from other files as well: never cached. In watch mode Vitest forgets the key of the edited file only, not of what was
+        // made from it, and would serve the old output.
+        if (cssWithDeps.has(id) || id.startsWith(BASE_PREFIX)) return false;
+        if (id.startsWith('\0') || file.includes('/node_modules/') || !/\.tsx?$/.test(file) || !DECORATORS_RE.test(sourceCode)) return base;
+        const { code, diagnostics, baseClasses: ancestors = [] } = transpile(sourceCode, clientOptionsOf(sourceCode, file));
+        return ancestors.length ? false : `${base}${code}${JSON.stringify(diagnostics)}`;
+      });
     },
 
     config(userConfig, env) {
@@ -1145,7 +1162,7 @@ export function stencilrs(options = {}) {
           // Experimental: `runtime: 'stencilrs'` compiles client components for the stencilrs runtime
           // (compiled templates, no virtual DOM). No fallback: Stencil's compiler targets its own runtime.
           if (runtime === 'stencilrs' && !ssr && !specPage) {
-            const fine = await transpileAsync(src, { file, resolveImports, componentExport: 'stencilrs', useDefineForClassFields, pageServer: !!transformOpts?.ssr, ...jsxFor(src, tsconfigJsx) });
+            const fine = await transpileAsync(src, fineOptionsOf(src, file, !!transformOpts?.ssr));
             const errors = fine.diagnostics.filter((d) => d.level === 'error' && !d.message.startsWith('stencilrs:'));
             if (errors.length) this.error(`[stencilrs] ${file}:\n${errors.map((d) => d.message).join('\n')}`);
             if (featuresOn) {
@@ -1322,6 +1339,8 @@ export function stencilrs(options = {}) {
               }
               this.addWatchFile(file);
               if (tag) trackCss(file, tag, id);
+              if (css.deps.length) cssWithDeps.add(id);
+              else cssWithDeps.delete(id);
               // Vite's own `addWatchFile` only hands files outside the root to the watcher (the root is watched already, minus the
               // ignored folders), so a dependency inside the root costs no `fs.watch`; it is still registered, because Vite links it to
               // this module for HMR and invalidation.
@@ -1361,6 +1380,9 @@ export function stencilrs(options = {}) {
       if (!id.startsWith(BASE_PREFIX)) return fallbackPlugin.call('load', this, id);
       const file = id.slice(BASE_PREFIX.length);
       this.addWatchFile(file);
+      // Vitest finds the specs to re-run from the modules of the edited file, and this one's id is not that file.
+      const mod = process.env.VITEST && this.environment?.moduleGraph?.getModuleById(id);
+      if (mod) this.environment.moduleGraph.createFileOnlyEntry(file).importers.add(mod);
       const code = readFileSync(file, 'utf8');
       const baseExport = runtime === 'stencilrs' && !ssr && !specPage ? 'stencilrs' : componentExport;
       const result = transpile(code, { file, resolveImports, componentExport: baseExport, useDefineForClassFields, sourceMap: wantSourceMap, transformAsBaseClass: true, ...jsxFor(code, tsconfigJsx) });
