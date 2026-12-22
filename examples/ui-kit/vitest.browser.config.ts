@@ -2,10 +2,13 @@
 import { playwright } from '@vitest/browser-playwright';
 import { defineConfig, mergeConfig } from 'vitest/config';
 
-import base from './vitest.config';
+import base, { include } from './vitest.config';
+
+// Every spec file in a page of its own: the shared / isolated projects of vitest.config.ts are for the jsdom workers.
+const { projects: _, ...test } = base.test!;
 
 export default mergeConfig(
-  base,
+  { ...base, test: { ...test, include } },
   defineConfig({
     test: {
       browser: {

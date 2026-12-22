@@ -168,4 +168,8 @@ too; the test expects that error and fails on any other.
 `harness/spec-page.ts` replaces the ui-kit's mock `newSpecPage`: it mounts the real compiled
 elements, waits for `componentOnReady()`, and `waitForChanges()` lets Stencil's queued render run
 (stepping fake frames under `vi.useFakeTimers()`). `vitest.config.ts` picks the compiler from
-`COMPILER=stencil|stencilrs`.
+`COMPILER=stencil|stencilrs|runtime`.
+
+`harness/used-components.ts` makes each component and spec import the components whose tags it mentions, so children render as real
+elements and an edit re-runs only the specs that use the component. Specs share workers, except those that replace a module or a global
+(`SPECS=isolated` gives every file its own): 874 tests in 9.9 s instead of 56.5 s on 4 cores ([docs](../../docs/vite-plugin.md#component-tests-vitest)).
