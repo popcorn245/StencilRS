@@ -172,4 +172,4 @@ elements, waits for `componentOnReady()`, and `waitForChanges()` lets Stencil's 
 
 `harness/used-components.ts` makes each component and spec import the components whose tags it mentions, so children render as real
 elements and an edit re-runs only the specs that use the component. Specs share workers, except those that replace a module or a global
-(`SPECS=isolated` gives every file its own): 874 tests in 9.9 s instead of 56.5 s on 4 cores ([docs](../../docs/vite-plugin.md#component-tests-vitest)).
+(`SPECS=isolated` gives every file its own): 874 tests in 9.9 s instead of 56.5 s on 4 cores ([docs](https://github.com/popcorn245/StencilRS/blob/main/docs/vite-plugin.md#component-tests-vitest)).
