@@ -29,28 +29,51 @@ export const computed = (fn, options) => new TC39.Computed(fn, options);
 // The stencilrs runtime binds a signal passed as a part's value (`{count}`) to that part: see
 // "Signals bound to parts" in runtime.js. Bindings are grouped per source signal: one Computed
 // reads the signal and hands its value to every part bound to it, so a write costs one
-// computed run plus one cheap call per part, not a computed per part. One watcher serves every
-// group and flushes on a microtask, so several writes make one DOM update.
-let flushing = false;
-const flush = () => {
-  flushing = false;
-  for (const c of bindings.getPending()) {
-    try {
-      c.get();
-    } catch (e) {
-      console.error(e);
+// computed run plus one cheap call per part, not a computed per part. What changed is flushed on
+// a microtask, so several writes make one DOM update.
+//
+// Each watched Computed has a watcher of its own: a shared one finds what changed, and what to
+// unwatch, by going through everything it watches, so a write cost O(signals on the page) and
+// taking a list of them down cost that per row.
+/** `watch(c)` calls `run(c)` a microtask after `c` changed (those that changed together in the order they were watched); returns the watcher, for `unwatch`. */
+const watching = (run) => {
+  let pending = [];
+  let seq = 0;
+  const flush = () => {
+    const ws = pending.sort((a, b) => a.i - b.i);
+    pending = [];
+    for (const w of ws) {
+      if (w.c === null) continue; // unwatched since
+      w.watch(); // re-arm the notification
+      run(w.c);
     }
+  };
+  // Called synchronously inside a write; reading or writing signals is not allowed here.
+  function notify() {
+    if (pending.push(this) === 1) queueMicrotask(flush);
   }
-  bindings.watch();
+  return (c) => {
+    const w = new TC39.subtle.Watcher(notify);
+    w.i = seq++;
+    w.c = c;
+    w.watch(c);
+    return w;
+  };
 };
-const bindings = new TC39.subtle.Watcher(() => {
-  if (flushing) return;
-  flushing = true;
-  queueMicrotask(flush);
+const unwatch = (w) => {
+  w.unwatch(w.c);
+  w.c = null;
+};
+const watchBinding = watching((c) => {
+  try {
+    c.get();
+  } catch (e) {
+    console.error(e);
+  }
 });
 /**
- * signal → { fn: the one apply callback (fns null), or fns: Set of them (fn null), c: the Computed
- * the watcher holds, v: the value being delivered } (gone when empty). A signal of its own is the
+ * signal → { fn: the one apply callback (fns null), or fns: Set of them (fn null), w: the watcher
+ * of its Computed, v: the value being delivered } (gone when empty). A signal of its own is the
  * common case and gets no Set: it is made when a second part joins, dropped when back to one.
  */
 const groups = new Map();
@@ -85,24 +108,24 @@ const parts = {
       if (failed) console.error(failed);
       else TC39.subtle.untrack(() => run(apply, v));
     } else {
-      g = { fn: apply, fns: null, c: null, v: undefined };
+      g = { fn: apply, fns: null, w: null, v: undefined };
       const deliver = () => {
         const v = g.v;
         const fns = g.fns;
         if (fns === null) run(g.fn, v);
         else for (const fn of fns) run(fn, v);
       };
-      g.c = new TC39.Computed(() => {
+      const c = new TC39.Computed(() => {
         g.v = signal.get();
         TC39.subtle.untrack(deliver);
       });
       groups.set(signal, g);
       try {
-        g.c.get();
+        c.get();
       } catch (e) {
         console.error(e);
       }
-      bindings.watch(g.c);
+      g.w = watchBinding(c);
     }
     return () => {
       const h = groups.get(signal);
@@ -120,7 +143,7 @@ const parts = {
         }
       }
       groups.delete(signal);
-      bindings.unwatch(h.c);
+      if (h.w) unwatch(h.w);
     };
   },
 };
@@ -143,9 +166,9 @@ const keyOf = (names, name, prefix) => {
 };
 
 /**
- * Per instance: its tick and, once rendered, `render()` inside a Computed. One Watcher serves all
- * of them: a change flags the Computeds it dirties, and a single microtask re-renders each
- * (several writes, one render per component).
+ * Per instance: its tick and, once rendered, `render()` inside a Computed, watched while the element
+ * is connected: a single microtask re-renders all that a change dirtied (several writes, one render
+ * per component).
  */
 const trackerOf = (inst) => inst[TRK] || (inst[TRK] = {
   inst,
@@ -155,30 +178,20 @@ const trackerOf = (inst) => inst[TRK] || (inst[TRK] = {
   rendering: false,
   scheduled: false, // flagged dirty by the watcher, render not yet run
   connected: true,
-  watched: false,
+  watcher: null,
   comp: null,
 });
 
-let flushQueued = false;
-const flushPending = () => {
-  flushQueued = false;
-  for (const c of shared.getPending()) {
-    const t = c[TRK];
-    if (!t || t.scheduled || t.rendering || !t.connected) continue;
-    t.scheduled = true;
-    try {
-      rerender(t.inst);
-    } catch (e) {
-      console.error(e);
-    }
+const watchRender = watching((c) => {
+  const t = c[TRK];
+  // (Rendered meanwhile, by its parent say: nothing is pending.)
+  if (t.scheduled || t.rendering || !t.connected || !t.watcher.getPending().length) return;
+  t.scheduled = true;
+  try {
+    rerender(t.inst);
+  } catch (e) {
+    console.error(e);
   }
-  shared.watch(); // re-arm the notification
-};
-const shared = new TC39.subtle.Watcher(() => {
-  // Called synchronously inside a write; reading or writing signals is not allowed here.
-  if (flushQueued) return;
-  flushQueued = true;
-  queueMicrotask(flushPending);
 });
 
 const renderOf = (t, render) => {
@@ -231,10 +244,7 @@ export function track(proto) {
         return comp.get();
       } finally {
         t.rendering = false;
-        if (!t.watched && t.connected) {
-          t.watched = true;
-          shared.watch(comp);
-        }
+        if (!t.watcher && t.connected) t.watcher = watchRender(comp);
       }
     };
   }
@@ -245,10 +255,7 @@ export function track(proto) {
     const t = this[TRK];
     if (t && !t.connected) {
       t.connected = true;
-      if (t.comp && !t.watched) {
-        t.watched = true;
-        shared.watch(t.comp);
-      }
+      if (t.comp && !t.watcher) t.watcher = watchRender(t.comp);
       rerender(this); // something may have changed while it was away
     }
     return connected?.call(this);
@@ -259,9 +266,9 @@ export function track(proto) {
     if (t) {
       t.connected = false;
       // Unwatched, a shared store no longer holds this element through the signal graph.
-      if (t.watched) {
-        t.watched = false;
-        shared.unwatch(t.comp);
+      if (t.watcher) {
+        unwatch(t.watcher);
+        t.watcher = null;
       }
     }
     return disconnected?.call(this);
