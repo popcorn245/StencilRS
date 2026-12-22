@@ -440,12 +440,11 @@ const onWake = (e) => {
 // part), or, with "idle", when the browser has nothing else to do. Until then its instances stay
 // plain HTMLElements, as the server wrote them.
 const pending = new Map();
-let lazyMode, lazyTags, pendingSel = null;
+let lazyMode, lazyTags;
 const ensureDefined = (tag) => {
   const Cstr = pending.get(tag);
   if (Cstr) {
     pending.delete(tag);
-    pendingSel = null;
     unshim(tag);
     if (!pending.size) watchAdded(false);
     customElements.define(tag, Cstr);
@@ -524,16 +523,10 @@ const unshim = (tag) => {
 let observer = null, watching = false;
 const wokenBy = (nodes) => {
   for (const n of nodes) {
-    if (!pending.size) return;
     if (n.nodeType !== 1) continue;
-    if (pending.has(n.localName)) ensureDefined(n.localName);
-    if (!n.firstElementChild) continue;
-    // One selector of every tag still held back, read again after each define.
-    while (pending.size) {
-      const el = n.querySelector((pendingSel ||= [...pending.keys()].join(',')));
-      if (!el) break;
-      ensureDefined(el.localName);
-    }
+    ensureDefined(n.localName);
+    // Not a selector of the tags held back: every element the page adds would be compared with each of them.
+    if (n.firstElementChild) for (const el of n.querySelectorAll(':not(:defined)')) ensureDefined(el.localName);
   }
 };
 const watchAdded = (on) => {
@@ -569,7 +562,6 @@ const deferDefine = (Cstr, tag, meta) => {
   hasState(); // takes over from the inline catcher (events replay once the tag is defined)
   delegate();
   pending.set(tag, Cstr);
-  pendingSel = null;
   shim(tag, methodsOf(Cstr, meta));
   if (!watching) watchAdded(true);
   if (lazyMode === 'idle' && pending.size === 1) defineIdle();

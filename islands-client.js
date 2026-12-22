@@ -77,7 +77,15 @@ export const boot = (config) => {
   const finish = async (isl) => {
     const set = parked.get(isl.name);
     parked.delete(isl.name); // from here on its hosts connect as they come
-    for (const host of [...set].sort((a, b) => (a.compareDocumentPosition(b) & 4 ? -1 : 1))) if (host.isConnected) host.connectedCallback();
+    // In document order, by one walk of the island: comparing two of a thousand siblings walks the ones between them.
+    const order = [];
+    const walk = (n) => {
+      if (set.delete(n)) order.push(n);
+      if (n.shadowRoot) n.shadowRoot.querySelectorAll('*').forEach(walk);
+    };
+    for (const r of roots(isl.name)) [r, ...r.querySelectorAll('*')].forEach(walk);
+    // (What the walk does not reach: an island inside a shadow root.)
+    for (const host of [...order, ...[...set].sort((a, b) => (a.compareDocumentPosition(b) & 4 ? -1 : 1))]) if (host.isConnected) host.connectedCallback();
     const els = [...roots(isl.name)].flatMap((r) => [r, ...r.querySelectorAll('*')]);
     await Promise.all(els.filter((e) => e.componentOnReady).map((e) => e.componentOnReady()));
     const ms = performance.now() - t0;

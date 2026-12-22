@@ -207,6 +207,27 @@ test('Chromium: tags that appear later load: added markup, whenDefined, componen
   });
 });
 
+test('Chromium: markup added later is searched for tags to load without naming each tag of the library, however deep the tag is', { ...chromiumOnly, timeout: 120000 }, async () => {
+  const files = await site({ lazy: { preload: false } });
+  await withPage(files, '', async (page, { requested, errors }) => {
+    await idle(page);
+    const selectors = await page.evaluate(async () => {
+      const seen = new Set();
+      const all = Element.prototype.querySelectorAll;
+      Element.prototype.querySelectorAll = function (s) { seen.add(s); return all.call(this, s); };
+      for (let i = 0; i < 3; i++) document.body.append(Object.assign(document.createElement('div'), { innerHTML: '<p><b>plain</b><x-unknown></x-unknown></p>' }));
+      await new Promise((r) => setTimeout(r));
+      Element.prototype.querySelectorAll = all;
+      return [...seen];
+    });
+    assert.deepEqual(selectors, [':not(:defined)'], 'one selector, the same for any number of tags');
+    assert.deepEqual(requested.filter((f) => f.startsWith('components/')), [], 'a tag the build does not have loads nothing');
+    await page.evaluate(() => document.body.append(Object.assign(document.createElement('div'), { innerHTML: '<p><i><x-never></x-never></i></p>' })));
+    await page.waitForFunction(() => document.querySelector('x-never')?.shadowRoot?.textContent === 'never');
+    assert.deepEqual(errors, []);
+  });
+});
+
 test('Chromium: createElement of a known tag before it connects fetches its module and its children, defines nothing, and loads only when it is connected', { ...chromiumOnly, timeout: 120000 }, async () => {
   const files = await site({ lazy: { preload: false } });
   await withPage(files, '', async (page, { requested, errors }) => {
