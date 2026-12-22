@@ -819,7 +819,8 @@ class NodePart {
     }
   }
   c() {
-    if (this.t !== null && this.m === this.t) ins(this.t.parentNode, (this.m = mkCmt()), this.t.nextSibling);
+    // (No parent: an `innerHTML` on the element took the text out.)
+    if (this.t !== null && this.m === this.t && this.t.parentNode) ins(this.t.parentNode, (this.m = mkCmt()), this.t.nextSibling);
     if (F_HYDRATE && this.defer) H.undefer(this);
     if (F_SIGNALS && this.h?.__sb?.size) unbindIn(this, this.h);
     if (this.i) {
@@ -1974,7 +1975,7 @@ export const define = (Cstr, meta, register = true) => {
       }
     }
   }
-  if (F_LIGHT && f & 8) Cstr.__slot = false;
+  if (F_LIGHT && f & 8) defProp(Cstr, '__slot', { value: false }); // (assigning would hit the getter a base class or mixin has)
   Cstr.__meta = meta;
   Cstr.observedAttributes = Object.keys(meta.attrs);
   // A tag lazy define holds back is defined later (runtime-hydrate.js).

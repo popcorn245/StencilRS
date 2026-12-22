@@ -113,3 +113,49 @@ test('rows and text holes change form and keep the DOM in order', skip, async ()
     await browser.close();
   }
 });
+
+test('a hole that ends up empty beside innerHTML, and a class whose base has a `__slot` getter', skip, async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    const errors = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    page.on('console', (m) => m.type() === 'error' && !m.text().includes('404') && errors.push(m.text()));
+    const files = {
+      '/runtime.js': readFileSync(new URL('../runtime.js', import.meta.url), 'utf8'),
+      '/runtime-hydrate.js': readFileSync(new URL('../runtime-hydrate.js', import.meta.url), 'utf8'),
+      '/inner.js': compile(`import { Component, State, Method, h } from '@stencil/core';
+@Component({ tag: 'inner-el', encapsulation: { type: 'shadow' } })
+export class InnerEl {
+  @State() html = '<b>1</b>';
+  @Method() async put(v: string) { this.html = v; }
+  render() { return <div><span innerHTML={this.html}>{undefined}</span><i>after</i></div>; }
+}`, 'inner-el.tsx'),
+      // What the compiler writes for a base class (or mixin) and a component without a slot (`flags` 8).
+      '/based.js': `import { Base, define, t, template } from '/runtime.js';
+const T = template('<p>ok</p>');
+class Slotty extends Base { static get __slot() { return true; } }
+define(class extends Slotty { render() { return t(T, []); } }, { tag: 'based-el', flags: 8 });`,
+    };
+    await page.route('http://rs.test/**', (route) => {
+      const path = new URL(route.request().url()).pathname;
+      if (path === '/') return route.fulfill({ contentType: 'text/html', body: '<!doctype html><body><inner-el></inner-el><based-el></based-el></body>' });
+      return route.fulfill({ contentType: 'text/javascript', body: files[path] ?? '' });
+    });
+    await page.goto('http://rs.test/');
+    const r = await page.evaluate(async () => {
+      await import('/inner.js');
+      await import('/based.js');
+      const [a, b] = [document.querySelector('inner-el'), document.querySelector('based-el')];
+      await Promise.all([a.componentOnReady(), b.componentOnReady()]);
+      const first = a.shadowRoot.textContent;
+      await a.put('<b>2</b>');
+      await new Promise((res) => setTimeout(res, 0));
+      return [first, a.shadowRoot.textContent, b.textContent];
+    });
+    assert.deepEqual(errors, []);
+    assert.deepEqual(r, ['1after', '2after', 'ok']);
+  } finally {
+    await browser.close();
+  }
+});
