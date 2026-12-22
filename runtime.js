@@ -1344,12 +1344,13 @@ const whenHydrate = (fn) => {
     (e) => console.error('stencilrs: hydration chunk', e),
   );
 };
-let rendered = false;
+let rendered;
 /**
  * `lazyHydration`: whether the page has server-rendered hosts (or the state script): decided when a tag is defined, which a module script does after the document is parsed.
- * A page without them is a client-only page and never loads the hydration chunk.
+ * A page without them is a client-only page and never loads the hydration chunk: that is looked up once per page, not once per tag
+ * (a server-rendered host added later waits for the chunk when it connects).
  */
-const serverPage = () => rendered ||= !!document.querySelector('[s-rs],script[type="rs/state"]');
+const serverPage = () => rendered ??= !!document.querySelector('[s-rs],script[type="rs/state"]') || (document.readyState === 'loading' ? undefined : false);
 /**
  * `lazyHydration`: whether the tag is registered here (true), or the caller defines it (false). On a page the server rendered, once the hydration chunk is
  * here: the chunk decides which tags lazy define holds back, and a host must not upgrade, and so not render, before hydration can adopt the server's nodes in it.

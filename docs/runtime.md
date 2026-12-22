@@ -180,6 +180,8 @@ arrived. A host the server rendered that connects while the chunk is still missi
 server-rendered, say a document still streaming in) waits for it too. Nothing renders twice and no state is lost; the order of everything
 else is unchanged.
 
+Whether a page is server-rendered is looked up once (when the first tag is defined after the document is parsed), not once per tag.
+
 **Timing differences (only with `lazyHydration`).** On a server-rendered page, after a module that defines components has run, `customElements.get(tag)` is `undefined`
 and the server's elements are not upgraded until the chunk has loaded and run (a few milliseconds with the preload below, one extra round trip without it).
 Code that needs a component right after `import()` waits with `customElements.whenDefined(tag)` (or `componentOnReady()` once the

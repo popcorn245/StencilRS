@@ -250,6 +250,23 @@ test('lazyHydration: a client-only page (no server-rendered host) never fetches 
   });
 });
 
+test('lazyHydration: a client-only page is searched for server-rendered hosts once, not once per tag; one added later still hydrates', chromiumOnly, async () => {
+  const js = await client('all.ts', LAZY);
+  const spy = 'window.__looked = 0; { const own = Document.prototype.querySelector; Document.prototype.querySelector = function (s) { if (s.includes("[s-rs]")) window.__looked++; return own.call(this, s); }; }\n';
+  await withPage('<rf-counter label="solo"></rf-counter>', spy + js, async ({ page, requests, errors }) => {
+    assert.equal(await page.evaluate(() => window.__looked), 1);
+    assert.deepEqual(requests.filter((r) => HYDRATE_CHUNK.test(r.path)), []);
+    const html = (await render('<rf-counter label="late"></rf-counter>')).replace(/<script[\s\S]*$/, '');
+    await page.evaluate((h) => { const d = document.createElement('div'); d.id = 'late'; d.setHTMLUnsafe(h); window.__btn = d.querySelector('rf-counter').shadowRoot.querySelector('button'); document.body.append(d); }, html);
+    await page.waitForFunction(() => document.querySelector('#late rf-counter').__f & 64);
+    assert.equal(requests.filter((r) => HYDRATE_CHUNK.test(r.path)).length, 1);
+    await page.click('#late button');
+    await page.evaluate(() => new Promise((r) => setTimeout(r, 30)));
+    assert.equal(await page.evaluate(() => window.__btn.isConnected && window.__btn.textContent.trim()), 'late: 1');
+    assert.deepEqual(errors, []);
+  });
+});
+
 test('lazyHydration: a server-rendered page preloads the hydration chunk with the runtime (modulepreload), and hydrates when it is there', chromiumOnly, async () => {
   const js = await client('shadow.ts', LAZY);
   const file = JSON.parse(client.manifest).file;
