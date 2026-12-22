@@ -59,7 +59,8 @@ export function tagUses(ctx, files, scanned) {
     direct.set(tag, uses);
   }
   const closure = {};
-  for (const tag of direct.keys()) {
+  // By name: the order of `files` is the order their compiles finished in, and the manifest is part of the entry's code.
+  for (const tag of [...direct.keys()].sort()) {
     const all = new Set();
     const queue = [...direct.get(tag)];
     while (queue.length) {

@@ -271,13 +271,17 @@ export function componentManifest(bundle, files, uses = null) {
   return JSON.stringify({ version: 1, ...(hydrate ? { hydrate } : {}), tags: sorted(tags), ...(uses ? { uses: sorted(uses) } : {}), imports: sorted(imports) }, null, 2) + '\n';
 }
 
-/** @stencil/unplugin's `resolveSpecifier`, which stencilrs' ancestor walk mirrors. */
-const resolveSpecifier = (specifier, importer) => {
+/**
+ * @stencil/unplugin's `resolveSpecifier`, which stencilrs' ancestor walk mirrors: the file, when it is one of `wanted`, else null.
+ * It is asked about every import of the build, and a few of them are base classes: only for those does it look at the disk.
+ */
+const resolveSpecifier = (specifier, importer, wanted) => {
   const base = resolve(dirname(importer), specifier);
   const candidates = [base, ...['.tsx', '.ts', '.js'].map((ext) => base + ext)];
   if (base.endsWith('.js')) candidates.push(base.slice(0, -3) + '.ts', base.slice(0, -3) + '.tsx');
-  const found = candidates.find((c) => existsSync(c) && statSync(c).isFile());
-  return found ? found.replaceAll('\\', '/') : null;
+  if (!candidates.some((c) => wanted.has(c.replaceAll('\\', '/')))) return null;
+  const found = candidates.find((c) => existsSync(c) && statSync(c).isFile())?.replaceAll('\\', '/');
+  return found && wanted.has(found) ? found : null;
 };
 
 /**
@@ -616,6 +620,24 @@ export function stencilrs(options = {}) {
   // every file the compile read (`resolveImports`: imported modules, tsconfigs) are unchanged. Only clean results
   // are kept (no diagnostics, not the fallback), so a reused one has nothing to replay but the result.
   const memo = new Map();
+  // The same for `runtime: 'stencilrs'`: also what the compile told the rest of the build (`runtimeFeatures`, `lazy`), which a reused result tells again.
+  const fineMemo = new Map();
+  const reuseFine = (ctx, key, source, file) => {
+    const kept = fineMemo.get(key);
+    if (!kept || kept.source !== source || !depsFresh(kept.deps, buildStamps ? stamps : new Map())) return null;
+    if (featuresOn) featureScan?.reuse(file, kept.uses);
+    if (kept.tags) scannedTags.set(file, kept.tags);
+    if (!kept.tagName) return kept.result; // JSX outside components
+    counts.reused++;
+    handled.add(file);
+    for (const base of kept.baseClasses) {
+      baseClasses.add(base);
+      ctx.addWatchFile(base);
+    }
+    fileToTag.set(file, kept.tagName);
+    if (lazy && lazyMod) emitSplit(ctx, file, kept.tagName);
+    return kept.result;
+  };
   // `fs.stat` results of the current build, for `depsFresh`.
   let stamps = new Map();
   const runtimeByDir = new Map();
@@ -1071,6 +1093,8 @@ export function stencilrs(options = {}) {
       const runTransform = () => {
         // @stencil/unplugin's `transformInclude`.
         if (userFilter && !userFilter(file)) return null;
+        // A folding build's components write no flags; the string variant (`stringRenderer`) of an SSR build compiles them another way.
+        const memoKey = `${id}\0${transformOpts?.ssr ? 1 : 0}\0${foldActive ? 1 : 0}\0${stringVariant ? 1 : 0}`;
         // Left to Stencil's compiler (through @stencil/unplugin, loaded now if it was not):
         // it gets the file as it came in, and folds the build flags itself.
         const original = code;
@@ -1082,13 +1106,18 @@ export function stencilrs(options = {}) {
         // `runtime: 'stencilrs'`: JSX outside components (functional components, helpers) is
         // compiled to templates too.
         if (runtime === 'stencilrs' && !ssr && !specPage && file.endsWith('.tsx') && !DECORATORS_RE.test(code) && !id.startsWith(BASE_PREFIX) && /<[A-Za-z>]/.test(code)) {
+          const kept = reuseFine(this, memoKey, code, file);
+          if (kept) return kept;
           return (async () => {
             const fine = await transpileAsync(code, { file, resolveImports: false, componentExport: 'stencilrs', useDefineForClassFields, pageServer: !!transformOpts?.ssr, ...jsxFor(code, tsconfigJsx) });
             const errors = fine.diagnostics.filter((d) => d.level === 'error' && !d.message.startsWith('stencilrs:'));
             if (errors.length) this.error(`[stencilrs] ${file}:\n${errors.map((d) => d.message).join('\n')}`);
-            if (featuresOn) featureScan?.compiled(file, { components: [], code: fine.code, source: code });
-            if (lazy && lazyMod) scannedTags.set(file, lazyMod.scanTags(fine.code));
-            return { code: fine.code, map: null };
+            const uses = featuresOn ? featureScan?.compiled(file, { components: [], code: fine.code, source: code }) : null;
+            const tags = lazy && lazyMod ? lazyMod.scanTags(fine.code) : null;
+            if (tags) scannedTags.set(file, tags);
+            const result = { code: fine.code, map: null };
+            fineMemo.set(memoKey, { source: code, deps: [], uses, tags, result });
+            return result;
           })();
         }
         if (!DECORATORS_RE.test(code)) {
@@ -1099,7 +1128,6 @@ export function stencilrs(options = {}) {
           return folded === null ? null : { code: folded, map: null };
         }
 
-        const memoKey = `${id}\0${transformOpts?.ssr ? 1 : 0}\0${foldActive ? 1 : 0}`; // a folding build's components write no flags
         const hasProjectNote = project && !needsUnplugin && !transformOpts?.ssr && !id.startsWith(BASE_PREFIX);
         if (!hasProjectNote) {
           const kept = memo.get(memoKey);
@@ -1147,14 +1175,16 @@ export function stencilrs(options = {}) {
           // Experimental: `runtime: 'stencilrs'` compiles client components for the stencilrs runtime
           // (compiled templates, no virtual DOM). No fallback: Stencil's compiler targets its own runtime.
           if (runtime === 'stencilrs' && !ssr && !specPage) {
+            const kept = reuseFine(this, memoKey, original, file);
+            if (kept) return kept;
             const fine = await transpileAsync(src, { file, resolveImports, componentExport: 'stencilrs', useDefineForClassFields, pageServer: !!transformOpts?.ssr, ...jsxFor(src, tsconfigJsx) });
             const errors = fine.diagnostics.filter((d) => d.level === 'error' && !d.message.startsWith('stencilrs:'));
             if (errors.length) this.error(`[stencilrs] ${file}:\n${errors.map((d) => d.message).join('\n')}`);
             if (featuresOn) {
               const refused = featuresMod.lightOffError(file, fine.components, featureOption.features);
               if (refused) this.error(`[stencilrs] ${refused}`);
-              featureScan?.compiled(file, { components: fine.components, code: fine.code, source: original, baseClasses: fine.baseClasses });
             }
+            const uses = featuresOn ? featureScan?.compiled(file, { components: fine.components, code: fine.code, source: original, baseClasses: fine.baseClasses }) : null;
             if (!fine.components.length) return null;
             for (const base of fine.baseClasses) {
               baseClasses.add(base);
@@ -1163,13 +1193,16 @@ export function stencilrs(options = {}) {
             counts.stencilrs++;
             handled.add(file);
             fileToTag.set(file, fine.components[0].tagName);
-            if (lazy && lazyMod) {
-              scannedTags.set(file, lazyMod.scanTags(fine.code));
+            const tags = lazy && lazyMod ? lazyMod.scanTags(fine.code) : null;
+            if (tags) {
+              scannedTags.set(file, tags);
               emitSplit(this, file, fine.components[0].tagName);
             }
             // Hot reload: the module accepts itself; `define` moves the new class onto the registered one.
             // Dev only: the runtime's hot-reload half, which also turns on its hydration warnings.
-            return { code: isDev && !transformOpts?.ssr ? `import ${JSON.stringify(slash(RUNTIME_HOT_FILE))};\n${fine.code}\nif (import.meta.hot) import.meta.hot.accept();\n` : fine.code, map: null };
+            const result = { code: isDev && !transformOpts?.ssr ? `import ${JSON.stringify(slash(RUNTIME_HOT_FILE))};\n${fine.code}\nif (import.meta.hot) import.meta.hot.accept();\n` : fine.code, map: null };
+            if (fine.deps) fineMemo.set(memoKey, { source: original, deps: depsOf(fine), baseClasses: fine.baseClasses, tagName: fine.components[0].tagName, uses, tags, result });
+            return result;
           }
           const result = await (foldActive ? foldScanner.compile(file, src, 'build') : transpileAsync(src, transpileOptionsOf(src, file)));
 
@@ -1284,8 +1317,8 @@ export function stencilrs(options = {}) {
         }
         if (baseClasses.size) {
           const from = importer.startsWith(BASE_PREFIX) ? importer.slice(BASE_PREFIX.length) : importer.split('?')[0];
-          const abs = resolveSpecifier(id, from);
-          if (abs && baseClasses.has(abs)) return BASE_PREFIX + abs;
+          const abs = resolveSpecifier(id, from, baseClasses);
+          if (abs) return BASE_PREFIX + abs;
         }
       }
       // The docs module, the virtual global stylesheets, the base classes it compiled itself.

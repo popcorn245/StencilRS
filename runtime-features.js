@@ -259,21 +259,32 @@ export function otherUses(code) {
 export class FeatureScan {
   #files = new Map();
   #opts = new Map();
+  #read = new Map(); // file -> the text `other` last read, so that a watch rebuild looks again only at what changed
 
   /** Forget everything (a build that starts again from nothing). */
   clear() {
     this.#files.clear();
     this.#opts.clear();
+    this.#read.clear();
   }
 
-  /** A module compiled to a component module (or a base class: `components` empty): see `compiledUses`. */
+  /** A module compiled to a component module (or a base class: `components` empty): see `compiledUses`. Returns what `reuse` takes. */
   compiled(file, result) {
-    this.#files.set(file, compiledUses(result));
-    this.#opts.set(file, compiledOpts(result));
+    const found = [compiledUses(result), compiledOpts(result)];
+    this.reuse(file, found);
+    return found;
+  }
+
+  /** A module whose compiled result is reused (a watch rebuild): what `compiled` found in it then. */
+  reuse(file, [uses, opts]) {
+    this.#files.set(file, uses);
+    this.#opts.set(file, opts);
   }
 
   /** A module that was not compiled: see `otherUses`. */
   other(file, code) {
+    if (this.#read.get(file) === code) return;
+    this.#read.set(file, code);
     const uses = otherUses(code);
     if (uses.light || uses.vnode || uses.signals) this.#files.set(file, uses);
     else this.#files.delete(file);

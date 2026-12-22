@@ -1,5 +1,5 @@
 // `vite build --watch`: a rebuild calls every hook for every module again. What the plugin does then is about what was edited: a compile is reused while its
-// source and the files it read are unchanged, and the output is what a build from nothing writes.
+// source and the files it read are unchanged, also with `runtime: 'stencilrs'` and `lazy`, and the output is what a build from nothing writes.
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -105,6 +105,8 @@ async function watchSteps(project, options, steps) {
 for (const [name, options] of [
   ['default', {}],
   ['resolve-off', { resolveImports: false }],
+  ['stencilrs', { runtime: 'stencilrs' }],
+  ['stencilrs-lazy', { runtime: 'stencilrs', lazy: true }],
 ]) {
   test(`watch, ${name}: a rebuild compiles the edited component; a base class's edit reaches the components that extend it`, { timeout: 120_000 }, async () => {
     const project = makeProject(name);
