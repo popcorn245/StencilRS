@@ -10,17 +10,17 @@ const PLACEHOLDER_RE = new RegExp(`(["'\`])${MANIFEST_PLACEHOLDER}\\1`);
 /** The default `lazy.group` threshold: bytes of source (before minification) under which a chunk shared by a few tags is merged into the closest chunk. */
 export const DEFAULT_GROUP_SIZE = 16000;
 
-/** `lazy`, normalised: `false`, or `{ manifest, dir, preload, group, tags, warm }`. */
+/** `lazy`, normalised: `false`, or `{ manifest, dir, preload, group, tags, warm }`, with `dev: true` when it was asked for. */
 export function lazyOptions(option) {
   if (!option) return false;
   const o = option === true ? {} : option;
   if (typeof o !== 'object') throw new Error(`[stencilrs] lazy must be a boolean or an object, got ${JSON.stringify(option)}`);
-  const { manifest = 'components.json', dir = 'components', preload = true, group = false, tags = {}, warm = {}, ...rest } = o;
+  const { manifest = 'components.json', dir = 'components', preload = true, group = false, tags = {}, warm = {}, dev = false, ...rest } = o;
   const unknown = Object.keys(rest);
-  if (unknown.length) throw new Error(`[stencilrs] lazy: unknown option ${unknown.map((k) => JSON.stringify(k)).join(', ')} (manifest, dir, preload, group, tags, warm)`);
+  if (unknown.length) throw new Error(`[stencilrs] lazy: unknown option ${unknown.map((k) => JSON.stringify(k)).join(', ')} (manifest, dir, preload, group, tags, warm, dev)`);
   if (!warm || typeof warm !== 'object' || Array.isArray(warm) || Object.values(warm).some((l) => !Array.isArray(l) || l.some((t) => typeof t !== 'string'))) throw new Error(`[stencilrs] lazy.warm must be { tag: [tag, ...] }, got ${JSON.stringify(warm)}`);
   if (typeof group !== 'boolean' && !(typeof group === 'number' && group >= 0)) throw new Error(`[stencilrs] lazy.group must be a boolean or a size in bytes, got ${JSON.stringify(group)}`);
-  return { manifest: manifest === false ? false : String(manifest), dir: String(dir).replace(/^\/+|\/+$/g, ''), preload: !!preload, group: group === true ? DEFAULT_GROUP_SIZE : group === false ? false : group, tags: { ...tags }, warm: Object.fromEntries(Object.entries(warm).map(([t, l]) => [t, [...l]])) };
+  return { manifest: manifest === false ? false : String(manifest), dir: String(dir).replace(/^\/+|\/+$/g, ''), preload: !!preload, group: group === true ? DEFAULT_GROUP_SIZE : group === false ? false : group, tags: { ...tags }, warm: Object.fromEntries(Object.entries(warm).map(([t, l]) => [t, [...l]])), ...(dev ? { dev: true } : {}) };
 }
 
 const NAME = '[a-z][a-z0-9]*(?:-[a-z0-9]+)+';
@@ -58,6 +58,11 @@ export function tagUses(ctx, files, scanned) {
     uses.delete(tag);
     direct.set(tag, uses);
   }
+  return closeUses(direct);
+}
+
+/** tag -> the tags its templates write, made transitive: `{ tag: [tags] }`, sorted. */
+export function closeUses(direct) {
   const closure = {};
   for (const tag of direct.keys()) {
     const all = new Set();
@@ -139,3 +144,11 @@ export function lazyCodeSplitting(options, outputOptions, meta) {
   if (o.codeSplitting !== undefined || o.advancedChunks || o.manualChunks || o.preserveModules) return null;
   return { groups: [{ name: 'shared', minShareCount: 2, entriesAware: true, entriesAwareMergeThreshold: options.group }] };
 }
+
+const COMPONENT_TAG_RE = /^[ \t]*@Component\s*\(\s*\{[^]*?\btag\s*:\s*(['"`])([a-z][a-z0-9]*-[a-z0-9-]*)\1/m;
+
+/** The tag a component file defines, from its text; null when it is not a literal (the dev server then imports the file as written). */
+export const tagOf = (source) => {
+  const m = COMPONENT_TAG_RE.exec(source);
+  return m && source.indexOf('@Component', m.index + m[0].length) === -1 ? m[2] : null; // one component per file, as Stencil has it
+};

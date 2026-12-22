@@ -84,6 +84,7 @@
     "express-islands.js",
     "islands-client.js",
     "lazy-client.js",
+    "lazy-dev.js",
     "islands-manifest.js",
     "express-stream.js",
     "nonce.js",

@@ -31,6 +31,7 @@
 // `extends Mixin(a, b)`) are read for their members, and the files they live in are served as
 // virtual modules compiled with `transformAsBaseClass`, so a base class extends `HTMLElement`.
 import { existsSync, readFileSync, statSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -69,6 +70,7 @@ const SIGNALS_FILE = fileURLToPath(new URL('./signals.js', import.meta.url));
 const OWN_DIR = dirname(SIGNALS_FILE).replaceAll('\\', '/'); // this package's own runtime modules (signals.js, islands-client.js)
 const RUNTIME_FILE = fileURLToPath(new URL('./runtime.js', import.meta.url));
 const LAZY_CLIENT_FILE = fileURLToPath(new URL('./lazy-client.js', import.meta.url)).replaceAll('\\', '/');
+const LAZY_DEV_FILE = fileURLToPath(new URL('./lazy-dev.js', import.meta.url)).replaceAll('\\', '/');
 const INTL_CACHE_FILE = fileURLToPath(new URL('./intl-cache.js', import.meta.url)).replaceAll('\\', '/');
 const SCRIPT_RE = /\.[cm]?[jt]sx?$/;
 const SIDE_EFFECT_IMPORT_RE = /^[ \t]*import\s*(["'])([^"'\n]+)\1\s*;?[ \t]*$/gm;
@@ -119,12 +121,12 @@ const parseLazyOption = (option) => {
   if (!option) return false;
   const o = option === true ? {} : option;
   if (typeof o !== 'object') throw new Error(`[stencilrs] lazy must be a boolean or an object, got ${JSON.stringify(option)}`);
-  const { manifest = 'components.json', dir = 'components', preload = true, group = false, tags = {}, warm = {}, ...rest } = o;
+  const { manifest = 'components.json', dir = 'components', preload = true, group = false, tags = {}, warm = {}, dev = false, ...rest } = o;
   const unknown = Object.keys(rest);
-  if (unknown.length) throw new Error(`[stencilrs] lazy: unknown option ${unknown.map((k) => JSON.stringify(k)).join(', ')} (manifest, dir, preload, group, tags, warm)`);
+  if (unknown.length) throw new Error(`[stencilrs] lazy: unknown option ${unknown.map((k) => JSON.stringify(k)).join(', ')} (manifest, dir, preload, group, tags, warm, dev)`);
   if (!warm || typeof warm !== 'object' || Array.isArray(warm) || Object.values(warm).some((l) => !Array.isArray(l) || l.some((t) => typeof t !== 'string'))) throw new Error(`[stencilrs] lazy.warm must be { tag: [tag, ...] }, got ${JSON.stringify(warm)}`);
   if (typeof group !== 'boolean' && !(typeof group === 'number' && group >= 0)) throw new Error(`[stencilrs] lazy.group must be a boolean or a size in bytes, got ${JSON.stringify(group)}`);
-  return { manifest: manifest === false ? false : String(manifest), dir: String(dir).replace(/^\/+|\/+$/g, ''), preload: !!preload, group: group === true ? DEFAULT_GROUP_SIZE : group === false ? false : group, tags: { ...tags }, warm: Object.fromEntries(Object.entries(warm).map(([t, l]) => [t, [...l]])) };
+  return { manifest: manifest === false ? false : String(manifest), dir: String(dir).replace(/^\/+|\/+$/g, ''), preload: !!preload, group: group === true ? DEFAULT_GROUP_SIZE : group === false ? false : group, tags: { ...tags }, warm: Object.fromEntries(Object.entries(warm).map(([t, l]) => [t, [...l]])), ...(dev ? { dev: true } : {}) };
 };
 const TYPECHECK_BINS = ['tsgo', 'tsc', 'tsrs', 'tsc-rs'];
 const lazyTypecheck = (getRoot, option) => {
@@ -183,7 +185,7 @@ const lazyProject = (options) => {
   };
 };
 const slash = (p) => p.replaceAll('\\', '/');
-const OWN_RUNTIME_SET = new Set([RUNTIME_FILE, RUNTIME_HOT_FILE, HMR_CLIENT_FILE, HMR_LIVE_FILE, SIGNALS_FILE, ...['runtime-hydrate.js', 'runtime-server.js', 'islands-client.js', 'lazy-client.js'].map((f) => fileURLToPath(new URL(`./${f}`, import.meta.url)))].map(slash));
+const OWN_RUNTIME_SET = new Set([RUNTIME_FILE, RUNTIME_HOT_FILE, HMR_CLIENT_FILE, HMR_LIVE_FILE, SIGNALS_FILE, ...['runtime-hydrate.js', 'runtime-server.js', 'islands-client.js', 'lazy-client.js', 'lazy-dev.js'].map((f) => fileURLToPath(new URL(`./${f}`, import.meta.url)))].map(slash));
 const RUNTIME_HYDRATE_FILE = slash(fileURLToPath(new URL('./runtime-hydrate.js', import.meta.url)));
 const OWN_RUNTIME_FILES = { has: (file) => OWN_RUNTIME_SET.has(slash(file)) };
 const SIGNALS_FILE_SLASH = slash(SIGNALS_FILE);
@@ -1503,6 +1505,41 @@ export function stencilrs(options = {}) {
     },
   };
 
+  /**
+   * `lazy.dev`: `import './button'` of a component file becomes an entry of the loader's manifest, so a page requests the components it shows, not all of the
+   * project's. The file's text is read for its tag, nothing is compiled. Any other import of a component stays (as in a build), and so do a component's own.
+   */
+  const lazyInDev = async (ctx, code, id) => {
+    const file = id.split('?')[0].replaceAll('\\', '/');
+    if (id.startsWith('\0') || !SCRIPT_RE.test(file) || OWN_RUNTIME_FILES.has(file) || /@Component\s*\(/.test(code)) return null;
+    lazyMod ??= await import('./vite-lazy.js');
+    const url = (abs) => `${devBase.replace(/\/$/, '')}${abs.startsWith(`${posix(root)}/`) ? abs.slice(posix(root).length) : `/@fs/${abs.replace(/^\/+/, '')}`}`;
+    const tags = {};
+    const found = await Promise.all(
+      [...code.matchAll(SIDE_EFFECT_IMPORT_RE)].map(async (m) => {
+        const target = (await ctx.resolve(m[2], id, { skipSelf: true }))?.id.split('?')[0].replaceAll('\\', '/');
+        if (!target || target.startsWith('\0') || target.includes('/node_modules/') || !SCRIPT_RE.test(target)) return null;
+        const source = await readFile(target, 'utf8').catch(() => '');
+        const tag = lazyMod.tagOf(source);
+        return tag && { text: m[0], tag, target, uses: lazyMod.scanTags(source) };
+      }),
+    );
+    const uses = new Map(); // what a component's own templates write; a helper's are seen when they render
+    let out = code;
+    for (const c of found) {
+      if (!c || tags[c.tag]) continue;
+      tags[c.tag] = url(c.target);
+      uses.set(c.tag, c.uses);
+      out = out.replace(c.text, '');
+    }
+    if (!uses.size) return null;
+    for (const [tag, target] of Object.entries(lazy.tags)) {
+      const resolved = await ctx.resolve(target, undefined, { skipSelf: true });
+      if (resolved) tags[tag] = url(resolved.id);
+    }
+    return { code: `${out}\nimport { addLazy as __rsAddLazy } from ${JSON.stringify(LAZY_DEV_FILE)};\n__rsAddLazy(${JSON.stringify(tags)}, ${JSON.stringify(lazyMod.closeUses(uses))}, ${JSON.stringify(lazy.warm)});\n`, map: null };
+  };
+
   // `lazy`: the loader goes into each entry module (after its own imports, so Ionic-style global init modules run first), and an html entry
   // preloads the tags its markup uses. The component imports of the entry are cut where the bundle is written (`writeLazy`).
   const lazyPlugin = lazy
@@ -1524,7 +1561,8 @@ export function stencilrs(options = {}) {
         },
         transform: {
           filter: { id: { include: /\.[cm]?[jt]sx?(?:\?|$)/, exclude: [/\/node_modules\//, /^\0/] } },
-          handler(code, id) {
+          handler(code, id, options) {
+            if (lazy.dev && isServe && !specPage && !options?.ssr) return lazyInDev(this, code, id);
             if (!lazyActive() || id.startsWith('\0') || id.includes('/node_modules/') || !SCRIPT_RE.test(id.split('?')[0]) || code.includes(MANIFEST_PLACEHOLDER)) return null;
             const file = id.split('?')[0].replaceAll('\\', '/');
             if (splitFiles.has(file) || fileToTag.has(file) || OWN_RUNTIME_FILES.has(file)) return null;

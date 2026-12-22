@@ -116,7 +116,7 @@ stencilrs({ runtime: 'stencilrs', lazy: { manifest: 'components.json', dir: 'com
 
 It is its own option, not `hydrateClient.split`: that one emits the same per-tag modules for pages a Stencil hydrate app rendered, and leaves loading them to
 you (`islands-client.js`, or your own script). `lazy` also loads them, and it is for the stencilrs runtime only (`lazy` with the default runtime, with
-`componentExport: 'ssr'` or with `hydrateClient` is an error). The dev server and `vite build --ssr` are unchanged (every component is imported, as before).
+`componentExport: 'ssr'` or with `hydrateClient` is an error). `vite build --ssr` is unchanged (every component is imported, as before), and so is the dev server without `dev: true`.
 
 | Option | Default | Meaning |
 |---|---|---|
@@ -126,6 +126,7 @@ you (`islands-client.js`, or your own script). `lazy` also loads them, and it is
 | `group` | `false` | group the small chunks that tags share (Rolldown, Vite 8): a size in bytes of source under which a chunk is merged into its closest neighbour (`true` is 16000); `false`: the chunks as split (fewest bytes). Not applied when the project sets `output.codeSplitting`, `advancedChunks`, `manualChunks` or `preserveModules` itself |
 | `tags` | `{}` | `{ tag: file }`: a custom element the project does not compile (`ion-icon`, which `ionicons` ships compiled), whose module is emitted and listed. The file has to define the tag when it is evaluated |
 | `warm` | `{}` | `{ tag: [tags] }`: the tags a tag creates at runtime, which no template writes (an overlay a controller builds in a click handler). They load, with their `uses`, when the browser is idle after the tag is defined. See "Warm tags" below |
+| `dev` | `false` | load per tag in the dev server too. A page then requests the components it shows, not all of the project's: on a generated project of 1,600 components with 60 on the page, the first load made 204 requests, not 4,810 (1.5 s, not 11 s), and a reload took 0.22 s, not 3.1 s. The tags are read from the source of the files the entry imports (`tag: 'x-foo'`, a literal; any other file is imported as written). Hot reload works as without it; a tag is in the page once something shows it, as in the build |
 
 What the build does:
 
