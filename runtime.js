@@ -520,6 +520,7 @@ const partNodes = (p, out) => {
 };
 const entryNodes = (e, out) => {
   out.push(e.s);
+  if (e.p instanceof RowPart) return out;
   partNodes(e.p, out);
   out.push(e.p.m);
   return out;
@@ -574,8 +575,14 @@ const makePart = (type, node, name, svg, host) => {
 
 const keyOf = (item) => (item != null && item.k != null ? item.k : undefined);
 
-/** The entry of `item` as a row (see `RowPart`), its root not yet placed; `null` when the item is not one template with one root. */
+const isText = (v) => typeof v === 'string' || typeof v === 'number';
+/** The entry of `item` as a row (see `RowPart`), its root not yet placed; `null` when the item is neither text nor one template with one root. */
 const rowEntry = (host, item) => {
+  if (isText(item)) {
+    const e = { k: undefined, s: mkText(item), p: null };
+    e.p = new RowPart(null, host, item, e);
+    return e;
+  }
   if (item === null || typeof item !== 'object' || item.$t === undefined) return null;
   const tm = F_SCOPED ? rescope(item.$t, host) : item.$t;
   ready(tm);
@@ -586,16 +593,34 @@ const rowEntry = (host, item) => {
   e.p = new RowPart(inst, host, item, e);
   return e;
 };
+/**
+ * The entry of a new item, placed before `ref`; its item is set. In a list a light-DOM host may relocate (`rows` 2), an element
+ * for a named slot is no row: it leaves for that slot, and what comes before it in the list needs a neighbour that stays.
+ */
+const addEntry = (host, item, ref, rows) => {
+  const row = rowEntry(host, item);
+  if (row !== null && (!F_LIGHT || rows === 1 || !slotName(row.s))) return place(row.s, ref), row;
+  const p = new NodePart(mkCmt(), host);
+  const e = { k: keyOf(item), s: mkText(), p };
+  place(e.s, ref);
+  place(p.m, ref);
+  if (F_LIGHT && row !== null) {
+    p.v = item;
+    (p.i = row.p.i).o = [row.s];
+    place(row.s, p.m);
+  } else p.set(item);
+  return e;
+};
 
-const mountEntries = (host, items, lo, hi, next, anchor, parent, adopt, slotted, rows) => {
+const mountEntries = (host, items, lo, hi, next, anchor, parent, adopt, rows) => {
   if (F_HYDRATE && adopt) return H.mount(host, items, lo, hi, next);
-  if (!SERVER && !(F_LIGHT && slotted)) {
+  if (rows === 1 || !(F_LIGHT || F_HYDRATE || F_SERVER)) {
     const df = document.createDocumentFragment();
     if (F_LIGHT && parent && parent.nodeType === 1 && !parent.localName.includes('-')) df.__flat = true;
     const inSvg = F_VNODE && parent && parent.namespaceURI === SVG_NS;
     for (let i = lo; i <= hi; i++) {
       const item = items[i];
-      if (rows && !inSvg) {
+      if (!inSvg) {
         const e = rowEntry(host, item);
         if (e !== null) {
           // Straight into the parent (a fragment in between costs a second insertion of every row); what the fragment holds goes first.
@@ -617,11 +642,15 @@ const mountEntries = (host, items, lo, hi, next, anchor, parent, adopt, slotted,
     if (inSvg) for (let i = lo; i <= hi; i++) next[i].p.set(items[i]);
     return;
   }
+  if (!SERVER) {
+    for (let i = lo; i <= hi; i++) next[i] = addEntry(host, items[i], anchor, rows);
+    return;
+  }
+  let ref = anchor;
   for (let i = lo; i <= hi; i++) {
     const s = claimServer(host, mkText);
     next[i] = { k: keyOf(items[i]), s, p: new NodePart(claimServer(host, mkCmt), host) };
   }
-  let ref = anchor;
   for (let i = hi; i >= lo; i--) {
     const e = next[i];
     place(e.s, ref);
@@ -653,14 +682,14 @@ const setList = (part, items) => {
     return;
   }
   const adopt = F_HYDRATE && !!(host && host.__adoptMap);
-  // Whether the list can hold rows: a client render that is not hydrating, outside light-DOM slot relocation.
-  const rows = !SERVER && !(F_HYDRATE && adopt) && !(F_LIGHT && (slotted || needsTop(part.m, host)));
+  // Whether the list can hold rows: a client render that is not hydrating (2: one a light-DOM host may relocate, see `addEntry`).
+  const rows = SERVER || (F_HYDRATE && adopt) ? 0 : F_LIGHT && (slotted || needsTop(part.m, host)) ? 2 : 1;
   // Fast path (a): initial mount (`oldLen === 0`).
   if (oldLen === 0) {
     const a = SERVER && host ? host.__seq : 0;
     const live = SERVER && host ? host.__live | 0 : 0;
     const next = new Array(newLen);
-    mountEntries(host, items, 0, newLen - 1, next, part.m, parent, adopt, slotted, rows);
+    mountEntries(host, items, 0, newLen - 1, next, part.m, parent, adopt, rows);
     part.l = next;
     // On the server: the claims a first render of this list took, when nothing in it has to run
     // on the client. The serializer writes them on the marker, so a client can skip the list.
@@ -716,7 +745,7 @@ const setList = (part, items) => {
   const anchor = oldEnd + 1 < oldLen ? old[oldEnd + 1].s : part.m;
   // Pure insertion (append, prepend, or middle insert: no removals, no moves).
   if (head > oldEnd) {
-    mountEntries(host, items, head, newEnd, next, anchor, parent, adopt, slotted, rows);
+    mountEntries(host, items, head, newEnd, next, anchor, parent, adopt, rows);
     part.l = next;
     return;
   }
@@ -743,7 +772,7 @@ const setList = (part, items) => {
       else maxFrom = j;
     } else {
       // A new entry: made when it is placed (a row, when the list can hold rows).
-      next[i] = rows ? null : { k, s: F_HYDRATE || SERVER ? claim(host, 3, mkText) : mkText(), p: new NodePart(F_HYDRATE || SERVER ? claim(host, 8, mkCmt) : mkCmt(), host) };
+      next[i] = rows || !(F_HYDRATE || F_SERVER) ? null : { k, s: claim(host, 3, mkText), p: new NodePart(claim(host, 8, mkCmt), host) };
       from[m] = -1;
     }
   }
@@ -754,10 +783,9 @@ const setList = (part, items) => {
   let ref = anchor;
   for (let m = midNewLen - 1; m >= 0; m--) {
     const i = head + m;
-    let e = next[i];
-    if (e === null && (e = next[i] = rowEntry(host, items[i]) || { k: keyOf(items[i]), s: mkText(), p: new NodePart(mkCmt(), host) }).p instanceof RowPart) {
-      place(e.s, ref);
-      ref = e.s;
+    const e = next[i];
+    if (e === null) {
+      ref = (next[i] = addEntry(host, items[i], ref, rows)).s;
       continue;
     }
     if (from[m] === -1) {
@@ -878,34 +906,33 @@ class NodePart {
 }
 
 /**
- * A list entry whose item is a template with one root element (a keyed row): the root is the entry's whole range, with no
- * text node before it and no comment after it. It becomes a plain entry (its own boundaries, a `NodePart`) the first time
- * its item is anything but the same template.
+ * A list entry whose item is text, or a template with one root element (a keyed row): that node is the entry's whole range,
+ * with no text node before it and no comment after it. It becomes a plain entry (its own boundaries, a `NodePart`) the first
+ * time its item is anything else.
  */
 class RowPart extends NodePart {
   constructor(inst, host, v, e) {
-    super(inst.a, host);
+    super(e.s, host);
     this.i = inst;
     this.v = v;
     this.x = e;
   }
   set(v, off = 0) {
-    if (v !== null && typeof v === 'object' && v.$t !== undefined && this.i !== null && this.i.t === v.$t) {
-      update(this.i, v.v, off);
+    const { i, x: e, h } = this;
+    if (i === null) {
+      if (isText(v)) return super.set(v);
+    } else if (v !== null && typeof v === 'object' && v.$t !== undefined && i.t === v.$t) {
+      update(i, v.v, off);
       this.v = v;
       return;
     }
-    const e = this.x, root = this.m, parent = root.parentNode;
-    const s = mkText(), m = mkCmt();
-    ins(parent, s, root);
-    ins(parent, m, root.nextSibling);
-    const p = new NodePart(m, this.h);
-    p.i = this.i;
-    p.v = this.v;
-    this.i = null;
-    e.s = s;
-    e.p = p;
-    p.set(v, off);
+    if (F_SIGNALS && h?.__sb?.size) unbindIn(this, h);
+    const root = e.s;
+    e.p = new NodePart(mkCmt(), h);
+    place((e.s = mkText()), root);
+    place(e.p.m, root);
+    drop(root);
+    e.p.set(v, off);
   }
 }
 /** A vnode from `h()` called directly: one element, patched in place while the tag holds. */
@@ -915,6 +942,8 @@ function setH(v) {
     setList(this, v.children);
     return;
   }
+  const c = v.children;
+  const text = !SERVER && c.length === 1 && isText(c[0]);
   if (!this.e || this.T !== v.tag) {
     this.c();
     const parent = this.m.parentNode;
@@ -924,7 +953,9 @@ function setH(v) {
     globalThis.$rsLazy?.(v.tag);
     const mk = () => (svg ? document.createElementNS(SVG_NS, v.tag) : document.createElement(v.tag));
     const el = F_HYDRATE || SERVER ? claim(this.h, v.tag, mk) : mk();
-    const marker = F_HYDRATE || SERVER ? claim(this.h, 8, () => el.appendChild(mkCmt())) : el.appendChild(mkCmt());
+    // One child that is text goes straight into the element: the hole is that text node (not hydrating, where it is a list).
+    const mm = () => el.appendChild(text ? mkText() : mkCmt());
+    const marker = F_HYDRATE || SERVER ? claim(this.h, 8, mm) : mm();
     // Its props may hold handlers and refs, which the client must run.
     if (SERVER && this.h) this.h.__live = (this.h.__live | 0) + 1;
     this.e = el;
@@ -942,7 +973,7 @@ function setH(v) {
     this.S = sc;
     if (!this.e.classList.contains(sc)) this.e.classList.add(sc);
   }
-  this.K.set(v.children);
+  this.K.set(text && this.K.t !== null ? c[0] : c);
 }
 
 /** Marks the positions of a longest increasing subsequence of `a` (ignoring -1). */
@@ -1398,6 +1429,7 @@ class Light extends HTMLElement {
       for (const c of Array.from(node.childNodes)) this.__adopt(c, ref);
       return;
     }
+    if (node.__lp !== undefined && node.__lp !== this) node.__lp.__slotted.delete(node); // it moves here from another host
     node.__lp = this;
     this.__slotted.add(node);
     const sp = this.__slotParts.get(slotName(node));
@@ -1429,7 +1461,6 @@ class Light extends HTMLElement {
       detach(n);
     }
   }
-    if (node.__lp !== undefined && node.__lp !== this) node.__lp.__slotted.delete(node); // it moves here from another host
   // Outside shadow DOM, children added after the first render go to their slot too.
   appendChild(n) {
     if (this.__slotParts === undefined) return super.appendChild(n);
@@ -1666,6 +1697,11 @@ const schedEl = (el) => {
   }
 };
 
+/** `@Listen`'s listeners on window, document and body: off while `el` is disconnected, or the page would hold and call every element ever removed. */
+const onPage = (el, how) => {
+  if (el._l) for (const [on, ev, fn] of el._l) on[how](ev, fn);
+};
+
 /** What every compiled component extends. */
 export class Base extends (F_LIGHT ? Light : HTMLElement) {
   constructor() {
@@ -1703,11 +1739,6 @@ export class Base extends (F_LIGHT ? Light : HTMLElement) {
       if (F_LAZYH && server && !H) return whenHydrate(() => this.isConnected && this.connectedCallback());
       this.__f |= CONNECTED_ONCE;
       const id = server ? H.sid(this) : null;
-/** `@Listen`'s listeners on window, document and body: off while `el` is disconnected, or the page would hold and call every element ever removed. */
-const onPage = (el, how) => {
-  if (el._l) for (const [on, ev, fn] of el._l) on[how](ev, fn);
-};
-
       if (!F_HYDRATE && !SERVER && !noHydrate && this.hasAttribute('s-rs')) err('stencilrs: server-rendered page, build without hydration (runtimeFeatures)'), (noHydrate = 1);
       const wait = F_RESUME && id !== null && H.resumable(this, id);
       if (this._e) {
@@ -1722,6 +1753,7 @@ const onPage = (el, how) => {
           if (target) (this._l ||= []).push([target === 'window' ? window : target === 'document' ? document : document.body, ev, fn]);
           else this.addEventListener(ev, fn);
         }
+        onPage(this, 'addEventListener');
       }
       if (O_HOOKS && this.__connected) {
         if (!SERVER) this.__eq = [];
@@ -1736,11 +1768,13 @@ const onPage = (el, how) => {
         warm();
       } else startEl(this);
     } else {
+      if (O_LISTEN) onPage(this, 'addEventListener');
       if (F_SIGNALS && this.__sb) for (const p of this.__sb) if (!p.$u) p.$u = follow(p);
       if (O_HOOKS) this.__connected?.();
     }
   }
   disconnectedCallback() {
+    if (O_LISTEN) onPage(this, 'removeEventListener');
     if (F_SIGNALS && this.__sb) {
       for (const p of this.__sb) {
         if (p.$u) p.$u();
@@ -1759,7 +1793,6 @@ const onPage = (el, how) => {
   }
 }
 if (F_SIGNALS) {
-        onPage(this, 'addEventListener');
   Base.prototype.__schedule = function () { schedEl(this); };
   Base.prototype.__rerender = function () {
     if (this.__f & (QUEUED | RENDERING) || !(this.__f & HAS_LOADED) || (F_RESUME && this.__lazy)) return schedEl(this);
@@ -1774,13 +1807,11 @@ if (F_HOT) {
 }
 
 /** `<Host>` and `<Fragment>` for `h()` called directly; compiled JSX never reaches them. */
-      if (O_LISTEN) onPage(this, 'addEventListener');
 export const Host = { __host: true };
 export const Fragment = (_props, children) => children;
 
 /** Stencil's `h()`, for code that calls it directly: a vnode the node parts render. */
 export function h(tag, props, ...children) {
-    if (O_LISTEN) onPage(this, 'removeEventListener');
   children = children.flat(Infinity);
   if (typeof tag === 'function' && tag !== Fragment) return fc(tag, props || {}, children);
   if (tag === Host) throw new Error('stencilrs runtime: h(Host) is not supported; use JSX');
