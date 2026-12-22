@@ -558,7 +558,7 @@ export function stencilrs(options = {}) {
   const unionHint = createUnionOrderHint(() => logger, { serve: () => isServe });
   // The project scan and the docs generators (vite-project.js, vite-docs.js: 64 KB) are imported by the first call that needs them, and only
   // by a build that has `docs`, `types`, `include` or `exclude`. The facade has the scan's own API (`unsupported` and `manifestJson` are read after `start`).
-  const project = stencilOptions.docs || stencilOptions.types || hasUserFilter ? lazyProject({ stencil: stencilOptions, resolveImports, onUnported: unionHint.note }) : null;
+  const project = stencilOptions.docs || stencilOptions.types || hasUserFilter ? lazyProject({ stencil: stencilOptions, resolveImports, onUnported: unionHint.note, sassCss: (source, file) => loadCss.sassCss(source, file) }) : null;
   const DOCS_ID = '@stencil/unplugin/docs';
   const DOCS_MODULE = '\0stencil-docs:';
   const notifyDocsChanged = (server) => {
