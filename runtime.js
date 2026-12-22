@@ -1931,7 +1931,8 @@ export const define = (Cstr, meta, register = true) => {
       }
     }
   }
-  if (F_LIGHT && f & 8) Cstr.__slot = false;
+  // Defined, not assigned: a base class the component extends has `__slot` as a getter, and assigning to that throws.
+  if (F_LIGHT && f & 8) defProp(Cstr, '__slot', { value: false, configurable: true });
   Cstr.__meta = meta;
   Cstr.observedAttributes = Object.keys(meta.attrs);
   // A tag lazy define holds back is defined later (runtime-hydrate.js).
