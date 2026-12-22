@@ -1,5 +1,5 @@
 // `vite build --watch`: a rebuild calls every hook for every module again. What the plugin does then is about what was edited: a compile is reused while its
-// source and the files it read are unchanged, also with `runtime: 'stencilrs'` and `lazy`, and the output is what a build from nothing writes.
+// source and the files it read are unchanged, also with `runtime: 'stencilrs'`, `lazy` and `dts`, and the output is what a build from nothing writes.
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -132,3 +132,37 @@ for (const [name, options] of [
     ]);
   });
 }
+
+test('watch, dts: a rebuild analyses the edited component, and a type file\'s or base class\'s users', { timeout: 120_000 }, async () => {
+  const project = makeProject('dts');
+  const types = () => readFileSync(join(project.root, 'dist/components.d.ts'), 'utf8');
+  const analysed = (log) => Number(/components\.d\.ts: analysed (\d+) of 6/.exec(log)?.[1]);
+  await watchSteps(project, { dts: true }, [
+    {
+      edit: () => project.write('src/c/c2.tsx', component(2, '@Prop() added: number = 1;')),
+      check: (log) => {
+        assert.equal(analysed(log), 1);
+        assert.match(types(), /"added"\?: number/);
+      },
+    },
+    {
+      edit: () => project.write('src/label.tsx', `import { h } from '@stencil/core';\nexport const label = (s: string) => <i>{s}</i>;\n`),
+      check: (log) => assert.equal(analysed(log), 0),
+    },
+    {
+      edit: () => project.write('src/base.ts', base('  @Prop() inherited: number = 1;\n')),
+      check: (log) => {
+        assert.equal(analysed(log), COUNT);
+        assert.equal(types().match(/"inherited"\?: number/g).length % COUNT, 0);
+      },
+    },
+    // No longer part of the project.
+    {
+      edit: () => {
+        project.write('src/index.ts', Array.from({ length: COUNT - 1 }, (_, i) => `export * from './c/c${i}';\n`).join(''));
+        rmSync(join(project.root, `src/c/c${COUNT - 1}.tsx`));
+      },
+      check: () => assert.doesNotMatch(types(), /x-c5/),
+    },
+  ]);
+});

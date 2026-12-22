@@ -34,7 +34,7 @@ import { existsSync, readFileSync, statSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { buildId, foldBuildFlags, transpile, transpileAsync } from './index.js';
+import { buildId, foldBuildFlags, transpile, transpileAsync, transpileMany } from './index.js';
 import { STENCIL_CSS_PREFIX, createCssPipeline, parseStencilCssId, readSource, resolveStencilCss } from './vite-css.js';
 import { createUnionOrderHint } from './vite-hint.js';
 import { intlCacheOption, rewriteIntl } from './vite-intl.js';
@@ -544,6 +544,24 @@ export function stencilrs(options = {}) {
   const dtsFileName = dts ? (typeof dts === 'object' && dts.fileName) || 'components.d.ts' : null;
   // Component source files seen by this build, for the declaration file.
   const dtsSources = new Map();
+  // What each was analysed to, kept while its source and the files the analysis read are unchanged: a watch rebuild analyses what an edit touched.
+  const dtsAnalyses = new Map();
+  /** `generateTypes`' modules: every component file of this build with its analysis, the ones not known yet analysed at once on every core. */
+  const analyzedModules = async (options) => {
+    const known = (file, source) => {
+      const a = dtsAnalyses.get(file);
+      return a?.source === source && depsFresh(a.deps, stamps);
+    };
+    const todo = [...dtsSources].filter(([file, source]) => !known(file, source));
+    if (verbose) logger?.info(`[stencilrs] ${dtsFileName}: analysed ${todo.length} of ${dtsSources.size} component file(s)`);
+    const results = await transpileMany(todo.map(([file, source]) => ({ source, options: { ...options, file } })));
+    todo.forEach(([file, source], i) => {
+      const r = results[i];
+      if (r.error) dtsAnalyses.delete(file); // `generateTypes` analyses it itself, and reports
+      else dtsAnalyses.set(file, { source, deps: depsOf(r), components: r.components, diagnostics: r.diagnostics });
+    });
+    return [...dtsSources].map(([file, source]) => ({ file, source, components: dtsAnalyses.get(file)?.components, diagnostics: dtsAnalyses.get(file)?.diagnostics }));
+  };
   const specPage = stencilOptions.mode === 'spec-page';
   // `docs`, `types`, `include` and `exclude` are done here (vite-project.js), without @stencil/unplugin. It is loaded up front,
   // and compiles every TypeScript file we don't (as it did before it was lazy), only when the project has something this
@@ -935,6 +953,10 @@ export function stencilrs(options = {}) {
     // A watch rebuild: a stylesheet that changed is looked at again; the rest of the project is not.
     watchChange(id, change) {
       if (STYLE_FILE_RE.test(id)) noteStyle(id, change?.event);
+      if (change?.event === 'delete') {
+        dtsSources.delete(id); // no longer declared
+        dtsAnalyses.delete(id);
+      }
     },
 
     async buildStart(options) {
@@ -1431,9 +1453,9 @@ export function stencilrs(options = {}) {
       if (!dtsFileName || !dtsSources.size || specPage || ssr) return;
       const outDir = resolve(root, outputOptions.dir ?? dirname(outputOptions.file ?? 'dist/x.js'));
       const outFile = resolve(outDir, dtsFileName);
-      const modules = [...dtsSources].map(([file, source]) => ({ file, source }));
       // Imported here, not at the top: only `dts` builds need it (38 KB the other builds do not load).
-      const { generateTypes } = await import('./vite-types.js');
+      const { ANALYZE_OPTIONS, generateTypes } = await import('./vite-types.js');
+      const modules = await analyzedModules(ANALYZE_OPTIONS);
       const { code, components, diagnostics } = generateTypes(modules, { outFile, standalone: typeof dts === 'object' && !!dts.standalone });
       for (const d of diagnostics) this.warn(`[stencilrs] types: ${d.file}: ${d.message}`);
       if (!components.length) return;
