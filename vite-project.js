@@ -139,6 +139,7 @@ function createStyleTools(getRoot, sassCss = async () => null) {
     release() {
       compiled = new Map();
     },
+    hasPostcss: async () => !!(await load()).postcss,
     async css(abs) {
       if (!existsSync(abs)) return null;
       const known = compiled.get(abs);
@@ -184,6 +185,10 @@ export function createProject({ stencil, root = process.cwd(), resolveImports, g
   let typesConfig = null;
   let unsupported = null;
   let scanned = null;
+  let done = false;
+  let background = false;
+  /** Component files `note`d before the scan is done. */
+  const notedEarly = new Map();
   const counts = { stencilrs: 0, stencil: 0 };
   /** The files whose metadata came from Stencil's compiler. */
   const fallbackFiles = new Set();
@@ -235,27 +240,56 @@ export function createProject({ stencil, root = process.cwd(), resolveImports, g
     return true;
   }
 
-  async function scan() {
+  /** What can be told without reading a component: `unsupported`, and the project's TypeScript files. */
+  let checked = null;
+  async function check() {
+    await loadConfig();
+    if (unsupported) return [];
     // CSS-only components (`@component` in a stylesheet) are parsed by Stencil's compiler.
-    const cssFiles = [];
-    const cwd = process.cwd();
-    collectFiles(cwd, (abs) => isTsSourceFile(abs) || abs.endsWith('.css'), cssFiles);
-    for (const css of cssFiles) {
+    const files = [];
+    collectFiles(process.cwd(), (abs) => isTsSourceFile(abs) || abs.endsWith('.css'), files);
+    for (const css of files) {
       if (!css.endsWith('.css')) continue;
       try {
-        if (readFileSync(css, 'utf-8').includes('@component')) return void (unsupported = `CSS-only components (${css})`);
+        if (readFileSync(css, 'utf-8').includes('@component')) {
+          unsupported = `CSS-only components (${css})`;
+          return [];
+        }
       } catch {}
     }
-    if (!docsOn && !typesOn) return; // `include` / `exclude` only: nothing reads the registries
+    return files.filter((abs) => isTsSourceFile(abs) && filter(abs));
+  }
+
+  async function scan(files) {
+    if (!docsOn && !typesOn) return; // `include` / `exclude` alone: nothing reads the registries
+    if (background) await scanBetween(files);
+    else await scanAtOnce(files);
+    for (const [file, code] of notedEarly) if (!tagsByFile.has(file)) await register(file, code);
+  }
+
+  /** A dev server that scans beside the page's requests answers them in between. */
+  async function scanBetween(files) {
+    const { drain } = await import('./vite-hot.js');
+    await drain([...files], async (abs) => {
+      let code;
+      try {
+        code = readFileSync(abs, 'utf-8');
+      } catch {
+        return;
+      }
+      await register(abs, code);
+    });
+  }
+
+  /** A build: every file in one batch, on every core and off the main thread. */
+  async function scanAtOnce(files) {
     const sources = [];
-    for (const abs of cssFiles) {
-      if (!isTsSourceFile(abs) || !filter(abs)) continue;
+    for (const abs of files) {
       try {
         const code = readFileSync(abs, 'utf-8');
         if (hasComponentDecorator(code)) sources.push([abs, code]);
       } catch {}
     }
-    // One batch, on every core and off the main thread.
     const results = await transpileMany(sources.map(([abs, code]) => ({ source: code, options: metaOptions(abs, { resolveImports }) })));
     const metas = await Promise.all(sources.map(([abs, code], i) => metaOf(abs, code, results[i].error ? undefined : results[i])));
     if (stencil.docs === true) await tools.precompile(sources.flatMap(([abs], i) => metas[i].flatMap((item) => stylesheetsOf(item, abs))));
@@ -276,6 +310,7 @@ export function createProject({ stencil, root = process.cwd(), resolveImports, g
     typesConfig = { srcDir: resolve(root, merged.srcDir ?? 'src'), signalBacking: !!merged.signalBacking };
   }
 
+  const metaOfFile = (abs) => JSON.stringify((tagsByFile.get(abs) ?? []).map((tag) => metaRegistry.get(tag)));
   const byTagName = (a, b) => a.tagName.localeCompare(b.tagName);
   const typesContent = () => generateComponentTypesFile([...metaRegistry.values()].sort(byTagName), typesConfig);
 
@@ -306,13 +341,20 @@ export function createProject({ stencil, root = process.cwd(), resolveImports, g
       return unsupported;
     },
     /** Scan the project once (unplugin's `buildStart`): the registries, then `components.d.ts`. */
-    start() {
+    start({ beside = false } = {}) {
+      background = beside;
       scanned ??= (async () => {
-        await loadConfig();
-        if (!unsupported) await scan();
+        const files = await (checked ??= check());
+        if (!unsupported) await scan(files);
+        done = true;
         if (!unsupported) writeTypes();
       })();
       return scanned;
+    },
+    /** Whether `start` can wait: `unsupported` is known now and will not change. */
+    async canWait() {
+      await (checked ??= check());
+      return !unsupported && !(stencil.docs === true && !(await tools.hasPostcss()));
     },
     /** The docs components (`JsonDocsComponent`, without readme, usage and dependencies) of the scanned project. */
     docsComponents() {
@@ -327,7 +369,8 @@ export function createProject({ stencil, root = process.cwd(), resolveImports, g
       if (!docsOn || unsupported) return;
       const abs = normalizePath(file, false);
       if (tagsByFile.has(abs) || !filter(abs)) return;
-      await register(abs, code);
+      if (!done) notedEarly.set(abs, code);
+      else await register(abs, code);
     },
     /**
      * A source file or stylesheet changed, was added or deleted: bring the registries up to date and rewrite
@@ -338,17 +381,21 @@ export function createProject({ stencil, root = process.cwd(), resolveImports, g
       await scanned;
       const abs = normalizePath(file, false);
       let docsChanged = false;
+      let typesChanged = false;
       if (isTsSourceFile(abs) && filter(abs)) {
         const before = JSON.stringify((tagsByFile.get(abs) ?? []).map((t) => docsRegistry.get(t)));
         let code = '';
         try {
           code = readFileSync(abs, 'utf-8');
         } catch {}
+        const typesBefore = typesOn && metaOfFile(abs);
         try {
           await register(abs, code);
         } catch {
           return false;
         }
+        // Most edits leave the component's interface alone: the declarations of the whole project are not generated again for them.
+        typesChanged = typesOn && typesBefore !== metaOfFile(abs);
         docsChanged = docsOn && before !== JSON.stringify((tagsByFile.get(abs) ?? []).map((t) => docsRegistry.get(t)));
       } else if (!abs.endsWith('.css')) {
         return false;
@@ -363,7 +410,7 @@ export function createProject({ stencil, root = process.cwd(), resolveImports, g
           if (JSON.stringify(docsRegistry.get(tag)) !== before) docsChanged = true;
         }
       }
-      writeTypes();
+      if (typesChanged) writeTypes();
       return docsChanged;
     },
   };

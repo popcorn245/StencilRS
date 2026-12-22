@@ -26,7 +26,7 @@ cold `vite build` of the ui-kit loads `typescript`, `@stencil/core`'s compiler o
 | `buildStart` | loads `stencil.config.*` (`signalBacking`, `compat`, `hydratedFlag`); with `docs` / `types`, scans the project; writes the virtual global stylesheets, if a stylesheet imports one; `components.d.ts` with `types` | stencilrs for the project scan and `components.d.ts` (it reads `srcDir` and `signalBacking` from `stencil.config.*` with jiti); unplugin, loaded when a stylesheet imports a virtual global stylesheet (a text scan, as unplugin does) |
 | `configResolved` | `isDev`, whether to fold flags, the root | both |
 | `configureServer` | watches added / deleted files for docs, virtual stylesheets, `types` | stencilrs for docs and `types`; unplugin for the virtual stylesheets, when loaded |
-| `handleHotUpdate` | `stencil:hmr` for a changed component, `stencil:hmr-style` (the new CSS text, swapped in place: no component re-request, state kept; `stencil:hmr` when it cannot be had) for a changed stylesheet; virtual stylesheets; docs; `types` | stencilrs for its components, stylesheets, docs (`stencil:docs-update`) and `types`; then unplugin's, when loaded |
+| `handleHotUpdate` | `stencil:hmr` for a changed component; its stylesheets; virtual stylesheets; docs; `types` | stencilrs for its components, base classes, types and stylesheets ("Hot reload" below), docs (`stencil:docs-update`) and `types`; then unplugin's, when loaded |
 | `transform` (rebuilds) | a watch rebuild runs `transform` for every module again; a component's result is kept by module id and reused while its exact source and every file the compile read (imports followed by `resolveImports`, tsconfigs, reported by `transpile` as `deps`; the files of its base classes) are unchanged, also with `runtime: 'stencilrs'`. `verbose: true` prints how many were compiled and reused | n/a |
 | `watchChange` | nothing under Vite | n/a |
 | `optimizeDeps`, `define`, `ssr`, core / runtime aliases, app-data | not set by unplugin | n/a (the app-data module is the runtime's) |
@@ -116,7 +116,7 @@ stencilrs({ runtime: 'stencilrs', lazy: { manifest: 'components.json', dir: 'com
 
 It is its own option, not `hydrateClient.split`: that one emits the same per-tag modules for pages a Stencil hydrate app rendered, and leaves loading them to
 you (`islands-client.js`, or your own script). `lazy` also loads them, and it is for the stencilrs runtime only (`lazy` with the default runtime, with
-`componentExport: 'ssr'` or with `hydrateClient` is an error). The dev server and `vite build --ssr` are unchanged (every component is imported, as before).
+`componentExport: 'ssr'` or with `hydrateClient` is an error). `vite build --ssr` is unchanged (every component is imported, as before), and so is the dev server without `dev: true`.
 
 | Option | Default | Meaning |
 |---|---|---|
@@ -126,6 +126,7 @@ you (`islands-client.js`, or your own script). `lazy` also loads them, and it is
 | `group` | `false` | group the small chunks that tags share (Rolldown, Vite 8): a size in bytes of source under which a chunk is merged into its closest neighbour (`true` is 16000); `false`: the chunks as split (fewest bytes). Not applied when the project sets `output.codeSplitting`, `advancedChunks`, `manualChunks` or `preserveModules` itself |
 | `tags` | `{}` | `{ tag: file }`: a custom element the project does not compile (`ion-icon`, which `ionicons` ships compiled), whose module is emitted and listed. The file has to define the tag when it is evaluated |
 | `warm` | `{}` | `{ tag: [tags] }`: the tags a tag creates at runtime, which no template writes (an overlay a controller builds in a click handler). They load, with their `uses`, when the browser is idle after the tag is defined. See "Warm tags" below |
+| `dev` | `false` | load per tag in the dev server too. A page then requests the components it shows, not all of the project's: on a generated project of 1,600 components with 60 on the page, the first load made 204 requests, not 4,810 (1.5 s, not 11 s), and a reload took 0.22 s, not 3.1 s. The tags are read from the source of the files the entry imports (`tag: 'x-foo'`, a literal; any other file is imported as written). Hot reload works as without it; a tag is in the page once something shows it, as in the build |
 
 What the build does:
 
@@ -299,6 +300,24 @@ formatters (least recently used goes first), and a call that throws caches nothi
 What can be observed: two calls with equal arguments return the same object (`a === b`), and a formatter built without a `timeZone` keeps the time zone that was current when it was first built.
 Code that mutates a formatter or compares identities would see that; turn the option off for it.
 
+## Hot reload
+
+What an edit does to an open page, for both runtimes (`hmr-client.js`, `runtime-hot.js`). The page is not reloaded and live elements keep their state.
+
+| Edited | Sent |
+|---|---|
+| a component | the component's module (Vite's own update; `stencil:hmr` is still sent for listeners of unplugin's event) |
+| a module components import | every component that imports it, directly or not |
+| a base class or mixin | the base class and every component that inherits from it, compiled again: the members they inherit are in their metadata |
+| a type a prop or event is declared with (`import type`) | the components that compile to something else with it, usually none |
+| a stylesheet, or a Sass partial | the new CSS of each stylesheet it is in (`stencil:hmr-style`), swapped in place: no module is requested |
+
+When an edit reaches more than 24 components or stylesheets, the ones the open pages show are updated first (`hmr-live.js`, `vite-hot.js`) and the rest after them. Stylesheets the
+dev server compiled are written to the cache once it has been idle for 2 s, not only when the process exits (Ctrl-C is a signal, with no `exit` event), and Sass is loaded after the first
+page load, before the first edit needs it.
+
+A class field's initial value and a constructor are those of the first class for elements that exist and for new ones, until the next page load: a custom element cannot be defined twice.
+
 ## Folders the dev server does not watch (`watchIgnore`)
 
 Vite's file watcher (chokidar) opens one `fs.watch` per file under the project root, about 0.9 ms
@@ -419,6 +438,9 @@ All four are done by stencilrs, from the metadata it computes (the `COMPILER_MET
 | `include` / `exclude` | the file filter of `transformInclude` (`vite-project.js`): a file that does not pass is not compiled, and not scanned for docs or types. Defaults as unplugin's: `[/\.tsx?$/]`, `['node_modules/**']`. On their own (no `docs`, no `types`) they compile nothing up front |
 | `docs` | `import cem from '@stencil/unplugin/docs'` is the Custom Elements Manifest of the project's components, from ports of Stencil's `cmpMetaToDocsComponent` and `generateManifest`, with the style docs (`@prop --x`, documented custom properties in `:host`, `@property`) of each stylesheet (Sass and Less compiled when installed, postcss for the auto-detection). A Sass stylesheet is compiled once for the docs and the component, with the options and the cache of `css`; the scan compiles the project's components in one parallel batch. It is rebuilt when a component or stylesheet changes in the dev server (`stencil:docs-update`) |
 | `types` | `<srcDir>/components.d.ts`, from a port of Stencil's `generateComponentTypesFile`, written at `buildStart` when its content changed and kept up to date in the dev server. `srcDir` and `signalBacking` come from `stencil.config.*` (loaded with jiti, as unplugin does) or `stencilConfig` |
+
+In the dev server the scan of the project runs after the first page has loaded (or 5 s after the start), beside its requests, unless `deferWatch` is `false`: `components.d.ts` is written then, and an import of the docs
+module waits for it. A hot update never waits for docs or types, and `components.d.ts` is generated again only by an edit that changes a component's interface.
 
 Output is byte for byte what a `stencil build` writes (`docs-json`'s per component data and `components.d.ts`) for every component
 stencilrs compiles, with two exceptions that are @stencil/unplugin's own: its single-file `transpileSync` can't follow an import, where stencilrs

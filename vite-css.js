@@ -643,9 +643,35 @@ export function createCssPipeline(options = {}) {
     finalStore?.flush();
     stamps?.flush();
   };
+  // A dev server ends with Ctrl-C, a signal: no `exit` event, so what it compiled would be lost and compiled again by the next start.
+  let flushTimer = null;
+  let flushedAt = 0;
+  /** Writes them once no stylesheet was compiled for 2 s, and not more often than every 30 s (a write is the whole file). */
+  load.flushSoon = () => {
+    clearTimeout(flushTimer);
+    flushTimer = setTimeout(() => {
+      flushedAt = Date.now();
+      load.flush();
+    }, Math.max(2000, flushedAt + 30_000 - Date.now()));
+    flushTimer.unref();
+  };
+  /** Loads and warms up what compiles the stylesheet `file` (Sass, lightningcss), so that the first edit does not wait for it. Its result is dropped. */
+  load.warm = async (file) => {
+    const gen = compilerGen;
+    const ext = extname(file).slice(1);
+    try {
+      if (!has.sass || !(await need(ext)) || gen !== compilerGen) return;
+      await compileSassUncached(readSource(file), file, ext === 'sass');
+      if (has.lightningcss) await resolveTargets();
+    } catch {}
+  };
   /** A build starts: what a file hashed to is remembered until the next one. */
   load.newBuild = () => {
     hashesOfBuild = new Map();
+  };
+  /** Files are looked at again each time (a dev server, between two hot updates). */
+  load.endBuild = () => {
+    hashesOfBuild = null;
   };
   /** Stops the Sass compiler process (sass-embedded). A later compilation starts it again. */
   load.dispose = async () => {

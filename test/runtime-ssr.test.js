@@ -304,6 +304,7 @@ async function servePage(browser, html) {
   page.on('pageerror', (e) => errors.push(e.message));
   const files = { '/runtime.js': readFileSync(new URL('../runtime.js', import.meta.url), 'utf8'), '/runtime-hydrate.js': readFileSync(new URL('../runtime-hydrate.js', import.meta.url), 'utf8') };
   files['/runtime-hot.js'] = readFileSync(new URL('../runtime-hot.js', import.meta.url), 'utf8');
+  files['/hmr-live.js'] = readFileSync(new URL('../hmr-live.js', import.meta.url), 'utf8');
   const sources = compiledSources('/runtime.js');
   for (const tag in sources) files[`/${tag}.js`] = sources[tag];
   await page.route('http://rs.test/**', (route) => {

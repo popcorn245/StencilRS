@@ -2,16 +2,16 @@
 // the options, the manifest and what the entry keeps, modulepreload in an html entry, and (Chromium, when there is one) that a page downloads only
 // the tags it uses, defines a parent's children before the parent loads, and loads a tag a controller waits for.
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
+import { existsSync, rmSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { build } from 'vite';
+import { build, createServer } from 'vite';
 
 import stencilrs from '../vite.js';
-import { DEFAULT_GROUP_SIZE, lazyCodeSplitting, lazyOptions, scanTags } from '../vite-lazy.js';
+import { DEFAULT_GROUP_SIZE, closeUses, lazyCodeSplitting, lazyOptions, scanTags, tagOf } from '../vite-lazy.js';
 
 const fixture = join(dirname(fileURLToPath(import.meta.url)), 'fixtures/lazy');
 
@@ -282,4 +282,46 @@ test('Chromium: $rsLazy.load loads on purpose, and a failed module is reported a
     await page.evaluate(() => globalThis.$rsLazy('x-kid'));
     await page.evaluate(() => customElements.whenDefined('x-kid'));
   });
+});
+
+test('tagOf: a literal tag of a file with one component, and nothing it is not sure of', () => {
+  assert.equal(tagOf("import x from 'y';\n@Component({\n  styleUrl: 'a.css',\n  tag: 'x-one',\n})\nexport class A {}"), 'x-one');
+  assert.equal(tagOf('@Component({ tag: TAG }) class A {}'), null);
+  assert.equal(tagOf("/** @Component({ tag: 'x-doc' }) */\nexport const a = 1;"), null);
+  assert.equal(tagOf("@Component({ tag: 'x-a' }) class A {}\n@Component({ tag: 'x-b' }) class B {}"), null);
+  assert.deepEqual(closeUses(new Map([['x-a', new Set(['x-b'])], ['x-b', new Set(['x-c', 'x-a'])], ['x-c', new Set()]])), { 'x-a': ['x-b', 'x-c'], 'x-b': ['x-a', 'x-c'] });
+});
+
+const devPage = async (lazy, run) => {
+  const server = await createServer({ root: fixture, configFile: false, logLevel: 'silent', cacheDir: join(fixture, 'node_modules/.vite-lazy'), base: '/app/', plugins: stencilrs({ runtime: 'stencilrs', lazy, deferWatch: false }), server: { port: 0, host: '127.0.0.1' } });
+  await server.listen();
+  const { chromium } = createRequire(import.meta.url)('playwright');
+  const browser = await chromium.launch({ executablePath, args: ['--no-sandbox'] });
+  try {
+    const page = await browser.newPage();
+    const errors = [];
+    const requested = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    page.on('console', (m) => m.type() === 'error' && !/favicon\.ico/.test(m.location().url) && errors.push(m.text()));
+    page.on('request', (r) => /\/src\/x-[a-z]+\.tsx/.test(r.url()) && requested.push(/x-[a-z]+(?=\.tsx)/.exec(r.url())[0]));
+    await page.goto(server.resolvedUrls.local[0]);
+    await page.waitForFunction(() => document.querySelector('x-app')?.shadowRoot?.querySelector('x-card')?.shadowRoot?.querySelector('x-badge')?.shadowRoot?.textContent === 'in card');
+    await run(page, { requested, errors });
+  } finally {
+    await browser.close();
+    await server.close();
+    rmSync(join(fixture, 'node_modules'), { recursive: true, force: true });
+  }
+};
+
+test('Chromium: lazy.dev: a page of the dev server requests the components it shows; without it, every one', { ...chromiumOnly, timeout: 120000 }, async () => {
+  await devPage({ dev: true }, async (page, { requested, errors }) => {
+    assert.deepEqual([...requested].sort(), ['x-app', 'x-badge', 'x-card']);
+    assert.equal(await page.evaluate(() => globalThis.__main), true, 'the entry runs');
+    await page.evaluate(() => void document.body.append(document.createElement('x-never')));
+    await page.waitForFunction(() => document.querySelector('x-never').shadowRoot?.textContent === 'never');
+    assert.deepEqual(errors, []);
+    assert.equal(new Set(requested).size, requested.length);
+  });
+  await devPage(true, async (_page, { requested }) => assert.equal(new Set(requested).size, 7, 'the default is as before'));
 });

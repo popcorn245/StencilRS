@@ -61,9 +61,9 @@ hasn't ported goes through Stencil's `transpileSync` instead.
 
 ## Hot reload
 
-On a change to a component file the plugin sends Stencil's `stencil:hmr` event for that tag. The
-element re-imports its module and swaps the class in place, so component state survives. CSS
-changes go through unplugin's own HMR.
+An edit of a component, of a module, base class or type that components share, or of a stylesheet or
+Sass partial reaches the open page without a reload: the new class or CSS is swapped in place, so
+component state survives.
 
 ## Vitest
 
