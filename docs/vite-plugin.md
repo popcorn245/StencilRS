@@ -311,6 +311,10 @@ What an edit does to an open page, for both runtimes (`hmr-client.js`, `runtime-
 | a type a prop or event is declared with (`import type`) | the components that compile to something else with it, usually none |
 | a stylesheet, or a Sass partial | the new CSS of each stylesheet it is in (`stencil:hmr-style`), swapped in place: no module is requested |
 
+When an edit reaches more than 24 components or stylesheets, the ones the open pages show are updated first (`hmr-live.js`, `vite-hot.js`) and the rest after them. Stylesheets the
+dev server compiled are written to the cache once it has been idle for 2 s, not only when the process exits (Ctrl-C is a signal, with no `exit` event), and Sass is loaded after the first
+page load, before the first edit needs it.
+
 A class field's initial value and a constructor are those of the first class for elements that exist and for new ones, until the next page load: a custom element cannot be defined twice.
 
 ## Folders the dev server does not watch (`watchIgnore`)

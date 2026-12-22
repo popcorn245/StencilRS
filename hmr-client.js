@@ -2,6 +2,8 @@
 // vite.js), so none of it ships. One set of listeners for the page, not one per component: an edit of a file that hundreds of components share is
 // one pass over the document, not hundreds. (runtime-hot.js is the same for `runtime: 'stencilrs'`.)
 
+import { moduleOf, updateShownFirst } from './hmr-live.js';
+
 /** Stencil's client runtime, as the components import it. */
 let runtime = null;
 /** What to apply in the next pass: tag -> the re-executed class, `<tag> <mode>` -> the stylesheet's payload. */
@@ -32,6 +34,13 @@ const liveElements = (wanted) => {
     }
   }
   return { roots, found };
+};
+
+/** The custom elements the page has, wherever they are. */
+const shownTags = () => {
+  const tags = new Set();
+  for (const root of liveElements([]).roots) for (const el of root.querySelectorAll(':defined')) if (el.localName.includes('-')) tags.add(el.localName);
+  return [...tags];
 };
 
 /** The class a module defined when it ran again: its members move onto the registered class, and every instance renders again. */
@@ -135,7 +144,7 @@ function flush() {
   for (const data of newStyles.values()) {
     if (applyStyle(data, found.get(data.tagName), nodes)) continue;
     // Not swapped: run the component's module again, which imports the new stylesheet and comes back here with a class.
-    const url = customElements.get(data.tagName)?.__stencil_module__;
+    const url = moduleOf.get(data.tagName);
     if (url) import(/* @vite-ignore */ `${url}${url.includes('?') ? '&' : '?'}s-hmr=${Date.now().toString(36)}`);
   }
 }
@@ -143,12 +152,14 @@ function flush() {
 /** Called by a component's module each time it runs: the first time it has just defined its tag, later it brings the class an edit made. */
 export const hot = (core, tag, Cstr) => {
   runtime = core;
+  if (!moduleOf.has(tag)) moduleOf.set(tag, Cstr.__stencil_module__);
   if (typeof document === 'undefined' || customElements.get(tag) === Cstr) return;
   classes.set(tag, Cstr);
   schedule();
 };
 
 if (import.meta.hot) {
+  updateShownFirst(import.meta.hot, shownTags);
   import.meta.hot.on('stencil:hmr-style', (data) => {
     if (!runtime) return;
     styles.set(`${data.tagName} ${data.mode ?? ''}`, data);

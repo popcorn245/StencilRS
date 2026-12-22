@@ -1,6 +1,9 @@
 // Hot reload for the stencilrs runtime. The Vite plugin imports this in dev only, so none of it
 // ships. While it is loaded the runtime also warns when hydration falls back.
+import { moduleOf, updateShownFirst } from './hmr-live.js';
 import { __hot, define } from './runtime.js';
+
+export { moduleOf };
 
 /** Live instances per tag, wherever they are (a component's shadow root is out of `querySelectorAll`'s reach). */
 const live = new Map();
@@ -55,6 +58,7 @@ const { sheets, cssText } = __hot({
 // but the class's style, which the next render of a new instance reads.
 const importMetaHot = import.meta.hot;
 if (importMetaHot) {
+  updateShownFirst(importMetaHot, () => [...live.keys()].filter((tag) => [...instances(tag)].some((el) => el.isConnected)));
   importMetaHot.on('stencil:hmr-style', ({ tagName, mode, css }) => {
     const Cstr = customElements.get(tagName);
     if (!Cstr) return; // not on this page (yet): its module is loaded with the new style

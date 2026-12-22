@@ -75,6 +75,7 @@ const SIDE_EFFECT_IMPORT_RE = /^[ \t]*import\s*(["'])([^"'\n]+)\1\s*;?[ \t]*$/gm
 const RUNTIME_STRING_FILE = fileURLToPath(new URL('./runtime-string.js', import.meta.url));
 const RUNTIME_HOT_FILE = fileURLToPath(new URL('./runtime-hot.js', import.meta.url));
 const HMR_CLIENT_FILE = fileURLToPath(new URL('./hmr-client.js', import.meta.url));
+const HMR_LIVE_FILE = fileURLToPath(new URL('./hmr-live.js', import.meta.url));
 // The runtime's own files: what a module imports from them is not a use of the runtime (`runtimeFeatures`).
 // Forward slashes: Vite's module ids use them on Windows too, and `fileURLToPath` gives backslashes there. A backslash entry never
 // matched, so the feature scan loaded runtime.js, whose own transform waits for that scan: a build that never ends on Windows.
@@ -182,7 +183,7 @@ const lazyProject = (options) => {
   };
 };
 const slash = (p) => p.replaceAll('\\', '/');
-const OWN_RUNTIME_SET = new Set([RUNTIME_FILE, RUNTIME_HOT_FILE, HMR_CLIENT_FILE, SIGNALS_FILE, ...['runtime-hydrate.js', 'runtime-server.js', 'islands-client.js', 'lazy-client.js'].map((f) => fileURLToPath(new URL(`./${f}`, import.meta.url)))].map(slash));
+const OWN_RUNTIME_SET = new Set([RUNTIME_FILE, RUNTIME_HOT_FILE, HMR_CLIENT_FILE, HMR_LIVE_FILE, SIGNALS_FILE, ...['runtime-hydrate.js', 'runtime-server.js', 'islands-client.js', 'lazy-client.js'].map((f) => fileURLToPath(new URL(`./${f}`, import.meta.url)))].map(slash));
 const RUNTIME_HYDRATE_FILE = slash(fileURLToPath(new URL('./runtime-hydrate.js', import.meta.url)));
 const OWN_RUNTIME_FILES = { has: (file) => OWN_RUNTIME_SET.has(slash(file)) };
 const SIGNALS_FILE_SLASH = slash(SIGNALS_FILE);
@@ -624,7 +625,7 @@ export function stencilrs(options = {}) {
   /**
    * Ends the deferral once the page has loaded: no request in flight for `idle` ms (200), or `cap` ms (5000) after the server
    * starts when no request comes (a health check, a user who has not opened the page, middleware mode behind another server).
-   * Then the root is added to the watcher again, without the hiding. A file saved meanwhile is not reported until its next
+   * Then the root is added to the watcher again, without the hiding, and Sass is loaded. A file saved meanwhile is not reported until its next
    * save: the crawl has not seen it (`ignoreInitial`), and no event was due.
    */
   const deferWatchFor = (server) => {
@@ -636,6 +637,9 @@ export function stencilrs(options = {}) {
       stopDeferring();
       deferring = false;
       server.watcher.add(server.config.root);
+      // The first edit of a stylesheet should not wait for Sass to load: 0.4 s, and nothing loaded it if the cache had every stylesheet.
+      const sheet = [...cssFileToIds.values()].map(([id]) => parseStencilCssId(id).file).find((f) => /\.s[ac]ss$/.test(f));
+      if (sheet && server.httpServer) void loadCss.warm(sheet);
     };
     const capTimer = setTimeout(end, cap);
     capTimer.unref();
@@ -715,24 +719,43 @@ export function stencilrs(options = {}) {
     cssFileToIds.get(key).add(id);
   };
 
-  /** The `stencil:hmr-style` payloads (`{ tagName, mode, encapsulation, css }`) of a changed stylesheet; null when one cannot be had. */
-  const restyle = async (file) => {
-    const ids = cssFileToIds.get(file);
-    if (!ids?.size) return null;
-    try {
-      const out = await Promise.all(
-        [...ids].map(async (id) => {
-          const { tag, encapsulation, mode } = parseStencilCssId(id);
-          const loaded = tag && (await loadCss(id, isDev));
-          const m = loaded && /^export default \(\) => ("(?:[^"\\]|\\.)*");?$/s.exec(loaded.code);
-          if (!m) return null;
-          return { tagName: tag, mode, encapsulation, css: JSON.parse(m[1]) };
-        }),
-      );
-      return out.some((x) => !x) ? null : out;
-    } catch {
-      return null; // a stylesheet that does not compile: the module load reports it
-    }
+  // Dev: which tags the open pages show (vite-hot.js, loaded with the first edit of a stylesheet).
+  let hot = null;
+  let hotServer = null; // `server.restart()` may keep the plugin
+
+  /**
+   * Compiles every stylesheet a changed file is in and sends each to the page as it is done (`stencil:hmr-style`: `{ tagName, mode, encapsulation, css }`),
+   * the ones of elements on screen first. Resolves to the ids that did not come out as plain text, for their components to load again.
+   */
+  const restyled = new Map(); // id -> the newest run that compiles it: of two quick saves the first stops
+  let restyleRun = 0;
+  const restyle = async (file, server) => {
+    const run = ++restyleRun;
+    const ids = [...cssFileToIds.get(file)];
+    for (const id of ids) restyled.set(id, run);
+    if (hotServer !== server) [hot, hotServer] = [null, server];
+    hot ??= import('./vite-hot.js').then((mod) => ({ ...mod, askLive: mod.createLive(server) }));
+    const { MANY, askLive, moveToFront, drain } = await hot;
+    const stopAsking = ids.length > MANY ? askLive((live) => moveToFront(ids, (id) => live.has(parseStencilCssId(id).tag))) : null;
+    const failed = [];
+    loadCss.newBuild(); // a partial they share is hashed once
+    await drain(ids, async (id) => {
+      if (restyled.get(id) !== run) return;
+      let css = null;
+      try {
+        const m = /^export default \(\) => ("(?:[^"\\]|\\.)*");?$/s.exec((await loadCss(id, isDev))?.code);
+        if (m) css = JSON.parse(m[1]);
+      } catch {} // a stylesheet that does not compile: the module load reports it
+      if (restyled.get(id) !== run) return;
+      restyled.delete(id);
+      const { tag: tagName, encapsulation, mode } = parseStencilCssId(id);
+      if (css === null) failed.push(id);
+      else server.ws.send({ type: 'custom', event: 'stencil:hmr-style', data: { tagName, mode, encapsulation, css } });
+    });
+    stopAsking?.();
+    if (restyleRun === run) loadCss.endBuild();
+    loadCss.flushSoon();
+    return failed;
   };
 
   /** The modules (Vite's nodes) of the components in `ids`, to be compiled again: what they were compiled from changed, not their own text. */
@@ -773,14 +796,11 @@ export function stencilrs(options = {}) {
     const ids = cssFileToIds.get(key);
     if (!ids) return tagName ? modules : undefined;
     // A changed stylesheet: drop its modules, for the next request of a component that imports it.
-    const sheets = [...ids].map((id) => server.moduleGraph.getModuleById(id)).filter(Boolean);
-    for (const mod of sheets) server.moduleGraph.invalidateModule(mod, new Set(), Date.now(), true);
+    const sheetOf = (id) => server.moduleGraph.getModuleById(id);
+    for (const id of ids) if (sheetOf(id)) server.moduleGraph.invalidateModule(sheetOf(id), new Set(), Date.now(), true);
     // Only a stylesheet changed: send the new text, so the page swaps the style in place and keeps every instance's state.
     // One that does not come out as plain text (or does not compile) is loaded again by its component.
-    const styles = await restyle(key);
-    if (!styles) return sheets;
-    for (const data of styles) server.ws.send({ type: 'custom', event: 'stencil:hmr-style', data });
-    return [];
+    return (await restyle(key, server)).map(sheetOf).filter(Boolean);
   };
 
   /** @type {import('vite').Plugin} */
@@ -1169,7 +1189,7 @@ export function stencilrs(options = {}) {
             }
             // Hot reload: the module accepts itself; `define` moves the new class onto the registered one.
             // Dev only: the runtime's hot-reload half, which also turns on its hydration warnings.
-            return { code: isDev && !transformOpts?.ssr ? `import ${JSON.stringify(slash(RUNTIME_HOT_FILE))};\n${fine.code}\nif (import.meta.hot) import.meta.hot.accept();\n` : fine.code, map: null };
+            return { code: isDev && !transformOpts?.ssr ? `import { moduleOf as __rs_moduleOf } from ${JSON.stringify(slash(RUNTIME_HOT_FILE))};\n${fine.code}\nif (import.meta.hot) import.meta.hot.accept(), __rs_moduleOf.set(${JSON.stringify(fine.components[0].tagName)}, import.meta.url);\n` : fine.code, map: null };
           }
           const result = await (foldActive ? foldScanner.compile(file, src, 'build') : transpileAsync(src, transpileOptionsOf(src, file)));
 
@@ -1325,6 +1345,7 @@ export function stencilrs(options = {}) {
                 return fallbackPlugin.call('load', this, id);
               }
               this.addWatchFile(file);
+              if (isServe) loadCss.flushSoon();
               if (tag) trackCss(file, id);
               // Vite's own `addWatchFile` only hands files outside the root to the watcher (the root is watched already, minus the
               // ignored folders), so a dependency inside the root costs no `fs.watch`; it is still registered, because Vite links it to
