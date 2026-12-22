@@ -42,12 +42,15 @@ export const enableCompileCache = (option = true) => {
  * A fragment render's html without the component `<style sty-id>` elements Stencil 5.0.0-rc.18 moves to its start
  * (`moveComponentStylesIntoBody`, for `fullDocument: false`): those come back in `styles`, for the page to place once.
  */
+const LEADING_STYLE_RE = /<style sty-id="([^"]*)"[^>]*>/y;
+
 export const stripLeadingStyles = (html, styles) => {
   if (typeof html !== 'string' || !styles?.length) return html;
   const ids = new Set(styles.map((s) => s.id));
   let at = 0;
   for (;;) {
-    const m = /^<style sty-id="([^"]*)"[^>]*>/.exec(html.slice(at));
+    LEADING_STYLE_RE.lastIndex = at;
+    const m = LEADING_STYLE_RE.exec(html);
     if (!m || !ids.has(m[1])) break;
     const end = html.indexOf('</style>', at + m[0].length);
     if (end < 0) break;

@@ -3,14 +3,14 @@
 // `types: true` writes to `srcDir`. They are ports of Stencil's own generators
 // (`generateManifest` and `cmpMetaToDocsComponent`, `generateComponentTypesFile`, `parseStyleDocs`),
 // fed with the component metadata stencilrs computes: the `COMPILER_META` that `transpile` writes
-// for `componentMetadata: 'compilerstatic'` (what `newSpecPage` reads), and `analyze` for the
+// for `componentMetadata: 'compilerstatic'` (what `newSpecPage` reads), and its analysis for the
 // component's JSDoc. Output is byte for byte what @stencil/unplugin produces for the same files
 // (`test/vite-docs.test.js` compares them); a file stencilrs does not port yet reports a
 // `stencilrs:` diagnostic and its metadata comes from Stencil's own compiler instead.
 import { existsSync, readFileSync } from 'node:fs';
 import { basename, dirname, extname, isAbsolute, join, posix, relative, resolve } from 'node:path';
 
-import { analyze, transpile } from './index.js';
+import { transpile } from './index.js';
 import { compilerMetaOf, hasComponentDecorator, normalizePath, stencilMeta } from './vite-meta.js';
 
 export { compilerMetaOf, hasComponentDecorator, normalizePath, stencilMeta };
@@ -97,19 +97,22 @@ const virtualProperties = (docs) =>
  * file, computed by stencilrs. Returns `null` when the file has something stencilrs does not port yet (a `stencilrs:`
  * diagnostic): its metadata then comes from Stencil's compiler, see `stencilMeta`.
  */
-export function stencilrsMeta(file, source, { resolveImports = true, onUnported } = {}) {
+export const stencilrsMeta = (file, source, { resolveImports = true, onUnported } = {}) => metaOfResult(file, transpile(source, metaOptions(file, { resolveImports })), { onUnported });
+
+/** What `stencilrsMeta` compiles a file with, for a caller that compiles many at once (`transpileMany`) and hands each result to `metaOfResult`. */
+export const metaOptions = (file, { resolveImports = true } = {}) => ({ file: normalizePath(file, false), resolveImports, componentExport: null, componentMetadata: 'compilerstatic', coreImportPath: '@stencil/core/testing', style: null, jsx: 'classic' });
+
+/** `stencilrsMeta`, from the transpile result: its `components` and `diagnostics` are what `analyze` gives for the same options. */
+export function metaOfResult(file, result, { onUnported } = {}) {
   file = normalizePath(file, false);
-  const analysis = analyze(source, file, { resolveImports, complexTypes: true });
-  if (analysis.diagnostics.some((d) => d.message.startsWith('stencilrs:'))) {
-    onUnported?.(file, analysis.diagnostics);
+  if (result.diagnostics.some((d) => d.message.startsWith('stencilrs:'))) {
+    onUnported?.(file, result.diagnostics);
     return null;
   }
   // Decorators, but no component (a base class, a mixin): nothing to document, as Stencil's compiler finds.
-  if (!analysis.components.length) return [];
-  const result = transpile(source, { file, resolveImports, componentExport: null, componentMetadata: 'compilerstatic', coreImportPath: '@stencil/core/testing', style: null, jsx: 'classic' });
-  if (result.diagnostics.some((d) => d.message.startsWith('stencilrs:'))) return null;
+  if (!result.components.length) return [];
   const metas = [];
-  for (const a of analysis.components) {
+  for (const a of result.components) {
     const cmp = compilerMetaOf(result.code);
     if (!cmp || cmp.tagName !== a.tagName) return null;
     cmp.docs = a.docs;
@@ -117,7 +120,7 @@ export function stencilrsMeta(file, source, { resolveImports = true, onUnported 
     cmp.sourceFilePath = file;
     metas.push(cmp);
   }
-  return analysis.components.length === 1 ? metas : null;
+  return result.components.length === 1 ? metas : null;
 }
 
 // ---- stylesheet docs (`parseStyleDocs`) ----------------------------------------------------------------------
@@ -593,14 +596,16 @@ const replaceTypeNameWithContext = (typeString, localName, importName) => {
   }
   return result;
 };
+// Of what a file's types are imported as, only the names that had to change (`Color` twice: `Color1`) do anything here. A project's shared types file
+// has an entry for every component, and this runs for every member: `renamed` (made by `updateReferenceTypeImports`) is the few that matter.
 const updateTypeIdentifierNames = (typeReferences, typeImportData, sourceFilePath, initialType) => {
   let current = initialType;
   for (const ref of Object.values(typeReferences)) {
     const file = getTypeImportPath(ref.path, sourceFilePath);
     if (typeof file !== 'string') continue;
     if (!Object.prototype.hasOwnProperty.call(typeImportData, file)) continue;
-    for (const datum of typeImportData[file]) {
-      if (datum.importName) current = replaceTypeNameWithContext(current, datum.localName, datum.importName);
+    for (const datum of typeImportData[file].renamed) {
+      if (datum.odd || current.includes(datum.localName)) current = replaceTypeNameWithContext(current, datum.localName, datum.importName);
     }
   }
   return current;
@@ -624,8 +629,9 @@ const updateReferenceTypeImports = (importData, typeCounts, cmp, filePath) => {
       else if (ref.location === 'local') resolved = filePath;
       else resolved = ref.path;
       if (resolved.startsWith('.')) resolved = posix.resolve(posix.dirname(filePath), resolved);
-      existing[resolved] = existing[resolved] || [];
-      if (existing[resolved].find((df) => df.localName === typeName)) return;
+      const known = (existing[resolved] ??= Object.assign([], { names: new Set(), renamed: [] }));
+      if (known.names.has(typeName)) return;
+      known.names.add(typeName);
       const newTypeName = incrementName(typeName);
       let originalExportName;
       if (ref.referenceLocation) originalExportName = ref.referenceLocation;
@@ -633,7 +639,11 @@ const updateReferenceTypeImports = (importData, typeCounts, cmp, filePath) => {
         const parts = ref.id.split('::');
         originalExportName = parts.length > 1 ? parts[parts.length - 1] : typeName;
       }
-      existing[resolved].push({ originalName: originalExportName, localName: typeName, importName: newTypeName, isDefault: ref.isDefault });
+      const datum = { originalName: originalExportName, localName: typeName, importName: newTypeName, isDefault: ref.isDefault };
+      known.push(datum);
+      // (Stencil makes a pattern of the name unescaped, so one that ends in `$` matches, and replaces, more than itself.)
+      const odd = typeName.includes('$');
+      if (odd || newTypeName !== typeName) known.renamed.push({ ...datum, odd });
     });
     return existing;
   };
@@ -816,6 +826,7 @@ const generateEventDetailTypes = (cmp) => {
  */
 export function generateComponentTypesFile(components, config, areTypesInternal = true) {
   let typeImportData = {};
+  const docsOf = new Map(components.map((cmp) => [cmp.tagName, cmp.docs]));
   const c = [];
   const allTypes = new Map();
   const eventDetailTypes = [];
@@ -879,7 +890,7 @@ export function generateComponentTypesFile(components, config, areTypesInternal 
     c.push(`    type OneOf<K extends string, PropT, AttrT = PropT> = { [P in K]: PropT } & { [P in \`attr:\${K}\`]?: never } | { [P in \`attr:\${K}\`]: AttrT } & { [P in K]?: never };`);
     c.push(``);
   }
-  c.push(...modules.map((m) => addDocBlock(m.jsx, components.find((cmp) => cmp.tagName === m.tagName).docs, 4)));
+  c.push(...modules.map((m) => addDocBlock(m.jsx, docsOf.get(m.tagName), 4)));
   const attributeInterfaces = modules.filter((m) => m.explicitAttributes).map((m) => m.explicitAttributes);
   if (attributeInterfaces.length > 0) {
     c.push(``);
@@ -908,7 +919,7 @@ export function generateComponentTypesFile(components, config, areTypesInternal 
   c.push(`    export namespace JSX {`);
   c.push(`        interface IntrinsicElements {`);
   c.push(
-    ...modules.map((m) => addDocBlock(`            "${m.tagName}": LocalJSX.IntrinsicElements["${m.tagName}"] & JSXBase.HTMLAttributes<${m.htmlElementName}>;`, components.find((cmp) => cmp.tagName === m.tagName).docs, 12)),
+    ...modules.map((m) => addDocBlock(`            "${m.tagName}": LocalJSX.IntrinsicElements["${m.tagName}"] & JSXBase.HTMLAttributes<${m.htmlElementName}>;`, docsOf.get(m.tagName), 12)),
   );
   c.push(`        }`);
   c.push(`    }`);

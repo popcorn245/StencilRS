@@ -42,7 +42,7 @@ stencilrs({ runtime: 'stencilrs', stringRenderer: true, pages: true })
 ```
 
 `pages` is `true` or `{ template, out, onError, strict, hydrateChunk, holeStride, concurrency, compress, entry, lazyDefine }`. After the SSR build and its string variant, every `@Page` is prerendered into
-`dist/pages` (`routes.json`, a `.json` shell and a `.html` per path, `.br` and `.gz`). The document is the browser build's `index.html` (`dist/client/index.html`, or `pages.template`); put
+`dist/pages` (`routes.json`, a `.json` shell and a `.html` per path, `.br` and `.gz`, compressed on zlib's threads while the next pages render). The document is the browser build's `index.html` (`dist/client/index.html`, or `pages.template`); put
 `<!--rs-head-->` where the page's head goes and `<!--rs-page-->` where the page goes (without them the head is injected before `</head>` and the page before `</body>`). With `lazyHydration` the
 hydration chunk is preloaded, as for any server-rendered page.
 

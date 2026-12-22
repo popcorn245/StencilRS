@@ -5,9 +5,10 @@
 //   npx vite build --config bench/load/vite.config.ts && npx vite build --ssr --config bench/load/vite.config.ts
 //   node bench/load/render.mjs
 //   (cd bench/qwik/load && npx vite build && npx vite build --ssr src/entry.ssr.tsx && node render.mjs)
-//   node bench/load/run.mjs [runs]
+//   (cd bench/solid && npx vite build --ssr src/entry-server.jsx --config load/vite.config.js && npx vite build --config load/vite.config.js && node load/render.mjs)
+//   node bench/load/run.mjs [runs]          (Qwik and Solid are skipped when their pages are not built)
 import { createServer } from 'node:http';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { extname, join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { chromium } from 'playwright';
@@ -113,7 +114,9 @@ async function load(browser, url, profile) {
 }
 
 const browser = await chromium.launch(process.env.CHROME ? { executablePath: process.env.CHROME } : { channel: 'chrome' });
-const roots = { stencilrs: join(bench, 'dist-load-stencilrs'), qwik: join(bench, 'dist-load-qwik/client') };
+const roots = Object.fromEntries(
+  Object.entries({ stencilrs: join(bench, 'dist-load-stencilrs'), qwik: join(bench, 'dist-load-qwik/client'), solid: join(bench, 'dist-load-solid') }).filter(([, d]) => existsSync(join(d, 'index.html'))),
+);
 const sites = {};
 const dirs = {};
 for (const [name, dir] of Object.entries(roots)) {
@@ -147,6 +150,7 @@ const rows = [
   ['Click on the header counter (ms)', (m) => m.counterClick.toFixed(1)],
 ];
 for (const p of Object.keys(PROFILES)) {
-  console.log(`\n### ${p} (median of ${RUNS} loads)\n\n| | stencilrs | Qwik |\n|---|---:|---:|`);
-  for (const [label, f] of rows) console.log(`| ${label} | ${f(out[`${p}/stencilrs`])} | ${f(out[`${p}/qwik`])} |`);
+  const names = Object.keys(roots);
+  console.log(`\n### ${p} (median of ${RUNS} loads)\n\n| | ${names.join(' | ')} |\n|---|${names.map(() => '---:|').join('')}`);
+  for (const [label, f] of rows) console.log(`| ${label} | ${names.map((n) => f(out[`${p}/${n}`])).join(' | ')} |`);
 }

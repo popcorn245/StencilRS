@@ -35,7 +35,7 @@ npm install --save-dev @popcorn245/stencilrs vite@8 \
   @stencil/core@5.0.0-rc.21 @stencil/unplugin@5.0.0-rc.21
 ```
 
-Node 22 or newer. Prebuilt binaries ship for Linux x64/arm64 (glibc 2.17+, and musl, so Alpine
+Node 22 or newer, or Bun 1.5 or newer ([numbers](docs/bench-bun-2026-12-19.md)). Prebuilt binaries ship for Linux x64/arm64 (glibc 2.17+, and musl, so Alpine
 works), macOS x64/arm64 and Windows x64/arm64; no Rust toolchain needed. On any other platform the
 loader fails with an error naming it; you can [build from source](#develop). Install with optional
 dependencies on (no `--omit=optional`), since npm delivers the binary as one.
@@ -149,6 +149,9 @@ stencilrs({ typecheck: { tsconfig: 'tsconfig.app.json', bin: 'tsc' } });
   install. `bin: 'tsgo' | 'tsc' | 'tsrs' | 'tsc-rs'` forces one; the two Rust checkers (below) are used only when named. `tsconfig` (default `tsconfig.json`, relative to the root)
   picks the config. It runs `--noEmit --skipLibCheck` (what `stencil build` forces), in a child process
   started without a shell.
+- `tsc` and `tsgo` keep their state in `node_modules/.cache/stencilrs/typecheck` (`--incremental`), so a restart or an edit
+  rechecks what changed and what depends on it. The ui-kit (137 components), an edit to one component: `tsc` 6.9 s to 2.2 s, `tsgo` 2.5 s to
+  0.75 s. An edit to a file whose types `components.d.ts` imports is a full check the first time.
 - The four checkers, on Ionic core (362 files, `--noEmit --skipLibCheck`, median of 7 interleaved runs on a shared
   4-core container; see [the spike](docs/spike-rust-typecheckers.md)):
 

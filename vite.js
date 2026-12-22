@@ -31,22 +31,15 @@
 // `extends Mixin(a, b)`) are read for their members, and the files they live in are served as
 // virtual modules compiled with `transformAsBaseClass`, so a base class extends `HTMLElement`.
 import { existsSync, readFileSync, statSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { lazyOptions, lazyCodeSplitting, scanTags, writeLazy, preloadLinks, MANIFEST_PLACEHOLDER } from './vite-lazy.js';
-import { buildId, foldBuildFlags, transpile, transpileAsync } from './index.js';
-import { createTypecheck, formatFailure } from './vite-typecheck.js';
-import { STENCIL_CSS_PREFIX, createCssPipeline, parseStencilCssId, resolveStencilCss } from './vite-css.js';
+import { buildId, foldBuildFlags, transpile, transpileAsync, transpileMany } from './index.js';
+import { STENCIL_CSS_PREFIX, createCssPipeline, parseStencilCssId, readSource, resolveStencilCss } from './vite-css.js';
 import { createUnionOrderHint } from './vite-hint.js';
-import { createFileFilter } from './vite-filter.js';
-import { bundledAppData, createFoldScanner, defaultBuildFlags, entryFilesOf, foldBuildReads, foldFlagsForBuild, foldRuntimeFlagsOption, foldedAppDataModule, unscannedRuntimeUsers } from './vite-fold.js';
 import { intlCacheOption, rewriteIntl } from './vite-intl.js';
-import { allFeatures, applyRuntimeFeatures, autoRuntimeFeatures, FeatureScan, lightOffError, resolveRuntimeFeatures } from './runtime-features.js';
 import { applyClientRuntimePatches } from './client-patches.js';
-import { buildStringVariant, isStringVariant, resolveStringRuntime } from './vite-string.js';
-import { devPagesMiddleware } from './pages-dev.js';
-import { prerenderBuild } from './vite-pages.js';
 import { STYLE_FILE_RE, createFallback, mentionsVirtualGlobalImport, scanStyleFiles, scanStyleFilesAsync, virtualGlobalAlias } from './vite-fallback.js';
 
 // The Rust `foldBuildFlags` returns at once unless the file has a `Build` import from `@stencil/core` (its `BUILD_IMPORT`):
@@ -77,11 +70,14 @@ const SIGNALS_FILE = fileURLToPath(new URL('./signals.js', import.meta.url));
 const OWN_DIR = dirname(SIGNALS_FILE).replaceAll('\\', '/'); // this package's own runtime modules (signals.js, islands-client.js)
 const RUNTIME_FILE = fileURLToPath(new URL('./runtime.js', import.meta.url));
 const LAZY_CLIENT_FILE = fileURLToPath(new URL('./lazy-client.js', import.meta.url)).replaceAll('\\', '/');
+const LAZY_DEV_FILE = fileURLToPath(new URL('./lazy-dev.js', import.meta.url)).replaceAll('\\', '/');
 const INTL_CACHE_FILE = fileURLToPath(new URL('./intl-cache.js', import.meta.url)).replaceAll('\\', '/');
 const SCRIPT_RE = /\.[cm]?[jt]sx?$/;
 const SIDE_EFFECT_IMPORT_RE = /^[ \t]*import\s*(["'])([^"'\n]+)\1\s*;?[ \t]*$/gm;
 const RUNTIME_STRING_FILE = fileURLToPath(new URL('./runtime-string.js', import.meta.url));
 const RUNTIME_HOT_FILE = fileURLToPath(new URL('./runtime-hot.js', import.meta.url));
+const HMR_CLIENT_FILE = fileURLToPath(new URL('./hmr-client.js', import.meta.url));
+const HMR_LIVE_FILE = fileURLToPath(new URL('./hmr-live.js', import.meta.url));
 // The runtime's own files: what a module imports from them is not a use of the runtime (`runtimeFeatures`).
 // Forward slashes: Vite's module ids use them on Windows too, and `fileURLToPath` gives backslashes there. A backslash entry never
 // matched, so the feature scan loaded runtime.js, whose own transform waits for that scan: a build that never ends on Windows.
@@ -89,6 +85,85 @@ const RUNTIME_HOT_FILE = fileURLToPath(new URL('./runtime-hot.js', import.meta.u
  * `createProject` (vite-project.js) as a facade that imports the module on the first `start`, `note` or `changed`: a build with `docs` or
  * `types` loads the scan and the docs generators, any other build never does. `root` is the working directory when the plugin was made.
  */
+// Inline option validators and tiny constants so `import('./vite.js')` stays cold-import light and loads
+// optional modules (`vite-fold.js`, `vite-lazy.js`, `vite-typecheck.js`, `vite-filter.js`, `vite-string.js`,
+// `runtime-features.js`, `pages-dev.js`, `vite-pages.js`) only when the matching option/mode is active.
+const MANIFEST_PLACEHOLDER = '__STENCILRS_LAZY_MANIFEST__';
+const DEFAULT_GROUP_SIZE = 16000;
+const STRING_RUNTIME_ID = '@popcorn245/stencilrs/runtime/string';
+const STRING_MARKER = 'stencilrs:string-variant';
+const isStringVariant = (config) => config.plugins.some((p) => p.name === STRING_MARKER);
+const resolveStringRuntime = (id, importer) => (importer && (id === '@stencil/core' || id === '@popcorn245/stencilrs/runtime') ? { id: STRING_RUNTIME_ID, external: true } : null);
+const RUNTIME_FEATURE_NAMES = ['server', 'hydrate', 'resume', 'light', 'signals', 'vnode', 'hot'];
+const parseRuntimeFeaturesOption = (option = 'auto') => {
+  if (option === false || option === 'all') return { mode: 'all' };
+  if (option === 'auto') return { mode: 'auto' };
+  if (option === 'client') return { mode: 'client' };
+  if (option && typeof option === 'object' && !Array.isArray(option)) {
+    const unknown = Object.keys(option).filter((k) => !RUNTIME_FEATURE_NAMES.includes(k));
+    if (unknown.length) throw new Error(`[stencilrs] runtimeFeatures: unknown feature ${unknown.map((k) => JSON.stringify(k)).join(', ')} (${RUNTIME_FEATURE_NAMES.join(', ')})`);
+    return { mode: 'explicit', features: option };
+  }
+  throw new Error(`[stencilrs] runtimeFeatures must be 'auto', 'client', 'all', false or an object, got ${JSON.stringify(option)}`);
+};
+const parseFoldRuntimeFlagsOption = (option) => {
+  if (option === undefined) option = true;
+  if (option && typeof option === 'object') {
+    const { dirs, ...rest } = option;
+    const unknown = Object.keys(rest);
+    if (unknown.length) throw new Error(`[stencilrs] foldRuntimeFlags: unknown option ${unknown.map((k) => JSON.stringify(k)).join(', ')} (dirs)`);
+    if (dirs !== undefined && !(Array.isArray(dirs) && dirs.every((d) => typeof d === 'string'))) throw new Error(`[stencilrs] foldRuntimeFlags.dirs must be an array of folders`);
+    return { enabled: true, dirs: dirs?.length ? [...dirs] : ['src'] };
+  }
+  return { enabled: !!option, dirs: ['src'] };
+};
+const parseLazyOption = (option) => {
+  if (!option) return false;
+  const o = option === true ? {} : option;
+  if (typeof o !== 'object') throw new Error(`[stencilrs] lazy must be a boolean or an object, got ${JSON.stringify(option)}`);
+  const { manifest = 'components.json', dir = 'components', preload = true, group = false, tags = {}, warm = {}, dev = false, ...rest } = o;
+  const unknown = Object.keys(rest);
+  if (unknown.length) throw new Error(`[stencilrs] lazy: unknown option ${unknown.map((k) => JSON.stringify(k)).join(', ')} (manifest, dir, preload, group, tags, warm, dev)`);
+  if (!warm || typeof warm !== 'object' || Array.isArray(warm) || Object.values(warm).some((l) => !Array.isArray(l) || l.some((t) => typeof t !== 'string'))) throw new Error(`[stencilrs] lazy.warm must be { tag: [tag, ...] }, got ${JSON.stringify(warm)}`);
+  if (typeof group !== 'boolean' && !(typeof group === 'number' && group >= 0)) throw new Error(`[stencilrs] lazy.group must be a boolean or a size in bytes, got ${JSON.stringify(group)}`);
+  return { manifest: manifest === false ? false : String(manifest), dir: String(dir).replace(/^\/+|\/+$/g, ''), preload: !!preload, group: group === true ? DEFAULT_GROUP_SIZE : group === false ? false : group, tags: { ...tags }, warm: Object.fromEntries(Object.entries(warm).map(([t, l]) => [t, [...l]])), ...(dev ? { dev: true } : {}) };
+};
+const TYPECHECK_BINS = ['tsgo', 'tsc', 'tsrs', 'tsc-rs'];
+const lazyTypecheck = (getRoot, option) => {
+  if (!option) return { enabled: false, stop() {} };
+  if (option !== true) {
+    if (typeof option !== 'object') throw new Error(`[stencilrs] typecheck must be a boolean or { tsconfig?, bin? }, got ${JSON.stringify(option)}`);
+    if (option.bin !== undefined && !TYPECHECK_BINS.includes(option.bin)) {
+      throw new Error(`[stencilrs] typecheck.bin must be 'tsgo', 'tsc', 'tsrs' or 'tsc-rs', got ${JSON.stringify(option.bin)}`);
+    }
+    if (option.tsconfig !== undefined && typeof option.tsconfig !== 'string') throw new Error('[stencilrs] typecheck.tsconfig must be a path string');
+  }
+  let mod = null;
+  let real = null;
+  let loading = null;
+  let cancelled = false;
+  const load = () =>
+    (loading ??= import('./vite-typecheck.js').then((m) => {
+      mod = m;
+      real = m.createTypecheck(getRoot, option);
+      return real;
+    }));
+  return {
+    enabled: true,
+    prepare: async () => (await load()).prepare(),
+    start: () => {
+      cancelled = false;
+      return load().then((c) => (cancelled ? null : c.start()));
+    },
+    wait: () => (real ? real.wait() : loading ? loading.then((c) => c.wait()) : Promise.resolve(null)),
+    stop: () => {
+      cancelled = true;
+      real?.stop();
+    },
+    formatFailure: (r) => mod.formatFailure(r),
+  };
+};
+
 const lazyProject = (options) => {
   const base = process.cwd();
   let real = null;
@@ -104,13 +179,14 @@ const lazyProject = (options) => {
       return real?.unsupported ?? null;
     },
     manifestJson: () => real.manifestJson(),
-    start: async () => (await load()).start(),
+    start: async (how) => (await load()).start(how),
+    canWait: async () => (await load()).canWait(),
     note: async (file, code) => (await load()).note(file, code),
     changed: async (file) => (await load()).changed(file),
   };
 };
 const slash = (p) => p.replaceAll('\\', '/');
-const OWN_RUNTIME_SET = new Set([RUNTIME_FILE, RUNTIME_HOT_FILE, SIGNALS_FILE, ...['runtime-hydrate.js', 'runtime-server.js', 'islands-client.js', 'lazy-client.js'].map((f) => fileURLToPath(new URL(`./${f}`, import.meta.url)))].map(slash));
+const OWN_RUNTIME_SET = new Set([RUNTIME_FILE, RUNTIME_HOT_FILE, HMR_CLIENT_FILE, HMR_LIVE_FILE, SIGNALS_FILE, ...['runtime-hydrate.js', 'runtime-server.js', 'islands-client.js', 'lazy-client.js', 'lazy-dev.js'].map((f) => fileURLToPath(new URL(`./${f}`, import.meta.url)))].map(slash));
 const RUNTIME_HYDRATE_FILE = slash(fileURLToPath(new URL('./runtime-hydrate.js', import.meta.url)));
 const OWN_RUNTIME_FILES = { has: (file) => OWN_RUNTIME_SET.has(slash(file)) };
 const SIGNALS_FILE_SLASH = slash(SIGNALS_FILE);
@@ -200,13 +276,17 @@ export function componentManifest(bundle, files, uses = null) {
   return JSON.stringify({ version: 1, ...(hydrate ? { hydrate } : {}), tags: sorted(tags), ...(uses ? { uses: sorted(uses) } : {}), imports: sorted(imports) }, null, 2) + '\n';
 }
 
-/** @stencil/unplugin's `resolveSpecifier`, which stencilrs' ancestor walk mirrors. */
-const resolveSpecifier = (specifier, importer) => {
+/**
+ * @stencil/unplugin's `resolveSpecifier`, which stencilrs' ancestor walk mirrors: the file, when it is one of `wanted`, else null.
+ * It is asked about every import of the build, and a few of them are base classes: only for those does it look at the disk.
+ */
+const resolveSpecifier = (specifier, importer, wanted) => {
   const base = resolve(dirname(importer), specifier);
   const candidates = [base, ...['.tsx', '.ts', '.js'].map((ext) => base + ext)];
   if (base.endsWith('.js')) candidates.push(base.slice(0, -3) + '.ts', base.slice(0, -3) + '.tsx');
-  const found = candidates.find((c) => existsSync(c) && statSync(c).isFile());
-  return found ? found.replaceAll('\\', '/') : null;
+  if (!candidates.some((c) => wanted.has(c.replaceAll('\\', '/')))) return null;
+  const found = candidates.find((c) => existsSync(c) && statSync(c).isFile())?.replaceAll('\\', '/');
+  return found && wanted.has(found) ? found : null;
 };
 
 /**
@@ -217,13 +297,15 @@ const resolveSpecifier = (specifier, importer) => {
 const depsFresh = (deps, stamps) =>
   deps.every(([path, was]) => {
     let now = stamps.get(path);
-    if (now === undefined) {
-      const st = statSync(path, { bigint: true, throwIfNoEntry: false });
-      now = st?.isFile() ? `${st.mtimeNs}:${st.size}` : null;
-      stamps.set(path, now);
-    }
+    if (now === undefined) stamps.set(path, (now = stampOf(path)));
     return now === was;
   });
+const stampOf = (path) => {
+  const st = statSync(path, { bigint: true, throwIfNoEntry: false });
+  return st?.isFile() ? `${st.mtimeNs}:${st.size}` : null;
+};
+/** What a transpile's result depends on besides its source: `result.deps`, and the ancestors' files, which `deps` does not list. */
+const depsOf = (result) => [...result.deps, ...result.baseClasses.map((b) => [b, stampOf(b)])];
 
 /** tsconfig `jsx`, or @stencil/unplugin's heuristic: classic `h` when the file imports it. */
 const jsxFor = (code, tsconfigJsx) => {
@@ -245,60 +327,15 @@ const readTsconfigOptions = (root) => {
   }
 };
 
-const readTsconfigJsx = (root) => {
-  const co = readTsconfigOptions(root);
-  return co.jsx ? { jsx: String(co.jsx).toLowerCase(), jsxImportSource: co.jsxImportSource } : null;
-};
-
-/**
- * Client side of `stencil:hmr-style`: swaps a component's stylesheet in place (the Stencil runtime's scope id is `sc-<tag>[-<mode>]`).
- * Shadow roots adopt one shared sheet per component (`replaceSync` reaches every instance and the runtime's own `styles` entry);
- * scoped and unconstructable styles are `style[sty-id]` elements in the document head or an enclosing shadow root. Returns false
- * when it finds nothing it can swap with confidence, and the caller re-imports the component.
- */
-const STYLE_SWAP = `function(d, reg) {
-  var ids = ['sc-' + d.tagName + (d.mode ? '-' + d.mode : '')];
-  var els = Array.from(document.querySelectorAll(d.tagName));
-  if (!els.length) return false;
-  var done = false, sheets = new Set(), nodes = new Set();
-  els.forEach(function(el) {
-    var sr = el.shadowRoot;
-    if (sr && sr.adoptedStyleSheets && sr.adoptedStyleSheets.length === 1) sheets.add(sr.adoptedStyleSheets[0]);
-    [sr, el.getRootNode()].forEach(function(root) {
-      if (!root || !root.querySelectorAll) return;
-      ids.forEach(function(id) { root.querySelectorAll('style[sty-id="' + id + '"]').forEach(function(n) { nodes.add(n); }); });
-    });
-  });
-  // The runtime's own entry, which a component added later is styled from (a sheet is the one adopted above, a string is replaced).
-  var cur = reg && reg.get && reg.get(ids[0]);
-  if (typeof cur === 'string') reg.set(ids[0], d.css);
-  else if (cur && cur.replaceSync) { cur.replaceSync(d.css); done = true; }
-  sheets.forEach(function(s) { s.replaceSync(d.css); done = true; });
-  nodes.forEach(function(n) { n.textContent = d.css; done = true; });
-  return done;
-}`;
-
-/** @stencil/unplugin's Vite HMR client snippet (transform.ts `buildHmrSnippet`). */
-const hmrSnippet = (tagName, className) => {
-  const tag = JSON.stringify(tagName);
-  return (
-    `\nimport * as __stencil_core__ from '${RUNTIME_ID}';` +
-    `\n${className}.__stencil_module__ = import.meta.url;` +
-    `\nif (import.meta.hot && !import.meta.url.includes('s-hmr=')) {` +
-    `\n  import.meta.hot.accept(() => {});` +
-    `\n  import.meta.hot.on('stencil:hmr', function({ tagName }) {` +
-    `\n    if (tagName === ${tag}) {` +
-    `\n      var v = Date.now().toString(36);` +
-    `\n      document.querySelectorAll(${tag}).forEach(function(el) { el['s-hmr'] && el['s-hmr'](v); });` +
-    `\n    }` +
-    `\n  });` +
-    `\n  import.meta.hot.on('stencil:hmr-style', function(d) {` +
-    `\n    if (d.tagName !== ${tag}) return;` +
-    `\n    if (!(${STYLE_SWAP})(d, __stencil_core__.styles)) { var v = Date.now().toString(36); document.querySelectorAll(${tag}).forEach(function(el) { el['s-hmr'] && el['s-hmr'](v); }); }` +
-    `\n  });` +
-    `\n}`
-  );
-};
+/** What a component module ends with in dev: it accepts itself, and hands its class to hmr-client.js, which applies it to the page. */
+const hmrSnippet = (tagName, className) =>
+  `\nimport * as __stencil_core__ from '${RUNTIME_ID}';` +
+  `\nimport { hot as __stencil_hot__ } from ${JSON.stringify(slash(HMR_CLIENT_FILE))};` +
+  `\n${className}.__stencil_module__ = import.meta.url;` +
+  `\nif (import.meta.hot) {` +
+  `\n  import.meta.hot.accept(() => {});` +
+  `\n  __stencil_hot__(__stencil_core__, ${JSON.stringify(tagName)}, ${className});` +
+  `\n}`;
 
 /** What @stencil/unplugin's `mode: 'spec-page'` passes to `transpileSync` (transformStencil). */
 const SPEC_PAGE_OPTIONS = {
@@ -309,7 +346,7 @@ const SPEC_PAGE_OPTIONS = {
 };
 
 /**
- * @param {import('@stencil/unplugin').StencilPluginOptions & { signals?: boolean, buildFlags?: Record<string, boolean>, fallback?: boolean, watchIgnore?: false | string[], deferWatch?: boolean | { idle?: number, cap?: number }, verbose?: boolean, css?: { targets?: string | string[] | Record<string, number> | false, minify?: boolean | 'whitespace' | 'stencil', transform?: (css: string, file: string) => string | undefined | Promise<string | undefined>, sass?: Record<string, unknown>, cache?: boolean | 'memory' }, dts?: boolean | { fileName?: string, standalone?: boolean }, typecheck?: boolean | { tsconfig?: string, bin?: 'tsgo' | 'tsc' | 'tsrs' | 'tsc-rs' }, resolveImports?: boolean, componentExport?: 'customelement' | 'ssr', hydrateClient?: boolean | { split?: boolean, manifest?: string | false, dir?: string, islands?: boolean }, foldRuntimeFlags?: boolean | { dirs?: string[] }, runtime?: 'stencil' | 'stencilrs', runtimeFeatures?: false | 'all' | 'auto' | 'client' | { server?: boolean, hydrate?: boolean, resume?: boolean, light?: boolean, signals?: boolean, vnode?: boolean, hot?: boolean }, stringRenderer?: boolean, intlCache?: boolean, lazyHydration?: boolean }} [options]
+ * @param {import('@stencil/unplugin').StencilPluginOptions & { signals?: boolean, buildFlags?: Record<string, boolean>, fallback?: boolean, watchIgnore?: false | string[], deferWatch?: boolean | { idle?: number, cap?: number }, verbose?: boolean, css?: { targets?: string | string[] | Record<string, number> | false, minify?: boolean | 'whitespace' | 'stencil', transform?: (css: string, file: string) => string | undefined | Promise<string | undefined>, sass?: Record<string, unknown>, cache?: boolean | 'memory' }, dts?: boolean | { fileName?: string, standalone?: boolean }, typecheck?: boolean | { tsconfig?: string, bin?: 'tsgo' | 'tsc' | 'tsrs' | 'tsc-rs' }, resolveImports?: boolean, componentExport?: 'customelement' | 'ssr', hydrateClient?: boolean | { split?: boolean, manifest?: string | false, dir?: string, islands?: boolean }, foldRuntimeFlags?: boolean | { dirs?: string[] }, runtime?: 'stencil' | 'stencilrs', runtimeFeatures?: false | 'all' | 'auto' | 'client' | { server?: boolean, hydrate?: boolean, resume?: boolean, light?: boolean, signals?: boolean, vnode?: boolean, hot?: boolean }, stringRenderer?: boolean | { ssrRender?: boolean }, intlCache?: boolean, lazyHydration?: boolean }} [options]
  *   dts (default false): emit `components.d.ts` with the build output. `true`, or `{ fileName }`,
  *   a path inside the output directory (default `components.d.ts`). `standalone: true` writes declarations that need nothing
  *   from `@stencil/core` (for a consumer that is not a Stencil app): elements extend `HTMLElement`, no `declare module "@stencil/core"`.
@@ -349,6 +386,8 @@ const SPEC_PAGE_OPTIONS = {
  *   `false` drops that part (one left out stays on); `light: false` with a component that is not shadow DOM fails the build.
  *   stringRenderer (default false, `runtime: 'stencilrs'`): an SSR build (`vite build --ssr`) also writes the variant of the server bundle for the DOM-free
  *   string renderer (runtime-string.js) to `<outDir>/string/`, for `createRenderer(load, { renderer: 'string' })` (docs/runtime.md, Server rendering).
+ *   Eligible components of that variant get a compiled `static __ssr` (used by the string renderer's `singlePass`, on by default); `stringRenderer: { ssrRender: false }`
+ *   or `STENCILRS_SSR_RENDER=0` leaves it out.
  *   resolveImports (default true): component metadata as a full `stencil build` computes it,
  *   following relative imports for prop types and defaults. false: exactly what Stencil's
  *   single-file transpileSync (and so @stencil/unplugin) produces.
@@ -361,8 +400,9 @@ export function stencilrs(options = {}) {
   }
   const ssr = componentExport === 'ssr';
   // `runtimeFeatures`: `{ mode: 'all' | 'auto' | 'explicit', features? }` (runtime-features.js). Active in a production browser build of the stencilrs runtime (`config`).
-  const featureOption = resolveRuntimeFeatures(runtimeFeaturesOption);
-  const featureScan = new FeatureScan();
+  const featureOption = parseRuntimeFeaturesOption(runtimeFeaturesOption);
+  let featuresMod = null;
+  let featureScan = null;
   let featuresOn = false;
   let featuresChosen = null; // a promise of this build's features, made when the runtime module is first transformed (`chooseFeatures`)
   let buildInput = null;
@@ -370,27 +410,29 @@ export function stencilrs(options = {}) {
   // without waiting for the runtime itself, whose transform is what asks: the constants must be literals before the bundler tree-shakes the runtime.
   const chooseFeatures = (ctx) => {
     featuresChosen ||= (async () => {
+      featuresMod ??= await import('./runtime-features.js');
+      featureScan ??= new featuresMod.FeatureScan();
       const { mode, features } = featureOption;
-      let chosen;
-      if (mode === 'all') chosen = allFeatures();
-      else if (mode === 'explicit') chosen = allFeatures(features);
+      let chosen, opts = null;
+      if (mode === 'all') chosen = featuresMod.allFeatures();
       else {
-        const seen = new Set(); // 'auto' and 'client'
-        const queue = [...[].concat(typeof buildInput === 'string' ? [buildInput] : Object.values(buildInput ?? {})), ...splitFiles.keys()];
-        while (queue.length) {
-          let id = queue.shift();
-          if (typeof id !== 'string') continue;
+        // 'auto', 'client', and 'explicit' (for fine-grained internal runtime opts)
+        const entries = [].concat(typeof buildInput === 'string' ? [buildInput] : Object.values(buildInput ?? {})).filter((id) => typeof id === 'string');
+        const seen = await featuresMod.walkModules(entries, splitFiles, async (from, seen) => {
+          let id = from;
           if (!isAbsolute(id) && !id.startsWith('\0')) id = (await ctx.resolve(id, undefined, { isEntry: true, skipSelf: false }))?.id;
-          if (!id || seen.has(id) || OWN_RUNTIME_FILES.has(id.split('?')[0])) continue;
+          if (!id || seen.has(id) || OWN_RUNTIME_FILES.has(id.split('?')[0])) return [];
           seen.add(id);
           const info = await ctx.load({ id, resolveDependencies: true });
-          queue.push(...info.importedIds, ...info.dynamicallyImportedIds);
-          for (const f of splitFiles.keys()) if (!seen.has(f)) queue.push(f); // `lazy`: components no module imports any more
-        }
-        chosen = autoRuntimeFeatures(featureScan.features(seen), { client: mode === 'client', signals });
+          return [...info.importedIds, ...info.dynamicallyImportedIds];
+        });
+        chosen = mode === 'explicit'
+          ? featuresMod.allFeatures(features)
+          : featuresMod.autoRuntimeFeatures(featureScan.features(seen), { client: mode === 'client', signals });
+        opts = featureScan.opts(seen, { vnode: chosen.vnode, light: chosen.light, signals: chosen.signals });
       }
       if (verbose) ctx.info?.(`[stencilrs] runtimeFeatures (${mode}): ${Object.entries(chosen).map(([k, v]) => `${k} ${v ? 'on' : 'off'}`).join(', ')}`);
-      return chosen;
+      return { chosen, opts };
     })();
     return featuresChosen;
   };
@@ -407,9 +449,14 @@ export function stencilrs(options = {}) {
   let stringVariant = false;
   let stringBuild = null;
   // `foldRuntimeFlags` (vite-fold.js): on by default for a production client build, `false` opts out, `{ dirs }` the folders (relative to the Vite root, default `src`).
-  const { enabled: foldRuntimeFlags, dirs: foldDirs } = foldRuntimeFlagsOption(foldOption);
-  let foldScanner = null; // made in `configResolved`, once the options of `transform` are known
-  const transpileOptionsOf = (code, file) => ({ file, resolveImports, componentExport, useDefineForClassFields, ...(specPage ? SPEC_PAGE_OPTIONS : {}), ...jsxFor(code, tsconfigJsx) });
+  const { enabled: foldRuntimeFlags, dirs: foldDirs } = parseFoldRuntimeFlagsOption(foldOption);
+  let foldMod = null;
+  let resolvedConfig = null;
+  let foldScanner = null; // made on the first folding `buildStart`, once the options of `transform` are known
+  const transpileOptionsOf = (code, file) => ({ file, resolveImports, componentExport, useDefineForClassFields, sourceMap: wantSourceMap, ...(specPage ? SPEC_PAGE_OPTIONS : {}), ...jsxFor(code, tsconfigJsx) });
+  // `runtime: 'stencilrs'`: what `transform` compiles a component of the browser with.
+  const fineOptionsOf = (code, file, pageServer = false) => ({ file, resolveImports, componentExport: 'stencilrs', useDefineForClassFields, pageServer, ...jsxFor(code, tsconfigJsx) });
+  const clientOptionsOf = (code, file) => (runtime === 'stencilrs' && !ssr && !specPage ? fineOptionsOf : transpileOptionsOf)(code, file);
   let foldScanned = new Set();
   let foldActive = false; // this build folds: components write no flags, the app-data module has them (all on when the scan cannot vouch for the set)
   let foldAllOn = null;
@@ -418,7 +465,8 @@ export function stencilrs(options = {}) {
   const hydrateClient = hydrateClientOptions(hydrateClientOption);
   if (hydrateClient && ssr) throw new Error(`[stencilrs] hydrateClient is the browser build: it cannot be combined with componentExport: 'ssr'`);
   // `lazy` (vite-lazy.js, lazy-client.js): a client build of the stencilrs runtime that loads each tag's module when the tag appears.
-  const lazy = lazyOptions(lazyOption);
+  const lazy = parseLazyOption(lazyOption);
+  let lazyMod = null;
   if (lazy && (runtime !== 'stencilrs' || ssr)) throw new Error(`[stencilrs] lazy needs runtime: 'stencilrs' and the browser build (not componentExport: 'ssr')`);
   if (lazy && hydrateClient) throw new Error(`[stencilrs] lazy and hydrateClient are two ways to split the client: use one (hydrateClient.split is the one for server-rendered html)`);
   const lazyActive = () => !!lazy && isBuild && !isDev && !specPage && !viteSsrBuild;
@@ -464,19 +512,39 @@ export function stencilrs(options = {}) {
   const dtsFileName = dts ? (typeof dts === 'object' && dts.fileName) || 'components.d.ts' : null;
   // Component source files seen by this build, for the declaration file.
   const dtsSources = new Map();
+  // What each was analysed to, kept while its source and the files the analysis read are unchanged: a watch rebuild analyses what an edit touched.
+  const dtsAnalyses = new Map();
+  /** `generateTypes`' modules: every component file of this build with its analysis, the ones not known yet analysed at once on every core. */
+  const analyzedModules = async (options) => {
+    const known = (file, source) => {
+      const a = dtsAnalyses.get(file);
+      return a?.source === source && depsFresh(a.deps, stamps);
+    };
+    const todo = [...dtsSources].filter(([file, source]) => !known(file, source));
+    if (verbose) logger?.info(`[stencilrs] ${dtsFileName}: analysed ${todo.length} of ${dtsSources.size} component file(s)`);
+    const results = await transpileMany(todo.map(([file, source]) => ({ source, options: { ...options, file } })));
+    todo.forEach(([file, source], i) => {
+      const r = results[i];
+      if (r.error) dtsAnalyses.delete(file); // `generateTypes` analyses it itself, and reports
+      else dtsAnalyses.set(file, { source, deps: depsOf(r), components: r.components, diagnostics: r.diagnostics });
+    });
+    return [...dtsSources].map(([file, source]) => ({ file, source, components: dtsAnalyses.get(file)?.components, diagnostics: dtsAnalyses.get(file)?.diagnostics }));
+  };
   const specPage = stencilOptions.mode === 'spec-page';
   // `docs`, `types`, `include` and `exclude` are done here (vite-project.js), without @stencil/unplugin. It is loaded up front,
   // and compiles every TypeScript file we don't (as it did before it was lazy), only when the project has something this
   // can't do (CSS-only components, a stencil.config that can't be loaded): `project.unsupported`, known once it has been scanned.
   let needsUnplugin = false;
-  const userFilter = stencilOptions.include || stencilOptions.exclude ? createFileFilter(stencilOptions.include ?? [/\.tsx?$/], stencilOptions.exclude ?? ['node_modules/**']) : null;
+  const hasUserFilter = !!(stencilOptions.include || stencilOptions.exclude);
+  let userFilter = null;
+  const ensureUserFilter = async () => (userFilter ??= (await import('./vite-filter.js')).createFileFilter(stencilOptions.include ?? [/\.tsx?$/], stencilOptions.exclude ?? ['node_modules/**']));
   // One line, once, when a file goes to Stencil because the order of a union in it depends on the whole program.
   let logger = null;
   let isServe = false;
   const unionHint = createUnionOrderHint(() => logger, { serve: () => isServe });
   // The project scan and the docs generators (vite-project.js, vite-docs.js: 64 KB) are imported by the first call that needs them, and only
   // by a build that has `docs`, `types`, `include` or `exclude`. The facade has the scan's own API (`unsupported` and `manifestJson` are read after `start`).
-  const project = stencilOptions.docs || stencilOptions.types || userFilter ? lazyProject({ stencil: stencilOptions, resolveImports, onUnported: unionHint.note }) : null;
+  const project = stencilOptions.docs || stencilOptions.types || hasUserFilter ? lazyProject({ stencil: stencilOptions, resolveImports, onUnported: unionHint.note, sassCss: (source, file) => loadCss.sassCss(source, file) }) : null;
   const DOCS_ID = '@stencil/unplugin/docs';
   const DOCS_MODULE = '\0stencil-docs:';
   const notifyDocsChanged = (server) => {
@@ -529,12 +597,43 @@ export function stencilrs(options = {}) {
   // reads the same tsconfig) would move them into the constructor ahead of it, and no prop would keep
   // its default.
   let useDefineForClassFields = true;
+  let wantSourceMap = true;
   const fileToTag = new Map();
   // A watch rebuild runs `transform` for every module again, changed or not (Rolldown and Rollup both do).
   // What a component compiled to is kept, keyed by module id, and reused while the module's exact source and
   // every file the compile read (`resolveImports`: imported modules, tsconfigs) are unchanged. Only clean results
   // are kept (no diagnostics, not the fallback), so a reused one has nothing to replay but the result.
   const memo = new Map();
+  // The same for `runtime: 'stencilrs'`: also what the compile told the rest of the build (`runtimeFeatures`, `lazy`), which a reused result tells again.
+  const fineMemo = new Map();
+  const reuseFine = (ctx, key, source, file) => {
+    const kept = fineMemo.get(key);
+    if (!kept || kept.source !== source || !depsFresh(kept.deps, buildStamps ? stamps : new Map())) return null;
+    if (featuresOn) featureScan?.reuse(file, kept.uses);
+    if (kept.tags) scannedTags.set(file, kept.tags);
+    if (!kept.tagName) return kept.result; // JSX outside components
+    counts.reused++;
+    handled.add(file);
+    for (const base of kept.baseClasses) {
+      baseClasses.add(base);
+      ctx.addWatchFile(base);
+    }
+    fileToTag.set(file, kept.tagName);
+    if (lazy && lazyMod) emitSplit(ctx, file, kept.tagName);
+    return kept.result;
+  };
+  // Dev: what each component module was compiled from, for an edit of a file it does not import at run time (`hotUpdate`): module id -> its source, options
+  // and output; the files its types were read from, and the ones its base classes are in -> the ids of the components.
+  const compiled = new Map();
+  const readBy = new Map();
+  const inheritedBy = new Map();
+  const noteCompiled = (id, source, options, result) => {
+    if (!isServe) return;
+    compiled.set(id, { source, options, code: result.code });
+    const link = (map, file) => map.get(file)?.add(id) ?? map.set(file, new Set([id]));
+    for (const [file, stamp] of result.deps ?? []) if (stamp && !file.endsWith('.json')) link(readBy, posix(file));
+    for (const file of result.baseClasses) link(inheritedBy, posix(file));
+  };
   // `fs.stat` results of the current build, for `depsFresh`.
   let stamps = new Map();
   const runtimeByDir = new Map();
@@ -544,12 +643,13 @@ export function stencilrs(options = {}) {
   // The project's stylesheets and whether each mentions a virtual global stylesheet import (see `scanStyleFiles`):
   // scanned on the first build that needs it, then kept up to date by `watchChange` / the dev server's watcher / `load`.
   let styleScan = null;
-  // The dev server's scan runs in the background (see `buildStart`): a promise until it is done. Stylesheets wait for it in `load`.
+  let styleScanHasVirtual = false;
+  // The dev server's scan runs in the background (see `buildStart`): a promise until it is done.
   let styleScanPending = null;
   // `typecheck`: a child-process `tsgo` / `tsc --noEmit` (vite-typecheck.js). A build starts it at `buildStart` and awaits it
   // before the bundle is written (after `components.d.ts` is written when `dts` is on); a dev server and a watch rebuild
   // run it in the background and log the verdict.
-  const checker = createTypecheck(() => root, typecheck);
+  const checker = lazyTypecheck(() => root, typecheck);
   let checkTimer = null;
   let deferCheck = false; // `dts` + a written build: the check starts in `writeBundle`
   let checkDev = false; // dev server or `vite build --watch`: report, never block
@@ -559,6 +659,7 @@ export function stencilrs(options = {}) {
   let watchedFromStart = new Set(); // the config file's dependencies and `publicDir`: watched at once, as Vite asks
   let envDir = '';
   let stopDeferring = () => {};
+  const afterFirstPage = []; // work of `buildStart` that no page waits for
   const posix = (p) => String(p).replaceAll('\\', '/');
   const deferred = (path) => {
     if (!deferring) return false;
@@ -571,7 +672,8 @@ export function stencilrs(options = {}) {
   /**
    * Ends the deferral once the page has loaded: no request in flight for `idle` ms (200), or `cap` ms (5000) after the server
    * starts when no request comes (a health check, a user who has not opened the page, middleware mode behind another server).
-   * Then the root is added to the watcher again, without the hiding. A file saved meanwhile is not reported until its next
+   * Then the root is added to the watcher again, without the hiding. Sass and the project scan (`afterFirstPage`) also wait for
+   * a page that is still loading at `cap`, for up to a minute: they would take the server's time from it. A file saved meanwhile is not reported until its next
    * save: the crawl has not seen it (`ignoreInitial`), and no event was due.
    */
   const deferWatchFor = (server) => {
@@ -579,10 +681,24 @@ export function stencilrs(options = {}) {
     const { idle = 200, cap = 5000 } = typeof deferWatch === 'object' ? deferWatch : {};
     let inflight = 0;
     let idleTimer;
+    let last = 0; // when a request last came or ended
+    let closed = false;
+    let pageLoaded = false;
     const end = () => {
       stopDeferring();
       deferring = false;
       server.watcher.add(server.config.root);
+      afterPage(Date.now() + 60_000);
+    };
+    const afterPage = (until) => {
+      if (closed) return;
+      const quiet = Date.now() - last;
+      if (quiet < idle && Date.now() < until) return void setTimeout(afterPage, idle - quiet, until).unref();
+      pageLoaded = true;
+      // The first edit of a stylesheet should not wait for Sass to load: 0.4 s, and nothing loaded it if the cache had every stylesheet.
+      const sheet = [...cssFileToIds.values()].map(([id]) => parseStencilCssId(id).file).find((f) => /\.s[ac]ss$/.test(f));
+      if (sheet && server.httpServer) void loadCss.warm(sheet);
+      for (const work of afterFirstPage.splice(0)) work().catch((e) => logger?.error(`[stencilrs] ${e.message}`));
     };
     const capTimer = setTimeout(end, cap);
     capTimer.unref();
@@ -592,10 +708,12 @@ export function stencilrs(options = {}) {
       stopDeferring = () => {};
     };
     server.middlewares.use((req, res, next) => {
-      if (!deferring) return next();
+      if (pageLoaded) return next();
+      last = Date.now();
       inflight++;
       clearTimeout(idleTimer);
       res.once('close', () => {
+        last = Date.now();
         if (--inflight > 0 || !deferring) return;
         idleTimer = setTimeout(end, idle);
         idleTimer.unref();
@@ -604,13 +722,13 @@ export function stencilrs(options = {}) {
     });
     // Middleware mode has no `httpServer` to close: the server's own `close` stops the timers.
     const close = server.close;
-    server.close = () => (stopDeferring(), close.call(server));
+    server.close = () => ((closed = true), stopDeferring(), close.call(server));
   };
 
   const reportCheck = (r) => {
     if (!r || r.killed) return;
     if (r.ok) logger?.info(`[stencilrs] typecheck passed (${r.name})`, { timestamp: true });
-    else logger?.error(formatFailure(r), { timestamp: true });
+    else logger?.error(checker.formatFailure(r), { timestamp: true });
   };
   const checkInBackground = () => {
     checker.start().then(reportCheck, (e) => logger?.error(e.message, { timestamp: true }));
@@ -618,7 +736,7 @@ export function stencilrs(options = {}) {
   /** Await the running check; a type error fails the build with the checker's output. */
   const awaitCheck = async (ctx) => {
     const r = await checker.wait();
-    if (r && !r.ok && !r.killed) ctx.error(formatFailure(r));
+    if (r && !r.ok && !r.killed) ctx.error(checker.formatFailure(r));
   };
   const stopCheck = () => {
     clearTimeout(checkTimer);
@@ -629,18 +747,22 @@ export function stencilrs(options = {}) {
   const noteStyle = (file, event) => {
     if (!styleScan) return false;
     const key = styleKey(file);
+    const prev = styleScan.get(key);
     if (event === 'delete') {
       styleScan.delete(key);
+      if (prev) styleScanHasVirtual = [...styleScan.values()].some(Boolean);
       return false;
     }
     const mentions = mentionsVirtualGlobalImport(file);
     styleScan.set(key, mentions);
+    if (mentions) styleScanHasVirtual = true;
+    else if (prev) styleScanHasVirtual = [...styleScan.values()].some(Boolean);
     return mentions;
   };
   // The project has Sass stylesheets: start loading the Sass package now, off the critical path (see `preloadSass`).
   const preloadSass = () => {
     if (!styleScan) return;
-    for (const key of styleScan.keys()) if (/\.s[ac]ss$/.test(key)) return void loadCss?.preloadSass();
+    for (const key of styleScan.keys()) if (/\.s[ac]ss$/.test(key)) return void loadCss?.preloadSass(isBuild);
   };
   // Files stencilrs compiled: @stencil/unplugin must not transform its output again.
   const handled = new Set();
@@ -650,52 +772,97 @@ export function stencilrs(options = {}) {
   // Component stylesheets served here.
   const serveCss = true;
   const loadCss = createCssPipeline(cssOptions);
-  // For HMR, as @stencil/unplugin's cssFileToTagNames / cssRealToVirtualIds.
-  const cssFileToTags = new Map();
+  // For HMR, as @stencil/unplugin's cssRealToVirtualIds.
   const cssFileToIds = new Map();
-  const trackCss = (file, tag, id) => {
-    if (!cssFileToTags.has(file)) cssFileToTags.set(file, new Set());
-    cssFileToTags.get(file).add(tag);
-    if (!cssFileToIds.has(file)) cssFileToIds.set(file, new Set());
-    cssFileToIds.get(file).add(id);
+  const cssWithDeps = new Set(); // ids of stylesheets that load others (Sass partials), for Vitest's cache
+  const trackCss = (file, id) => {
+    const key = posix(file);
+    if (!cssFileToIds.has(key)) cssFileToIds.set(key, new Set());
+    cssFileToIds.get(key).add(id);
   };
 
-  /** The `stencil:hmr-style` payloads (`{ tagName, mode, encapsulation, css }`) of a changed stylesheet; null when one cannot be had. */
-  const restyle = async (file) => {
-    const ids = cssFileToIds.get(file);
-    if (!ids?.size) return null;
-    const out = [];
-    try {
-      for (const id of ids) {
-        const { tag, encapsulation, mode } = parseStencilCssId(id);
-        const loaded = tag && (await loadCss(id, isDev));
-        const m = loaded && /^export default \(\) => ("(?:[^"\\]|\\.)*");?$/s.exec(loaded.code);
-        if (!m) return null;
-        out.push({ tagName: tag, mode, encapsulation, css: JSON.parse(m[1]) });
-      }
-    } catch {
-      return null; // a stylesheet that does not compile: the module load reports it
-    }
-    return out;
+  // Dev: which tags the open pages show (vite-hot.js, loaded with the first edit of a stylesheet).
+  let hot = null;
+  let hotServer = null; // `server.restart()` may keep the plugin
+
+  /**
+   * Compiles every stylesheet a changed file is in and sends each to the page as it is done (`stencil:hmr-style`: `{ tagName, mode, encapsulation, css }`),
+   * the ones of elements on screen first. Resolves to the ids that did not come out as plain text, for their components to load again.
+   */
+  const restyled = new Map(); // id -> the newest run that compiles it: of two quick saves the first stops
+  let restyleRun = 0;
+  const restyle = async (file, server) => {
+    const run = ++restyleRun;
+    const ids = [...cssFileToIds.get(file)];
+    for (const id of ids) restyled.set(id, run);
+    if (hotServer !== server) [hot, hotServer] = [null, server];
+    hot ??= import('./vite-hot.js').then((mod) => ({ ...mod, askLive: mod.createLive(server) }));
+    const { MANY, askLive, moveToFront, drain } = await hot;
+    const stopAsking = ids.length > MANY ? askLive((live) => moveToFront(ids, (id) => live.has(parseStencilCssId(id).tag))) : null;
+    const failed = [];
+    loadCss.newBuild(); // a partial they share is hashed once
+    await drain(ids, async (id) => {
+      if (restyled.get(id) !== run) return;
+      let css = null;
+      try {
+        const m = /^export default \(\) => ("(?:[^"\\]|\\.)*");?$/s.exec((await loadCss(id, isDev))?.code);
+        if (m) css = JSON.parse(m[1]);
+      } catch {} // a stylesheet that does not compile: the module load reports it
+      if (restyled.get(id) !== run) return;
+      restyled.delete(id);
+      const { tag: tagName, encapsulation, mode } = parseStencilCssId(id);
+      if (css === null) failed.push(id);
+      else server.ws.send({ type: 'custom', event: 'stencil:hmr-style', data: { tagName, mode, encapsulation, css } });
+    });
+    stopAsking?.();
+    if (restyleRun === run) loadCss.endBuild();
+    loadCss.flushSoon();
+    return failed;
   };
 
-  /** The HMR modules for a changed component or stylesheet; undefined when the file is neither. */
-  const hotUpdate = async ({ file, server }) => {
-    const tags = new Set(cssFileToTags.get(file));
-    const tagName = fileToTag.get(file.replaceAll('\\', '/'));
-    if (tagName) tags.add(tagName);
-    if (!tags.size) return undefined;
-    // A changed stylesheet: drop its modules, then reload the components that import it.
-    for (const id of cssFileToIds.get(file) ?? []) {
-      const mod = server.moduleGraph.getModuleById?.(id) ?? server.moduleGraph.idToModuleMap?.get(id);
-      if (mod) server.moduleGraph.invalidateModule(mod, new Set(), Date.now(), true);
+  /** The modules (Vite's nodes) of the components in `ids`, to be compiled again: what they were compiled from changed, not their own text. */
+  const recompile = (ids, server) => {
+    const mods = [];
+    for (const id of ids) {
+      const mod = server.moduleGraph.getModuleById(id);
+      if (!mod) continue;
+      server.moduleGraph.invalidateModule(mod, new Set(), Date.now(), true);
+      mods.push(mod);
     }
+    return mods;
+  };
+
+  /** Of the components whose compile read `file` (a type's declaration: no import in the output, so not in Vite's graph), those that compile to something else now. */
+  const changedByDependency = async (file) => {
+    const changed = await Promise.all(
+      [...(readBy.get(file) ?? [])].map(async (id) => {
+        const { source, options, code } = compiled.get(id);
+        return (await transpileAsync(source, options)).code === code ? null : id;
+      }),
+    );
+    return changed.filter(Boolean);
+  };
+
+  /** The HMR modules for a changed component, base class, type or stylesheet; undefined when the file is none of them. */
+  const hotUpdate = async ({ file, server, modules }) => {
+    const key = posix(file);
+    const tagName = fileToTag.get(key);
+    // The component's module accepts itself: Vite sends the update. The event is for whoever listens to unplugin's.
+    if (tagName) server.ws.send({ type: 'custom', event: 'stencil:hmr', data: { tagName } });
+    const inherited = new Set(inheritedBy.get(key));
+    if (inherited.size || readBy.has(key)) {
+      const base = inherited.size ? server.moduleGraph.getModuleById(BASE_PREFIX + key) : null; // a virtual module: Vite does not know its file
+      const dependents = recompile([...inherited, ...(await changedByDependency(key)).filter((id) => !inherited.has(id))], server);
+      return [...new Set([...modules, ...(base ? [base] : []), ...dependents])];
+    }
+    const ids = cssFileToIds.get(key);
+    if (!ids) return tagName ? modules : undefined;
+    // A changed stylesheet: drop its modules, for the next request of a component that imports it.
+    const sheetOf = (id) => server.moduleGraph.getModuleById(id);
+    for (const id of ids) if (sheetOf(id)) server.moduleGraph.invalidateModule(sheetOf(id), new Set(), Date.now(), true);
     // Only a stylesheet changed: send the new text, so the page swaps the style in place and keeps every instance's state.
-    // Anything that does not come out as plain text takes today's path (`stencil:hmr`: re-import the component).
-    const styles = tagName ? null : await restyle(file);
-    if (styles) for (const data of styles) server.ws.send({ type: 'custom', event: 'stencil:hmr-style', data });
-    else for (const tag of tags) server.ws.send({ type: 'custom', event: 'stencil:hmr', data: { tagName: tag } });
-    return [];
+    // One that does not come out as plain text (or does not compile) is loaded again by its component.
+    return (await restyle(key, server)).map(sheetOf).filter(Boolean);
   };
 
   /** @type {import('vite').Plugin} */
@@ -704,9 +871,22 @@ export function stencilrs(options = {}) {
     // Before @stencil/unplugin and before Vite's own TSX transform.
     enforce: 'pre',
 
-    // Vitest's fs module cache keys on source and config, not on this binary: add it.
+    // Vitest keeps what a module compiled to on disk, keyed on its source, the config files and the plugins' names (`fsModuleCache`, on by
+    // default since Vitest 5). What else our output depends on is added here: this package, the options (`COMPILER=x` read in a config
+    // changes no file), and, for a component, what it compiles to now, which follows the files it reads (a type, a constant).
     configureVitest({ defineCacheKeyGenerator }) {
-      defineCacheKeyGenerator?.(() => `stencilrs:${buildId}`);
+      const own = statSync(fileURLToPath(import.meta.url));
+      const given = JSON.stringify([options, tsconfigJsx, useDefineForClassFields], (_k, v) => (typeof v === 'function' || v instanceof RegExp ? String(v) : v));
+      const base = `stencilrs:${buildId}:${own.size}-${Math.round(own.mtimeMs)}:${given}:`;
+      defineCacheKeyGenerator?.(({ id, sourceCode }) => {
+        const file = slash(id.split('?')[0]);
+        // Built from other files as well: never cached. In watch mode Vitest forgets the key of the edited file only, not of what was
+        // made from it, and would serve the old output.
+        if (cssWithDeps.has(id) || id.startsWith(BASE_PREFIX)) return false;
+        if (id.startsWith('\0') || file.includes('/node_modules/') || !/\.tsx?$/.test(file) || !DECORATORS_RE.test(sourceCode)) return base;
+        const { code, diagnostics, baseClasses: ancestors = [] } = transpile(sourceCode, clientOptionsOf(sourceCode, file));
+        return ancestors.length ? false : `${base}${code}${JSON.stringify(diagnostics)}`;
+      });
     },
 
     config(userConfig, env) {
@@ -754,9 +934,10 @@ export function stencilrs(options = {}) {
     },
 
     configResolved(config) {
+      resolvedConfig = config;
       fallbackPlugin.remember('resolved', config);
       stringVariant = stringRenderer && isStringVariant(config);
-      stringBuild = stringRenderer && !stringVariant && config.command === 'build' && !!config.build.ssr ? config : null;
+      stringBuild = stringRenderer && !stringVariant && config.command === 'build' && !!config.build?.ssr ? config : null;
       cacheDir = config.cacheDir;
       devBase = (config.server?.origin ?? '') + (config.decodedBase ?? config.base ?? '');
       isDev = stencilOptions.dev ?? config.command === 'serve';
@@ -766,6 +947,7 @@ export function stencilrs(options = {}) {
       resolveAliases = (Array.isArray(config.resolve?.alias) ? config.resolve.alias : []).map((a) => a.find);
       viteSsrBuild = !!config.build?.ssr; // a Vite SSR bundle: the server runtime, whose flags are not these
       buildStamps = config.command === 'build';
+      wantSourceMap = config.command === 'serve' || !!config.build?.sourcemap;
       root = config.root;
       loadCss?.setRoot(root);
       watchedFromStart = new Set([...(config.configFileDependencies ?? []), config.publicDir || ''].filter(Boolean).map(posix));
@@ -773,13 +955,11 @@ export function stencilrs(options = {}) {
       project?.setRoot(root);
       isServe = config.command === 'serve';
       logger = config.logger;
-      deferCheck = !!dtsFileName && !specPage && !ssr && config.build.write !== false;
-      tsconfigJsx = readTsconfigJsx(root);
-      entryFiles = foldRuntimeFlags && isBuild ? entryFilesOf(config) : [];
+      deferCheck = !!dtsFileName && !specPage && !ssr && config.build?.write !== false;
+      const tsconfig = readTsconfigOptions(root);
+      tsconfigJsx = tsconfig.jsx ? { jsx: String(tsconfig.jsx).toLowerCase(), jsxImportSource: tsconfig.jsxImportSource } : null;
       // TypeScript's own default, at the ES2022 target Stencil v5 emits: on.
-      useDefineForClassFields = readTsconfigOptions(root).useDefineForClassFields !== false;
-      // The scan compiles a component with the very options `transform` uses, and shares the result with it (vite-fold.js `compile`).
-      foldScanner = foldRuntimeFlags && isBuild ? createFoldScanner({ resolveImports, compileOptions: (source, file) => transpileOptionsOf(source, file) }) : null;
+      useDefineForClassFields = tsconfig.useDefineForClassFields !== false;
     },
 
     configureServer(server) {
@@ -818,17 +998,31 @@ export function stencilrs(options = {}) {
       server.watcher.on('change', (file) => void (STYLE_FILE_RE.test(file) && noteStyle(file, 'update')));
       server.watcher.on('unlink', (file) => void (STYLE_FILE_RE.test(file) && noteStyle(file, 'delete')));
       // `pages` in dev: after Vite's own middleware (assets, modules, HMR), before its index.html fallback.
-      if (pages) return () => void server.middlewares.use(devPagesMiddleware(server, pages, server.config.root, RUNTIME_STRING_FILE));
+      if (pages) {
+        return import('./pages-dev.js').then(({ devPagesMiddleware }) => () => {
+          server.middlewares.use(devPagesMiddleware(server, pages, server.config.root, RUNTIME_STRING_FILE));
+        });
+      }
     },
 
     // A watch rebuild: a stylesheet that changed is looked at again; the rest of the project is not.
     watchChange(id, change) {
       if (STYLE_FILE_RE.test(id)) noteStyle(id, change?.event);
+      if (change?.event === 'delete') {
+        dtsSources.delete(id); // no longer declared
+        dtsAnalyses.delete(id);
+      }
     },
 
     async buildStart(options) {
       featuresChosen = null; // `runtimeFeatures` is decided again for every build, from the modules it transforms
       buildInput = options?.input;
+      if (hasUserFilter && !userFilter) await ensureUserFilter();
+      if (featuresOn && !featuresMod) {
+        featuresMod = await import('./runtime-features.js');
+        featureScan = new featuresMod.FeatureScan();
+      }
+      if (lazyActive() && !lazyMod) lazyMod = await import('./vite-lazy.js');
       splitFiles.clear(); // `emitFile` is per build: a watch rebuild emits every component's entry again
       scannedTags.clear();
       lazyManifest = null;
@@ -838,20 +1032,25 @@ export function stencilrs(options = {}) {
       foldPending = null;
       foldActive = false;
       if (foldRuntimeFlags && isBuild && !viteSsrBuild && !isDev && !ssr && !specPage && runtime === 'stencil') {
-        const appData = await bundledAppData(this, root);
+        foldMod ??= await import('./vite-fold.js');
+        const appData = await foldMod.bundledAppData(this, root);
         if (!appData) {
           if (verbose) logger?.info('[stencilrs] foldRuntimeFlags: the runtime is not part of this bundle, every runtime feature stays on');
         } else {
           // Every component of the project must be known before the runtime chunk is made, as `stencil build` reads them all. Not awaited here: Vite goes on
           // resolving, loading and compiling modules, the scan compiles the components beside it (a component is compiled once, for both), and what needs the
           // flags (the runtime's `app-data`, the runtime itself) waits for `foldPending`. A component's output does not depend on them.
+          if (!foldScanner) {
+            entryFiles = resolvedConfig ? foldMod.entryFilesOf(resolvedConfig) : [];
+            foldScanner = foldMod.createFoldScanner({ resolveImports, compileOptions: (source, file) => transpileOptionsOf(source, file) });
+          }
           foldScanner.newBuild();
           foldActive = true;
           const ctx = this;
           const overrides = runtimeFlags({ signals, buildFlags, hydrateClient: !!hydrateClient });
           foldPending = (async () => {
             try {
-              const folded = await foldFlagsForBuild(ctx, foldScanner, {
+              const folded = await foldMod.foldFlagsForBuild(ctx, foldScanner, {
                 appData,
                 // Only `hydrateClientSide: 'auto'` reads it. Loading stencil.config runs its imports (a Sass plugin pulls in sass-embedded:
                 // about 0.45 s on Windows), so a build that does not ask does not pay.
@@ -874,7 +1073,7 @@ export function stencilrs(options = {}) {
             } catch (e) {
               // A scan that fails is no reason to fail the build: nothing is folded.
               ctx.warn(`[stencilrs] foldRuntimeFlags: the scan failed (${e.message}); every runtime feature stays on`);
-              foldAllOn = { ...defaultBuildFlags(appData.id.split('?')[0]), vdomSignals: true, ...overrides };
+              foldAllOn = { ...foldMod.defaultBuildFlags(appData.id.split('?')[0]), vdomSignals: true, ...overrides };
               if (foldAllOn.hydrateClientSide === 'auto') delete foldAllOn.hydrateClientSide;
             }
           })();
@@ -894,7 +1093,9 @@ export function stencilrs(options = {}) {
         }
       }
       if (project) {
-        await project.start();
+        // Reading every component of the project takes seconds in a large one: a dev server answers the first page before it does.
+        if (deferring && (await project.canWait())) afterFirstPage.push(() => project.start({ beside: true }));
+        else await project.start();
         if (project.unsupported) {
           needsUnplugin = true;
           logger?.warn(`[stencilrs] docs / types / include / exclude are left to @stencil/unplugin: ${project.unsupported}`);
@@ -907,43 +1108,58 @@ export function stencilrs(options = {}) {
       if (fallbackPlugin.loaded) return void (await fallbackPlugin.call('buildStart', this, {}));
       // Stylesheets that import the virtual global stylesheets need them written before the build.
       if (!needsUnplugin && !styleScan && !styleScanPending && isServe) {
-        // Dev: the first response does not wait for every stylesheet to be read. A stylesheet that is requested before the scan
-        // is done waits for it (`load`), so a virtual global stylesheet import is still generated before it is needed.
+        // Dev: the first response does not wait for every stylesheet to be read. Stylesheets loaded meanwhile check
+        // `mentionsVirtualGlobalImport` on themselves lazily instead of blocking on this full scan.
         styleScanPending = scanStyleFilesAsync(root).then((found) => {
           for (const [k, v] of styleScan ?? []) found.set(k, v); // what the watcher reported meanwhile is newer
           styleScan = found;
+          styleScanHasVirtual = [...found.values()].some(Boolean);
           styleScanPending = null;
           preloadSass();
         });
         styleScanPending.catch(() => {});
         return;
       }
-      if (!needsUnplugin) styleScan ??= scanStyleFiles(root);
+      if (!needsUnplugin && !styleScan) {
+        styleScan = scanStyleFiles(root);
+        styleScanHasVirtual = [...styleScan.values()].some(Boolean);
+      }
       preloadSass();
-      if (needsUnplugin || [...styleScan.values()].some(Boolean)) await fallbackPlugin.ensure(this);
+      if (needsUnplugin || styleScanHasVirtual) await fallbackPlugin.ensure(this);
     },
 
-    async transform(code, id, transformOpts) {
+    transform(code, id, transformOpts) {
       if (isServe && code.includes(`"${DIR_PREFIX}`)) {
         return { code: code.replace(/"stencilrs-dir:([^"]+)"/g, (_, rel) => JSON.stringify(devUrlOfDir(rel))), map: null };
       }
       const file = id.split('?')[0].replaceAll('\\', '/');
       // `runtimeFeatures`: what each module of the build asks of the runtime (a compiled one is recorded again, from its metadata, below).
-      if (featuresOn && !transformOpts?.ssr && !id.startsWith(BASE_PREFIX) && !OWN_RUNTIME_FILES.has(file) && /\.[cm]?[jt]sx?$/.test(file)) featureScan.other(file, code);
+      if (featuresOn && !transformOpts?.ssr && !id.startsWith(BASE_PREFIX) && !OWN_RUNTIME_FILES.has(file) && /\.[cm]?[jt]sx?$/.test(file)) featureScan?.other(file, code);
       // `runtimeFeatures`: the runtime's own module gets its `__RS_FEAT_*__` constants as literals, before the bundler tree-shakes it.
-      if (featuresOn && !transformOpts?.ssr && code.includes('__RS_FEAT_') && /\.[cm]?js$/.test(file)) {
-        return { code: applyRuntimeFeatures(code, await chooseFeatures(this), { lazyHydration }), map: null };
+      if (featuresOn && !transformOpts?.ssr && (code.includes('__RS_FEAT_') || code.includes('__RS_OPT_')) && /\.[cm]?js$/.test(file)) {
+        return chooseFeatures(this).then(({ chosen, opts }) => ({ code: featuresMod.applyRuntimeFeatures(code, chosen, { lazyHydration, opts }), map: null }));
       }
       // `foldRuntimeFlags`: the runtime's reads of `BUILD.x` become the literals, which the bundler cannot do through the object itself.
-      if (foldPending && !(ssr || transformOpts?.ssr) && STENCIL_DIST_RE.test(file) && code.includes(APP_DATA_ID)) await foldPending;
-      if (foldedFlags && !(ssr || transformOpts?.ssr) && STENCIL_DIST_RE.test(file) && code.includes(APP_DATA_ID)) {
-        code = foldBuildReads(applyClientRuntimePatches(code, file), foldedFlags);
-        if (code.includes(STENCIL_BASE_URL)) code = code.replaceAll(STENCIL_BASE_URL, `new URL(".", '' + import.meta.url)`);
-        return { code, map: null };
-      }
-      // Vite's `vite:asset-import-meta-url` would run `stripLiteral` over the whole 230 kB client runtime (about 250 ms of a cold
-      // build) for its one `new URL(".", import.meta.url)`, to emit exactly this (the directory is no file, so the URL is kept).
-      if (!ssr && !transformOpts?.ssr && STENCIL_DIST_RE.test(file)) {
+      if (!(ssr || transformOpts?.ssr) && STENCIL_DIST_RE.test(file)) {
+        if (foldPending && code.includes(APP_DATA_ID)) {
+          return foldPending.then(() => {
+            if (foldedFlags) {
+              let out = foldMod.foldBuildReads(applyClientRuntimePatches(code, file), foldedFlags);
+              if (out.includes(STENCIL_BASE_URL)) out = out.replaceAll(STENCIL_BASE_URL, `new URL(".", '' + import.meta.url)`);
+              return { code: out, map: null };
+            }
+            let out = applyClientRuntimePatches(code, file);
+            if (out.includes(STENCIL_BASE_URL)) out = out.replaceAll(STENCIL_BASE_URL, `new URL(".", '' + import.meta.url)`);
+            return out === code ? null : { code: out, map: null };
+          });
+        }
+        if (foldedFlags && code.includes(APP_DATA_ID)) {
+          code = foldMod.foldBuildReads(applyClientRuntimePatches(code, file), foldedFlags);
+          if (code.includes(STENCIL_BASE_URL)) code = code.replaceAll(STENCIL_BASE_URL, `new URL(".", '' + import.meta.url)`);
+          return { code, map: null };
+        }
+        // Vite's `vite:asset-import-meta-url` would run `stripLiteral` over the whole 230 kB client runtime (about 250 ms of a cold
+        // build) for its one `new URL(".", import.meta.url)`, to emit exactly this (the directory is no file, so the URL is kept).
         // Stencil's client runtime: the hydration order patch (client-patches.js), and the base URL below.
         let out = applyClientRuntimePatches(code, file);
         if (out.includes(STENCIL_BASE_URL)) out = out.replaceAll(STENCIL_BASE_URL, `new URL(".", '' + import.meta.url)`);
@@ -951,144 +1167,185 @@ export function stencilrs(options = {}) {
       }
       if (!/\.tsx?$/.test(file) || file.endsWith('.d.ts')) return null;
       if (file.includes('/node_modules/')) return null;
-      // @stencil/unplugin's `transformInclude`.
-      if (userFilter && !userFilter(file)) return null;
-      // Left to Stencil's compiler (through @stencil/unplugin, loaded now if it was not):
-      // it gets the file as it came in, and folds the build flags itself.
-      const original = code;
-      if (dtsFileName && !transformOpts?.ssr && !id.startsWith(BASE_PREFIX) && REAL_DECORATOR_RE.test(code)) dtsSources.set(file, code);
-      const fallBack = async () => {
-        await fallbackPlugin.ensure(this);
-        return fallbackPlugin.call('transform', this, original, id, transformOpts);
+      const runTransform = () => {
+        // @stencil/unplugin's `transformInclude`.
+        if (userFilter && !userFilter(file)) return null;
+        // A folding build's components write no flags; the string variant (`stringRenderer`) of an SSR build compiles them another way.
+        const memoKey = `${id}\0${transformOpts?.ssr ? 1 : 0}\0${foldActive ? 1 : 0}\0${stringVariant ? 1 : 0}`;
+        // Left to Stencil's compiler (through @stencil/unplugin, loaded now if it was not):
+        // it gets the file as it came in, and folds the build flags itself.
+        const original = code;
+        if (dtsFileName && !transformOpts?.ssr && !id.startsWith(BASE_PREFIX) && REAL_DECORATOR_RE.test(code)) dtsSources.set(file, code);
+        const fallBack = async () => {
+          await fallbackPlugin.ensure(this);
+          return fallbackPlugin.call('transform', this, original, id, transformOpts);
+        };
+        // `runtime: 'stencilrs'`: JSX outside components (functional components, helpers) is
+        // compiled to templates too.
+        if (runtime === 'stencilrs' && !ssr && !specPage && file.endsWith('.tsx') && !DECORATORS_RE.test(code) && !id.startsWith(BASE_PREFIX) && /<[A-Za-z>]/.test(code)) {
+          const kept = reuseFine(this, memoKey, code, file);
+          if (kept) return kept;
+          return (async () => {
+            const fine = await transpileAsync(code, { file, resolveImports: false, componentExport: 'stencilrs', useDefineForClassFields, pageServer: !!transformOpts?.ssr, ...jsxFor(code, tsconfigJsx) });
+            const errors = fine.diagnostics.filter((d) => d.level === 'error' && !d.message.startsWith('stencilrs:'));
+            if (errors.length) this.error(`[stencilrs] ${file}:\n${errors.map((d) => d.message).join('\n')}`);
+            const uses = featuresOn ? featureScan?.compiled(file, { components: [], code: fine.code, source: code }) : null;
+            const tags = lazy && lazyMod ? lazyMod.scanTags(fine.code) : null;
+            if (tags) scannedTags.set(file, tags);
+            const result = { code: fine.code, map: null };
+            fineMemo.set(memoKey, { source: code, deps: [], uses, tags, result });
+            return result;
+          })();
+        }
+        if (!DECORATORS_RE.test(code)) {
+          if (needsUnplugin) return fallbackPlugin.call('transform', this, code, id, transformOpts);
+          // As @stencil/unplugin does in a production build: fold the flags in every TypeScript file.
+          if (!foldFlags || transformOpts?.ssr || !mentionsBuildImport(code) || handled.has(file) || id.startsWith(BASE_PREFIX)) return null;
+          const folded = foldBuildFlags(code, file, { isBrowser: true, isServer: false });
+          return folded === null ? null : { code: folded, map: null };
+        }
+
+        const hasProjectNote = project && !needsUnplugin && !transformOpts?.ssr && !id.startsWith(BASE_PREFIX);
+        if (!hasProjectNote) {
+          const kept = memo.get(memoKey);
+          if (kept && kept.source === original && depsFresh(kept.deps, buildStamps ? stamps : new Map())) {
+            counts.reused++;
+            handled.add(file);
+            for (const base of kept.baseClasses) {
+              baseClasses.add(base);
+              this.addWatchFile(base);
+            }
+            fileToTag.set(file, kept.tagName);
+            emitSplit(this, file, kept.tagName);
+            return kept.result;
+          }
+        }
+
+        return (async () => {
+          // A component the project scan did not see (outside the working directory) is added to the docs.
+          if (hasProjectNote) await project.note(file, original);
+
+          // As @stencil/unplugin does for production client builds: fold `Build.isBrowser` /
+          // `Build.isServer` so server-only code is tree-shaken.
+          let src = code;
+          if (ssr) {
+            if (mentionsBuildImport(src)) src = foldBuildFlags(src, file, { isBrowser: false, isServer: true }) ?? src;
+          } else if (!isDev && !specPage && !transformOpts?.ssr && mentionsBuildImport(src)) {
+            src = foldBuildFlags(src, file, { isBrowser: true, isServer: false }) ?? src;
+          }
+
+          if (hasProjectNote) {
+            const kept = memo.get(memoKey);
+            if (kept && kept.source === original && depsFresh(kept.deps, buildStamps ? stamps : new Map())) {
+              counts.reused++;
+              handled.add(file);
+              for (const base of kept.baseClasses) {
+                baseClasses.add(base);
+                this.addWatchFile(base);
+              }
+              fileToTag.set(file, kept.tagName);
+              emitSplit(this, file, kept.tagName);
+              return kept.result;
+            }
+          }
+
+          // Experimental: `runtime: 'stencilrs'` compiles client components for the stencilrs runtime
+          // (compiled templates, no virtual DOM). No fallback: Stencil's compiler targets its own runtime.
+          if (runtime === 'stencilrs' && !ssr && !specPage) {
+            const kept = reuseFine(this, memoKey, original, file);
+            if (kept) return kept;
+            const options = fineOptionsOf(src, file, !!transformOpts?.ssr);
+            const fine = await transpileAsync(src, options);
+            const errors = fine.diagnostics.filter((d) => d.level === 'error' && !d.message.startsWith('stencilrs:'));
+            if (errors.length) this.error(`[stencilrs] ${file}:\n${errors.map((d) => d.message).join('\n')}`);
+            if (featuresOn) {
+              const refused = featuresMod.lightOffError(file, fine.components, featureOption.features);
+              if (refused) this.error(`[stencilrs] ${refused}`);
+            }
+            const uses = featuresOn ? featureScan?.compiled(file, { components: fine.components, code: fine.code, source: original, baseClasses: fine.baseClasses }) : null;
+            if (!fine.components.length) return null;
+            for (const base of fine.baseClasses) {
+              baseClasses.add(base);
+              this.addWatchFile(base);
+            }
+            counts.stencilrs++;
+            handled.add(file);
+            noteCompiled(id, src, options, fine);
+            fileToTag.set(file, fine.components[0].tagName);
+            const tags = lazy && lazyMod ? lazyMod.scanTags(fine.code) : null;
+            if (tags) {
+              scannedTags.set(file, tags);
+              emitSplit(this, file, fine.components[0].tagName);
+            }
+            // Hot reload: the module accepts itself; `define` moves the new class onto the registered one.
+            // Dev only: the runtime's hot-reload half, which also turns on its hydration warnings.
+            const result = { code: isDev && !transformOpts?.ssr ? `import { moduleOf as __rs_moduleOf } from ${JSON.stringify(slash(RUNTIME_HOT_FILE))};\n${fine.code}\nif (import.meta.hot) import.meta.hot.accept(), __rs_moduleOf.set(${JSON.stringify(fine.components[0].tagName)}, import.meta.url);\n` : fine.code, map: null };
+            if (fine.deps) fineMemo.set(memoKey, { source: original, deps: depsOf(fine), baseClasses: fine.baseClasses, tagName: fine.components[0].tagName, uses, tags, result });
+            return result;
+          }
+          const result = await (foldActive ? foldScanner.compile(file, src, 'build') : transpileAsync(src, transpileOptionsOf(src, file)));
+
+          const unported = result.diagnostics.filter((d) => d.message.startsWith('stencilrs:'));
+          if (unported.length) {
+            const why = [...new Set(unported.map((d) => d.message.replace(/^stencilrs: /, '')))].join(' ');
+            // Stencil's compiler through @stencil/unplugin would produce the client shape, not ssr's.
+            if (!fallback || ssr) this.error(`[stencilrs] ${file}: ${why}`);
+            counts.stencil++;
+            unionHint.note(file, unported);
+            if (verbose) this.info?.(`[stencilrs] ${file}: using Stencil's compiler (${why})`);
+            return fallBack();
+          }
+          const errors = result.diagnostics.filter((d) => d.level === 'error');
+          if (errors.length) this.error(`[stencilrs] transpile error in ${file}:\n${errors.map((d) => d.message).join('\n')}`);
+          for (const d of result.diagnostics) this.warn(`[stencilrs] ${file}: ${d.message}`);
+
+          // Base classes and mixins without @Component: Stencil's compiler handles those.
+          if (!result.components.length) return REAL_DECORATOR_RE.test(original) ? fallBack() : null;
+          counts.stencilrs++;
+          handled.add(file);
+          for (const base of result.baseClasses) {
+            baseClasses.add(base);
+            this.addWatchFile(base); // the component's inherited members come from it
+          }
+
+          const { tagName, componentClassName } = result.components[0];
+          fileToTag.set(file, tagName);
+          noteCompiled(id, src, transpileOptionsOf(src, file), result);
+          emitSplit(this, file, tagName);
+
+          const overrides = runtimeFlags({ signals: SIGNALS_IMPORT_RE.test(src), buildFlags, hydrateClient: !!hydrateClient, dev: isDev && !ssr && !specPage });
+          const mutations = foldActive ? '' : Object.entries(overrides)
+            .filter(([k, v]) => !(k === 'hydrateClientSide' && v === 'auto')) // 'auto' is foldRuntimeFlags' (vite-fold.js); unfolded, the default (on) stays
+            .map(([k, v]) => `__stencilBUILD.${k}=${v};`)
+            .join('');
+          let out = mutations ? `import{BUILD as __stencilBUILD}from"${APP_DATA_ID}";\n${mutations}\n${result.code}` : result.code;
+          // Positions in the map are relative to the transpiled code: shift past the two lines put
+          // in front. Lines appended below need nothing. (Like @stencil/unplugin, a map of a
+          // flag-folded file points into the folded text, which differs only within those lines.)
+          const map = result.map ? JSON.parse(result.map) : null;
+          if (map && mutations) map.mappings = `;;${map.mappings}`;
+          if (specPage) return { code: out, map }; // lazy output keeps the class exported; no HMR
+          // customelement output drops the class's `export`; consumers import it by name. ssr keeps it.
+          if (!ssr && !new RegExp(`^export\\s+(const|\\{[^}]*\\b${componentClassName}\\b)`, 'm').test(out)) {
+            out += `\nexport { ${componentClassName} };`;
+          }
+          // `signals: true`: load signals.js once in the app even if no file imports it, so it hands the runtime its binder.
+          if (signals && !ssr) out += `\nimport ${JSON.stringify(SIGNALS_FILE_SLASH)};`;
+          if (isDev && !ssr) out += hmrSnippet(tagName, componentClassName);
+          const value = { code: out, map };
+          if (result.diagnostics.length || !result.deps) memo.delete(memoKey);
+          else memo.set(memoKey, { source: original, deps: depsOf(result), baseClasses: result.baseClasses, tagName, result: value });
+          return value;
+        })();
       };
-      // `runtime: 'stencilrs'`: JSX outside components (functional components, helpers) is
-      // compiled to templates too.
-      if (runtime === 'stencilrs' && !ssr && !specPage && file.endsWith('.tsx') && !DECORATORS_RE.test(code) && !id.startsWith(BASE_PREFIX) && /<[A-Za-z>]/.test(code)) {
-        const fine = await transpileAsync(code, { file, resolveImports: false, componentExport: 'stencilrs', useDefineForClassFields, pageServer: !!transformOpts?.ssr, ...jsxFor(code, tsconfigJsx) });
-        const errors = fine.diagnostics.filter((d) => d.level === 'error' && !d.message.startsWith('stencilrs:'));
-        if (errors.length) this.error(`[stencilrs] ${file}:\n${errors.map((d) => d.message).join('\n')}`);
-        if (featuresOn) featureScan.compiled(file, { components: [], code: fine.code, source: code });
-        if (lazy) scannedTags.set(file, scanTags(fine.code));
-        return { code: fine.code, map: null };
-      }
-      if (!DECORATORS_RE.test(code)) {
-        if (needsUnplugin) return fallbackPlugin.call('transform', this, code, id, transformOpts);
-        // As @stencil/unplugin does in a production build: fold the flags in every TypeScript file.
-        if (!foldFlags || transformOpts?.ssr || !mentionsBuildImport(code) || handled.has(file) || id.startsWith(BASE_PREFIX)) return null;
-        const folded = foldBuildFlags(code, file, { isBrowser: true, isServer: false });
-        return folded === null ? null : { code: folded, map: null };
-      }
-
-      // A component the project scan did not see (outside the working directory) is added to the docs.
-      if (project && !needsUnplugin && !transformOpts?.ssr && !id.startsWith(BASE_PREFIX)) await project.note(file, original);
-
-      // As @stencil/unplugin does for production client builds: fold `Build.isBrowser` /
-      // `Build.isServer` so server-only code is tree-shaken.
-      if (ssr) {
-        if (mentionsBuildImport(code)) code = foldBuildFlags(code, file, { isBrowser: false, isServer: true }) ?? code;
-      } else if (!isDev && !specPage && !transformOpts?.ssr && mentionsBuildImport(code)) {
-        code = foldBuildFlags(code, file, { isBrowser: true, isServer: false }) ?? code;
-      }
-
-      const memoKey = `${id}\0${transformOpts?.ssr ? 1 : 0}\0${foldActive ? 1 : 0}`; // a folding build's components write no flags
-      const kept = memo.get(memoKey);
-      if (kept && kept.source === original && depsFresh(kept.deps, buildStamps ? stamps : new Map())) {
-        counts.reused++;
-        handled.add(file);
-        for (const base of kept.baseClasses) {
-          baseClasses.add(base);
-          this.addWatchFile(base);
-        }
-        fileToTag.set(file, kept.tagName);
-        emitSplit(this, file, kept.tagName);
-        return kept.result;
-      }
-
-      // Experimental: `runtime: 'stencilrs'` compiles client components for the stencilrs runtime
-      // (compiled templates, no virtual DOM). No fallback: Stencil's compiler targets its own runtime.
-      if (runtime === 'stencilrs' && !ssr && !specPage) {
-        const fine = await transpileAsync(code, { file, resolveImports, componentExport: 'stencilrs', useDefineForClassFields, pageServer: !!transformOpts?.ssr, ...jsxFor(code, tsconfigJsx) });
-        const errors = fine.diagnostics.filter((d) => d.level === 'error' && !d.message.startsWith('stencilrs:'));
-        if (errors.length) this.error(`[stencilrs] ${file}:\n${errors.map((d) => d.message).join('\n')}`);
-        if (featuresOn) {
-          const refused = lightOffError(file, fine.components, featureOption.features);
-          if (refused) this.error(`[stencilrs] ${refused}`);
-          featureScan.compiled(file, { components: fine.components, code: fine.code, source: original });
-        }
-        if (!fine.components.length) return null;
-        for (const base of fine.baseClasses) {
-          baseClasses.add(base);
-          this.addWatchFile(base);
-        }
-        counts.stencilrs++;
-        handled.add(file);
-        fileToTag.set(file, fine.components[0].tagName);
-        if (lazy) {
-          scannedTags.set(file, scanTags(fine.code));
-          emitSplit(this, file, fine.components[0].tagName);
-        }
-        // Hot reload: the module accepts itself; `define` moves the new class onto the registered one.
-        // Dev only: the runtime's hot-reload half, which also turns on its hydration warnings.
-        return { code: isDev && !transformOpts?.ssr ? `import ${JSON.stringify(slash(RUNTIME_HOT_FILE))};\n${fine.code}\nif (import.meta.hot) import.meta.hot.accept();\n` : fine.code, map: null };
-      }
-      const result = await (foldActive ? foldScanner.compile(file, code, 'build') : transpileAsync(code, transpileOptionsOf(code, file)));
-
-      const unported = result.diagnostics.filter((d) => d.message.startsWith('stencilrs:'));
-      if (unported.length) {
-        const why = [...new Set(unported.map((d) => d.message.replace(/^stencilrs: /, '')))].join(' ');
-        // Stencil's compiler through @stencil/unplugin would produce the client shape, not ssr's.
-        if (!fallback || ssr) this.error(`[stencilrs] ${file}: ${why}`);
-        counts.stencil++;
-        unionHint.note(file, unported);
-        if (verbose) this.info?.(`[stencilrs] ${file}: using Stencil's compiler (${why})`);
-        return fallBack();
-      }
-      const errors = result.diagnostics.filter((d) => d.level === 'error');
-      if (errors.length) this.error(`[stencilrs] transpile error in ${file}:\n${errors.map((d) => d.message).join('\n')}`);
-      for (const d of result.diagnostics) this.warn(`[stencilrs] ${file}: ${d.message}`);
-
-      // Base classes and mixins without @Component: Stencil's compiler handles those.
-      if (!result.components.length) return REAL_DECORATOR_RE.test(original) ? fallBack() : null;
-      counts.stencilrs++;
-      handled.add(file);
-      for (const base of result.baseClasses) {
-        baseClasses.add(base);
-        this.addWatchFile(base); // the component's inherited members come from it
-      }
-
-      const { tagName, componentClassName } = result.components[0];
-      fileToTag.set(file, tagName);
-      emitSplit(this, file, tagName);
-
-      const overrides = runtimeFlags({ signals: SIGNALS_IMPORT_RE.test(code), buildFlags, hydrateClient: !!hydrateClient, dev: isDev && !ssr && !specPage });
-      const mutations = foldActive ? '' : Object.entries(overrides)
-        .filter(([k, v]) => !(k === 'hydrateClientSide' && v === 'auto')) // 'auto' is foldRuntimeFlags' (vite-fold.js); unfolded, the default (on) stays
-        .map(([k, v]) => `__stencilBUILD.${k}=${v};`)
-        .join('');
-      let out = mutations ? `import{BUILD as __stencilBUILD}from"${APP_DATA_ID}";\n${mutations}\n${result.code}` : result.code;
-      // Positions in the map are relative to the transpiled code: shift past the two lines put
-      // in front. Lines appended below need nothing. (Like @stencil/unplugin, a map of a
-      // flag-folded file points into the folded text, which differs only within those lines.)
-      const map = result.map ? JSON.parse(result.map) : null;
-      if (map && mutations) map.mappings = `;;${map.mappings}`;
-      if (specPage) return { code: out, map }; // lazy output keeps the class exported; no HMR
-      // customelement output drops the class's `export`; consumers import it by name. ssr keeps it.
-      if (!ssr && !new RegExp(`^export\\s+(const|\\{[^}]*\\b${componentClassName}\\b)`, 'm').test(out)) {
-        out += `\nexport { ${componentClassName} };`;
-      }
-      // `signals: true`: load signals.js once in the app even if no file imports it, so it hands the runtime its binder.
-      if (signals && !ssr) out += `\nimport ${JSON.stringify(SIGNALS_FILE_SLASH)};`;
-      if (isDev && !ssr) out += hmrSnippet(tagName, componentClassName);
-      const value = { code: out, map };
-      if (result.diagnostics.length || !result.deps) memo.delete(memoKey);
-      else memo.set(memoKey, { source: original, deps: result.deps, baseClasses: result.baseClasses, tagName, result: value });
-      return value;
+      if (hasUserFilter && !userFilter) return ensureUserFilter().then(runTransform);
+      return runTransform();
     },
 
     // An import of a file an ancestor lives in gets its base-class compilation instead
     // (@stencil/unplugin's `\0stencil-base:` modules). Components are compiled before their
     // imports resolve, so the set is filled in time.
-    async resolveId(id, importer, options) {
+    resolveId(id, importer, options) {
       if (stringVariant) {
         const res = resolveStringRuntime(id, importer);
         if (res) return res;
@@ -1113,7 +1370,7 @@ export function stencilrs(options = {}) {
       if (importer && slash(importer) === SIGNALS_FILE_SLASH && SIGNALS_PEERS.has(id)) {
         if (!signals) this.error(SIGNALS_OFF);
         importer = join(root, 'index.js');
-        if (id === 'signal-polyfill') return (await this.resolve(id, importer, { skipSelf: true })) ?? slash(shippedPolyfill());
+        if (id === 'signal-polyfill') return this.resolve(id, importer, { skipSelf: true }).then((r) => r ?? slash(shippedPolyfill()));
         if (id !== '@stencil/core' || ssr) return this.resolve(id, importer, { skipSelf: true });
       }
       if (id === SIGNALS_ID && !signals) this.error(SIGNALS_OFF);
@@ -1140,60 +1397,77 @@ export function stencilrs(options = {}) {
         }
         if (baseClasses.size) {
           const from = importer.startsWith(BASE_PREFIX) ? importer.slice(BASE_PREFIX.length) : importer.split('?')[0];
-          const abs = resolveSpecifier(id, from);
-          if (abs && baseClasses.has(abs)) return BASE_PREFIX + abs;
+          const abs = resolveSpecifier(id, from, baseClasses);
+          if (abs) return BASE_PREFIX + abs;
         }
       }
       // The docs module, the virtual global stylesheets, the base classes it compiled itself.
       return fallbackPlugin.call('resolveId', this, id, importer);
     },
 
-    async load(id) {
+    load(id) {
       if (id === FOLDED_APP_DATA_ID && foldActive) {
-        await foldPending;
-        return foldedAppDataModule(foldedFlags ?? foldAllOn, foldWarnHydration);
+        return foldPending.then(() => foldMod.foldedAppDataModule(foldedFlags ?? foldAllOn, foldWarnHydration));
       }
       if (collectionSource.size && collectionSource.has(id)) return collectionSource.get(id);
       if (slash(id) === SIGNALS_FILE_SLASH && !signals) this.error(SIGNALS_OFF);
       if (id === DOCS_MODULE && project && !needsUnplugin) {
-        await project.start();
-        return `export default ${project.manifestJson()}`;
+        return project.start().then(() => `export default ${project.manifestJson()}`);
       }
-      // A stylesheet the scan has not seen (created since, and not reported by a watcher): it may be the first to import a
-      // virtual global stylesheet, which has to be generated before it is compiled.
-      const sheet = id.startsWith(STENCIL_CSS_PREFIX) ? parseStencilCssId(id).file : id.split('?')[0];
-      if (styleScanPending && !fallbackPlugin.loaded && STYLE_FILE_RE.test(sheet)) {
-        await styleScanPending;
-        if (!fallbackPlugin.loaded && [...styleScan.values()].some(Boolean)) await fallbackPlugin.ensure(this);
-      }
-      if (styleScan && !fallbackPlugin.loaded) {
-        if (STYLE_FILE_RE.test(sheet) && !styleScan.has(styleKey(sheet)) && noteStyle(sheet, 'create')) await fallbackPlugin.ensure(this);
-      }
-      if (serveCss && styleModesOption && id.startsWith(STENCIL_CSS_PREFIX)) {
-        // `styleModes: ['md']`: a mode's stylesheet that is not listed is an empty one (never read or compiled), with a dev warning.
-        const { mode, tag } = parseStencilCssId(id);
-        if (mode && !styleModesOption.includes(mode)) {
-          return { code: isDev ? `export default () => { console.warn(${JSON.stringify(`[stencilrs] <${tag}> asked for style mode "${mode}", which \`styleModes\` dropped from this build (kept: ${styleModesOption.join(', ')})`)}); return ''; };` : 'export default () => "";', map: null };
-        }
-      }
-      if (serveCss && id.startsWith(STENCIL_CSS_PREFIX)) {
-        const { file, tag } = parseStencilCssId(id);
-        const css = await loadCss(id, isDev);
-        if (!css) {
-          // A step's package can't be loaded from here: @stencil/unplugin resolves it from its own place.
-          await fallbackPlugin.ensure(this);
+      const isStencilCss = id.startsWith(STENCIL_CSS_PREFIX);
+      const sheet = isStencilCss ? parseStencilCssId(id).file : id.split('?')[0];
+      const isStyleFile = isStencilCss || STYLE_FILE_RE.test(sheet);
+      if (isStyleFile) {
+        const loadStyle = () => {
+          if (serveCss && isStencilCss) {
+            if (styleModesOption) {
+              // `styleModes: ['md']`: a mode's stylesheet that is not listed is an empty one (never read or compiled), with a dev warning.
+              const { mode, tag } = parseStencilCssId(id);
+              if (mode && !styleModesOption.includes(mode)) {
+                return { code: isDev ? `export default () => { console.warn(${JSON.stringify(`[stencilrs] <${tag}> asked for style mode "${mode}", which \`styleModes\` dropped from this build (kept: ${styleModesOption.join(', ')})`)}); return ''; };` : 'export default () => "";', map: null };
+              }
+            }
+            return (async () => {
+              const { file, tag } = parseStencilCssId(id);
+              const css = await loadCss(id, isDev);
+              if (!css) {
+                // A step's package can't be loaded from here: @stencil/unplugin resolves it from its own place.
+                await fallbackPlugin.ensure(this);
+                return fallbackPlugin.call('load', this, id);
+              }
+              this.addWatchFile(file);
+              if (isServe) loadCss.flushSoon();
+              if (tag) trackCss(file, id);
+              if (css.deps.length) cssWithDeps.add(id);
+              else cssWithDeps.delete(id);
+              // Vite's own `addWatchFile` only hands files outside the root to the watcher (the root is watched already, minus the
+              // ignored folders), so a dependency inside the root costs no `fs.watch`; it is still registered, because Vite links it to
+              // this module for HMR and invalidation.
+              for (const dep of css.deps) {
+                this.addWatchFile(dep);
+                if (tag) trackCss(dep, id);
+              }
+              return { code: css.code, map: null };
+            })();
+          }
           return fallbackPlugin.call('load', this, id);
+        };
+        if (!fallbackPlugin.loaded) {
+          if (styleScanPending) {
+            if (mentionsVirtualGlobalImport(sheet)) return fallbackPlugin.ensure(this).then(loadStyle);
+            // A stylesheet with `@import` or `@use` could pull in a partial that mentions a virtual global import; wait for the scan.
+            let text = '';
+            try {
+              text = readSource(sheet);
+            } catch {}
+            if (/@(?:import|use)\b/.test(text)) {
+              return styleScanPending.then(() => (!fallbackPlugin.loaded && styleScanHasVirtual ? fallbackPlugin.ensure(this).then(loadStyle) : loadStyle()));
+            }
+          } else if (styleScan && (styleScanHasVirtual || (!styleScan.has(styleKey(sheet)) && noteStyle(sheet, 'create')))) {
+            return fallbackPlugin.ensure(this).then(loadStyle);
+          }
         }
-        this.addWatchFile(file);
-        if (tag) trackCss(file, tag, id);
-        // Vite's own `addWatchFile` only hands files outside the root to the watcher (the root is watched already, minus the
-        // ignored folders), so a dependency inside the root costs no `fs.watch`; it is still registered, because Vite links it to
-        // this module for HMR and invalidation.
-        for (const dep of css.deps) {
-          this.addWatchFile(dep);
-          if (tag) trackCss(dep, tag, id);
-        }
-        return { code: css.code, map: null };
+        return loadStyle();
       }
       // The text the fold scan read a moment ago, so the file is read once, not by the scan and again by the bundler. Only for
       // component files, which this plugin transforms anyway: any other script may belong to another plugin's own load hook
@@ -1205,45 +1479,50 @@ export function stencilrs(options = {}) {
       if (!id.startsWith(BASE_PREFIX)) return fallbackPlugin.call('load', this, id);
       const file = id.slice(BASE_PREFIX.length);
       this.addWatchFile(file);
+      // Vitest finds the specs to re-run from the modules of the edited file, and this one's id is not that file.
+      const mod = process.env.VITEST && this.environment?.moduleGraph?.getModuleById(id);
+      if (mod) this.environment.moduleGraph.createFileOnlyEntry(file).importers.add(mod);
       const code = readFileSync(file, 'utf8');
       const baseExport = runtime === 'stencilrs' && !ssr && !specPage ? 'stencilrs' : componentExport;
-      const result = transpile(code, { file, resolveImports, componentExport: baseExport, useDefineForClassFields, transformAsBaseClass: true, ...jsxFor(code, tsconfigJsx) });
+      const result = transpile(code, { file, resolveImports, componentExport: baseExport, useDefineForClassFields, sourceMap: wantSourceMap, transformAsBaseClass: true, ...jsxFor(code, tsconfigJsx) });
       if (result.diagnostics.some((d) => d.message.startsWith('stencilrs:'))) {
         if (!fallback || ssr) this.error(`[stencilrs] ${file}: ${result.diagnostics.map((d) => d.message).join(' ')}`);
         // As @stencil/unplugin's `transpileBaseClass`.
-        const { transpileSync } = await import('@stencil/core/compiler');
-        const st = transpileSync(code, { file, componentExport: 'customelement', styleImportData: 'queryparams', transformAsBaseClass: true });
-        return { code: st.code, map: st.map ?? null };
+        return import('@stencil/core/compiler').then(({ transpileSync }) => {
+          const st = transpileSync(code, { file, componentExport: 'customelement', styleImportData: 'queryparams', transformAsBaseClass: true });
+          return { code: st.code, map: st.map ?? null };
+        });
       }
       const errors = result.diagnostics.filter((d) => d.level === 'error');
       if (errors.length) this.error(`[stencilrs] transpile error in ${file}:\n${errors.map((d) => d.message).join('\n')}`);
-      if (featuresOn && baseExport === 'stencilrs') featureScan.compiled(id, { components: result.components, code: result.code, source: code });
+      if (featuresOn && baseExport === 'stencilrs') featureScan?.compiled(id, { components: result.components, code: result.code, source: code });
       return { code: result.code, map: result.map ? JSON.parse(result.map) : null };
     },
 
     async handleHotUpdate(ctx) {
-      if (project && !needsUnplugin && (await project.changed(ctx.file))) notifyDocsChanged(ctx.server);
+      // Docs and `components.d.ts` follow; the page does not wait for them.
+      if (project && !needsUnplugin) setTimeout(() => project.changed(ctx.file).then((changed) => changed && notifyDocsChanged(ctx.server)).catch((e) => logger?.error(`[stencilrs] ${e.message}`)), 50);
       const mine = await hotUpdate(ctx);
       // A stylesheet that starts importing a virtual global stylesheet: @stencil/unplugin generates it.
       if (!fallbackPlugin.loaded && STYLE_FILE_RE.test(ctx.file) && mentionsVirtualGlobalImport(ctx.file)) await fallbackPlugin.ensure(this);
       const theirs = await fallbackPlugin.call('handleHotUpdate', this, mine ? { ...ctx, modules: mine } : ctx);
-      return theirs ?? mine;
+      return mine && theirs ? [...new Set([...mine, ...theirs])] : (theirs ?? mine);
     },
 
     async generateBundle(outputOptions, bundle) {
       // The hydration chunk's file name (it has a hash): what a server preloads (`hydrateChunk` of the renderers, `hydrateChunkHref`).
       const hydrateFile = featuresOn && !ssr ? hydrateChunkOf(bundle) : null;
       if (hydrateFile) this.emitFile({ type: 'asset', fileName: 'stencilrs-hydrate.json', source: `${JSON.stringify({ file: hydrateFile })}\n` });
-      if (lazyActive() && splitFiles.size) lazyManifest = writeLazy(this, bundle, { files: splitFiles, scanned: scannedTags, options: lazy, componentManifest });
+      if (lazyActive() && splitFiles.size) lazyManifest = lazyMod.writeLazy(this, bundle, { files: splitFiles, scanned: scannedTags, options: lazy, componentManifest });
       if (hydrateClient?.split && hydrateClient.manifest && splitFiles.size) this.emitFile({ type: 'asset', fileName: hydrateClient.manifest, source: componentManifest(bundle, splitFiles) });
       // Before the bundle is written: a type error leaves no output. `dts` with a write waits for `writeBundle`.
       if (checker.enabled && !checkDev && !deferCheck) await awaitCheck(this);
       if (!dtsFileName || !dtsSources.size || specPage || ssr) return;
       const outDir = resolve(root, outputOptions.dir ?? dirname(outputOptions.file ?? 'dist/x.js'));
       const outFile = resolve(outDir, dtsFileName);
-      const modules = [...dtsSources].map(([file, source]) => ({ file, source }));
       // Imported here, not at the top: only `dts` builds need it (38 KB the other builds do not load).
-      const { generateTypes } = await import('./vite-types.js');
+      const { ANALYZE_OPTIONS, generateTypes } = await import('./vite-types.js');
+      const modules = await analyzedModules(ANALYZE_OPTIONS);
       const { code, components, diagnostics } = generateTypes(modules, { outFile, standalone: typeof dts === 'object' && !!dts.standalone });
       for (const d of diagnostics) this.warn(`[stencilrs] types: ${d.file}: ${d.message}`);
       if (!components.length) return;
@@ -1254,8 +1533,12 @@ export function stencilrs(options = {}) {
     async writeBundle() {
       if (stringBuild) {
         const outer = stringBuild; // the variant's own build resolves its config through this plugin too, and clears `stringBuild`
-        await buildStringVariant(outer);
-        if (pages) await prerenderBuild(this, outer, pages);
+        const { buildStringVariant } = await import('./vite-string.js');
+        await buildStringVariant(outer, typeof stringRenderer === 'object' ? stringRenderer : {});
+        if (pages) {
+          const { prerenderBuild } = await import('./vite-pages.js');
+          await prerenderBuild(this, outer, pages);
+        }
       }
       if (!checker.enabled || checkDev || !deferCheck) return;
       try {
@@ -1285,19 +1568,28 @@ export function stencilrs(options = {}) {
       await foldPending; // a scan nobody waited for (no component, no runtime) is done before the build is
       unionHint.flush();
       loadCss?.flush(); // the stylesheet cache is written once, here, not once per stylesheet
+      if (error && !this.meta?.watchMode) await loadCss?.dispose();
       // 'auto' was decided from the modules loaded from the entries; every module is known now. One that needs a feature the choice left out
       // (something loaded another way) must not be built into a page that fails at run time.
-      if (featuresOn && !error && featureOption.mode !== 'all' && featureOption.mode !== 'explicit' && featuresChosen) {
-        const chosen = await featuresChosen;
-        const used = featureScan.features(this.getModuleIds());
-        const short = ['light', 'vnode', 'signals'].filter((k) => used[k] && !chosen[k]);
-        if (short.length) this.error(`[stencilrs] runtimeFeatures 'auto' left out ${short.join(', ')}, which modules of this build use (${short.map((k) => `${k}: ${used.files[k].slice(0, 3).join(', ')}`).join('; ')}), found after the runtime was built. Set runtimeFeatures explicitly (\`{ ${short.map((k) => `${k}: true`).join(', ')} }\`) or \`false\`.`);
+      if (featuresOn && !error && featureOption.mode !== 'all' && featuresChosen) {
+        const { chosen, opts } = await featuresChosen;
+        const ids = this.getModuleIds();
+        if (featureOption.mode !== 'explicit') {
+          const used = featureScan.features(ids);
+          const short = ['light', 'vnode', 'signals'].filter((k) => used[k] && !chosen[k]);
+          if (short.length) this.error(`[stencilrs] runtimeFeatures 'auto' left out ${short.join(', ')}, which modules of this build use (${short.map((k) => `${k}: ${used.files[k].slice(0, 3).join(', ')}`).join('; ')}), found after the runtime was built. Set runtimeFeatures explicitly (\`{ ${short.map((k) => `${k}: true`).join(', ')} }\`) or \`false\`.`);
+        }
+        if (opts) {
+          const usedOpts = featureScan.opts(ids, { vnode: chosen.vnode, light: chosen.light, signals: chosen.signals });
+          const miss = featuresMod.RUNTIME_OPTS.filter((k) => usedOpts[k] && !opts[k]);
+          if (miss.length) this.error(`[stencilrs] runtimeFeatures left out runtime capability ${miss.join(', ')}, needed by a module found after the runtime was built. Set \`runtimeFeatures: false\` to keep the whole runtime.`);
+        }
       }
       // `foldRuntimeFlags` computed the flags from the components its scan found. A module that uses the runtime and was not scanned (reached through an
       // alias, say) has its features missing from them, and the output is made already: say so, with the files.
       if (foldedFlags) {
         const isRuntime = (i) => /\/@stencil\/core\/dist\/runtime\/client\//.test(i);
-        const missed = unscannedRuntimeUsers(this, foldScanned, isRuntime, (f) => STENCIL_DIST_RE.test(f) || collectionSource.has(f) || f.includes(BASE_PREFIX) || dirname(f) === OWN_DIR || collectionRoots.some((r) => f.includes(r)));
+        const missed = foldMod.unscannedRuntimeUsers(this, foldScanned, isRuntime, (f) => STENCIL_DIST_RE.test(f) || collectionSource.has(f) || f.includes(BASE_PREFIX) || dirname(f) === OWN_DIR || collectionRoots.some((r) => f.includes(r)));
         if (missed.length) {
           this.warn(`[stencilrs] foldRuntimeFlags: ${missed.length} module(s) use the Stencil runtime but were not scanned, so the runtime features only they need may be missing from this bundle:${missed.slice(0, 5).map((m) => `\n  - ${m.split('/node_modules/').pop()}`).join('')}\n  Add their folders to foldRuntimeFlags.dirs, or set foldRuntimeFlags: false.`);
         }
@@ -1308,64 +1600,111 @@ export function stencilrs(options = {}) {
     },
   };
 
+  /**
+   * `lazy.dev`: `import './button'` of a component file becomes an entry of the loader's manifest, so a page requests the components it shows, not all of the
+   * project's. The file's text is read for its tag, nothing is compiled. Any other import of a component stays (as in a build), and so do a component's own.
+   */
+  const lazyInDev = async (ctx, code, id) => {
+    const file = id.split('?')[0].replaceAll('\\', '/');
+    if (id.startsWith('\0') || !SCRIPT_RE.test(file) || OWN_RUNTIME_FILES.has(file) || /@Component\s*\(/.test(code)) return null;
+    lazyMod ??= await import('./vite-lazy.js');
+    const url = (abs) => `${devBase.replace(/\/$/, '')}${abs.startsWith(`${posix(root)}/`) ? abs.slice(posix(root).length) : `/@fs/${abs.replace(/^\/+/, '')}`}`;
+    const tags = {};
+    const found = await Promise.all(
+      [...code.matchAll(SIDE_EFFECT_IMPORT_RE)].map(async (m) => {
+        const target = (await ctx.resolve(m[2], id, { skipSelf: true }))?.id.split('?')[0].replaceAll('\\', '/');
+        if (!target || target.startsWith('\0') || target.includes('/node_modules/') || !SCRIPT_RE.test(target)) return null;
+        const source = await readFile(target, 'utf8').catch(() => '');
+        const tag = lazyMod.tagOf(source);
+        return tag && { text: m[0], tag, target, uses: lazyMod.scanTags(source) };
+      }),
+    );
+    const uses = new Map(); // what a component's own templates write; a helper's are seen when they render
+    let out = code;
+    for (const c of found) {
+      if (!c || tags[c.tag]) continue;
+      tags[c.tag] = url(c.target);
+      uses.set(c.tag, c.uses);
+      out = out.replace(c.text, '');
+    }
+    if (!uses.size) return null;
+    for (const [tag, target] of Object.entries(lazy.tags)) {
+      const resolved = await ctx.resolve(target, undefined, { skipSelf: true });
+      if (resolved) tags[tag] = url(resolved.id);
+    }
+    return { code: `${out}\nimport { addLazy as __rsAddLazy } from ${JSON.stringify(LAZY_DEV_FILE)};\n__rsAddLazy(${JSON.stringify(tags)}, ${JSON.stringify(lazyMod.closeUses(uses))}, ${JSON.stringify(lazy.warm)});\n`, map: null };
+  };
+
   // `lazy`: the loader goes into each entry module (after its own imports, so Ionic-style global init modules run first), and an html entry
   // preloads the tags its markup uses. The component imports of the entry are cut where the bundle is written (`writeLazy`).
-  const lazyPlugin = {
-    name: 'stencilrs:lazy',
-    enforce: 'pre', // before the main plugin, which resolves the imports the html entry's script makes
-    // Group the small chunks the tags share (`lazy.group`), unless the project chunks the output itself.
-    outputOptions(o) {
-      const codeSplitting = lazyActive() ? lazyCodeSplitting(lazy, o, this.meta) : null;
-      return codeSplitting ? { ...o, codeSplitting } : null;
-    },
-    // The scripts an html entry imports: the entries of the page.
-    async resolveId(source, importer, opts) {
-      if (!importer || !lazyActive() || !importer.split('?')[0].endsWith('.html')) return null;
-      const resolved = await this.resolve(source, importer, { ...opts, skipSelf: true });
-      if (resolved && !resolved.external) htmlScripts.add(resolved.id.split('?')[0].replaceAll('\\', '/'));
-      return resolved;
-    },
-    async transform(code, id) {
-      if (!lazyActive() || id.startsWith('\0') || id.includes('/node_modules/') || !SCRIPT_RE.test(id.split('?')[0]) || code.includes(MANIFEST_PLACEHOLDER)) return null;
-      const file = id.split('?')[0].replaceAll('\\', '/');
-      if (splitFiles.has(file) || fileToTag.has(file) || OWN_RUNTIME_FILES.has(file)) return null;
-      // `import './button'` of a component file no longer loads it (every tag loads when it appears): the import is dropped. A module that imports
-      // something from a component keeps the import, and the component loads with it.
-      let out = code;
-      for (const m of [...code.matchAll(SIDE_EFFECT_IMPORT_RE)]) {
-        const resolved = await this.resolve(m[2], id, { skipSelf: true });
-        if (!resolved || resolved.external || resolved.id.startsWith('\0') || resolved.id.includes('/node_modules/')) continue;
-        const target = resolved.id.split('?')[0].replaceAll('\\', '/');
-        if (!SCRIPT_RE.test(target) || !/@Component\s*\(/.test(readFileSync(target, 'utf8'))) continue;
-        await this.load({ id: resolved.id }); // its transform names the tag and emits its module
-        if (splitFiles.has(target)) out = out.replace(m[0], '');
+  const lazyPlugin = lazy
+    ? {
+        name: 'stencilrs:lazy',
+        enforce: 'pre', // before the main plugin, which resolves the imports the html entry's script makes
+        // Group the small chunks the tags share (`lazy.group`), unless the project chunks the output itself.
+        outputOptions(o) {
+          const codeSplitting = lazyActive() && lazyMod ? lazyMod.lazyCodeSplitting(lazy, o, this.meta) : null;
+          return codeSplitting ? { ...o, codeSplitting } : null;
+        },
+        // The scripts an html entry imports: the entries of the page.
+        resolveId(source, importer, opts) {
+          if (!importer || !lazyActive() || !importer.split('?')[0].endsWith('.html')) return null;
+          return this.resolve(source, importer, { ...opts, skipSelf: true }).then((resolved) => {
+            if (resolved && !resolved.external) htmlScripts.add(resolved.id.split('?')[0].replaceAll('\\', '/'));
+            return resolved;
+          });
+        },
+        transform: {
+          filter: { id: { include: /\.[cm]?[jt]sx?(?:\?|$)/, exclude: [/\/node_modules\//, /^\0/] } },
+          handler(code, id, options) {
+            if (lazy.dev && isServe && !specPage && !options?.ssr) return lazyInDev(this, code, id);
+            if (!lazyActive() || id.startsWith('\0') || id.includes('/node_modules/') || !SCRIPT_RE.test(id.split('?')[0]) || code.includes(MANIFEST_PLACEHOLDER)) return null;
+            const file = id.split('?')[0].replaceAll('\\', '/');
+            if (splitFiles.has(file) || fileToTag.has(file) || OWN_RUNTIME_FILES.has(file)) return null;
+            return (async () => {
+              // `import './button'` of a component file no longer loads it (every tag loads when it appears): the import is dropped. A module that imports
+              // something from a component keeps the import, and the component loads with it.
+              let out = code;
+              for (const m of [...code.matchAll(SIDE_EFFECT_IMPORT_RE)]) {
+                const resolved = await this.resolve(m[2], id, { skipSelf: true });
+                if (!resolved || resolved.external || resolved.id.startsWith('\0') || resolved.id.includes('/node_modules/')) continue;
+                const target = resolved.id.split('?')[0].replaceAll('\\', '/');
+                if (!SCRIPT_RE.test(target) || !/@Component\s*\(/.test(readFileSync(target, 'utf8'))) continue;
+                await this.load({ id: resolved.id }); // its transform names the tag and emits its module
+                if (splitFiles.has(target)) out = out.replace(m[0], '');
+              }
+              // The entry: a build input, or the script an html entry loads (the html module itself is the entry then).
+              const info = this.getModuleInfo(id);
+              if (!info?.isEntry && !htmlScripts.has(file)) return out === code ? null : { code: out, map: null };
+              return { code: `${out}\nimport { boot as __rsLazyBoot } from ${JSON.stringify(LAZY_CLIENT_FILE)};\n__rsLazyBoot(${JSON.stringify(MANIFEST_PLACEHOLDER)});\n`, map: null };
+            })();
+          },
+        },
+        transformIndexHtml: {
+          order: 'post',
+          handler(html) {
+            if (!lazyActive() || !lazy.preload || !lazyManifest || !lazyMod) return undefined;
+            const tags = lazyMod.preloadLinks(html, lazyManifest, lazyBase.endsWith('/') || lazyBase === '' ? lazyBase : lazyBase + '/');
+            return tags.length ? tags : undefined;
+          },
+        },
       }
-      // The entry: a build input, or the script an html entry loads (the html module itself is the entry then).
-      const info = this.getModuleInfo(id);
-      if (!info?.isEntry && !htmlScripts.has(file)) return out === code ? null : { code: out, map: null };
-      return { code: `${out}\nimport { boot as __rsLazyBoot } from ${JSON.stringify(LAZY_CLIENT_FILE)};\n__rsLazyBoot(${JSON.stringify(MANIFEST_PLACEHOLDER)});\n`, map: null };
-    },
-    transformIndexHtml: {
-      order: 'post',
-      handler(html) {
-        if (!lazyActive() || !lazy.preload || !lazyManifest) return undefined;
-        const tags = preloadLinks(html, lazyManifest, lazyBase.endsWith('/') || lazyBase === '' ? lazyBase : lazyBase + '/');
-        return tags.length ? tags : undefined;
-      },
-    },
-  };
+    : null;
   // `intlCache` (vite-intl.js): after Vite's TypeScript transform, so what it parses is JavaScript.
   const intlPlugin = {
     name: 'stencilrs:intl-cache',
     enforce: 'post',
-    transform(code, id) {
-      const file = id.split('?')[0].replaceAll('\\', '/');
-      if (specPage || id.startsWith('\0') || file.includes('/node_modules/') || !SCRIPT_RE.test(file) || file.endsWith('.d.ts') || OWN_RUNTIME_FILES.has(file) || file === INTL_CACHE_FILE) return null;
-      return rewriteIntl(code, id, INTL_CACHE_FILE, this.parse ? (c) => this.parse(c, { lang: 'js' }) : undefined);
+    transform: {
+      filter: { id: { include: /\.[cm]?[jt]sx?(?:\?|$)/, exclude: [/\/node_modules\//, /\.d\.ts(?:\?|$)/, /^\0/] }, code: 'Intl' },
+      handler(code, id) {
+        const file = id.split('?')[0].replaceAll('\\', '/');
+        if (specPage || id.startsWith('\0') || file.includes('/node_modules/') || !SCRIPT_RE.test(file) || file.endsWith('.d.ts') || OWN_RUNTIME_FILES.has(file) || file === INTL_CACHE_FILE) return null;
+        return rewriteIntl(code, id, INTL_CACHE_FILE, this.parse ? (c) => this.parse(c, { lang: 'js' }) : undefined);
+      },
     },
   };
   const plugins = intlCache ? [plugin, intlPlugin] : [plugin];
-  return lazy ? [lazyPlugin, ...plugins] : plugins;
+  return lazyPlugin ? [lazyPlugin, ...plugins] : plugins;
 }
 
 /** @stencil/unplugin's `stencilSpecPage`, compiled by stencilrs: for `newSpecPage` in Vitest. */

@@ -21,7 +21,7 @@ export const boot = (manifest) => {
   if (globalThis.$rsLazy) return globalThis.$rsLazy;
   const { t: tags, u: uses = {}, c: chunks = [], i: needs = {}, w: warm = {} } = manifest;
   const names = Object.keys(tags);
-  const selector = names.join(',');
+  let observer = null;
   const registry = customElements;
   const define = registry.define.bind(registry);
   const whenDefined = registry.whenDefined.bind(registry);
@@ -66,6 +66,18 @@ export const boot = (manifest) => {
     return createElement.call(this, name, ...rest);
   };
 
+  const syncObserver = () => {
+    if (!names.some((t) => !requested.has(t) && !registry.get(t))) {
+      observer?.disconnect();
+      observer = null;
+    } else if (!observer) {
+      observer = new MutationObserver((records) => {
+        for (const r of records) for (const n of r.addedNodes) scan(n);
+      });
+      observer.observe(document, { childList: true, subtree: true });
+    }
+  };
+
   const run = (list) => {
     const need = new Set();
     for (const tag of list) for (const t of [tag, ...(uses[tag] ?? [])]) if (tags[t] && !requested.has(t) && !registry.get(t)) need.add(t);
@@ -75,10 +87,12 @@ export const boot = (manifest) => {
       requested.add(t);
       for (const i of needs[t] ?? []) preload(chunks[i]);
     }
+    syncObserver();
     Promise.all(
       [...need].map((t) =>
         import(/* @vite-ignore */ new URL(tags[t], import.meta.url).href).catch((error) => {
           requested.delete(t); // a later sighting tries again
+          syncObserver();
           console.error(`[stencilrs] <${t}> did not load`, error);
         })
       )
@@ -106,7 +120,8 @@ export const boot = (manifest) => {
   const scan = (node) => {
     if (node.nodeType !== 1) return;
     add(node.localName);
-    for (const el of node.querySelectorAll(selector)) add(el.localName);
+    // Not a selector of the tags left to load: every element the page adds would be compared with each of them.
+    if (node.firstElementChild) for (const el of node.querySelectorAll(':not(:defined)')) add(el.localName);
   };
 
   const api = (what) => {
@@ -145,8 +160,6 @@ export const boot = (manifest) => {
   });
 
   if (document.documentElement) scan(document.documentElement);
-  new MutationObserver((records) => {
-    for (const r of records) for (const n of r.addedNodes) scan(n);
-  }).observe(document, { childList: true, subtree: true });
+  syncObserver();
   return api;
 };

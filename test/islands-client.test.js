@@ -288,3 +288,28 @@ test('Chromium: a module that does not load leaves its island as the server wrot
     await browser.close();
   }
 });
+
+test('Chromium: the hosts of an island connect in document order, tags mixed and shadow roots included, without comparing them two by two', { ...chromiumOnly, timeout: 120_000 }, async () => {
+  const { chromium } = createRequire(import.meta.url)('playwright');
+  const browser = await chromium.launch({ executablePath, args: ['--no-sandbox'] });
+  try {
+    const mod = (tag) => `customElements.define('${tag}', class extends HTMLElement { connectedCallback() { (window.order ||= []).push(this.id); } componentOnReady() { return Promise.resolve(this); } });`;
+    const served = new Map([['islands.js', files.get('islands.js')], ['a.js', mod('x-a')], ['b.js', mod('x-b')], ['c.js', mod('x-c')]]);
+    const config = { base: '/', islands: [{ name: 'one', client: 'load', files: ['c.js', 'b.js', 'a.js'] }] };
+    const rows = Array.from({ length: 100 }, (_, i) => `<x-a id="a${i}"><template shadowrootmode="open"><x-c id="c${i}"></x-c><slot></slot></template><x-b id="b${i}"></x-b></x-a>`).join('');
+    const { page, errors } = await open(browser, `<!doctype html><body><div data-island="one">${rows}</div><script type="application/json" id="stencil-islands">${JSON.stringify(config)}</script></body>`, { served });
+    await page.goto('http://isl.test/');
+    await page.evaluate(() => {
+      window.compared = 0;
+      const own = Node.prototype.compareDocumentPosition;
+      Node.prototype.compareDocumentPosition = function (n) { window.compared++; return own.call(this, n); };
+    });
+    await page.addScriptTag({ type: 'module', url: '/islands.js' });
+    await page.waitForFunction(() => window.stencilIslands?.state.one === 'ready', null, { timeout: 15_000 });
+    assert.deepEqual(await page.evaluate(() => window.order), Array.from({ length: 100 }, (_, i) => [`a${i}`, `c${i}`, `b${i}`]).flat());
+    assert.equal(await page.evaluate(() => window.compared), 0);
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser.close();
+  }
+});

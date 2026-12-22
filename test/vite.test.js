@@ -271,6 +271,25 @@ test('serve keeps stripLiteral off the pre-bundled runtime: the optimizer writes
   assert.equal(plugin.config({ optimizeDeps: { noDiscovery: true } }, { command: 'serve', mode: 'development' }).optimizeDeps, undefined);
 });
 
+test('a rebuild compiles a component again when a base class it extends changed', async () => {
+  const dir = join(project, 'memo-base');
+  mkdirSync(dir, { recursive: true });
+  const file = join(dir, 'memo-derived.tsx');
+  const source = `import { Component, h } from '@stencil/core';\nimport { Shared } from './shared';\n@Component({ tag: 'memo-derived' })\nexport class MemoDerived extends Shared { render() { return <div></div>; } }\n`;
+  const shared = (member) => writeFileSync(join(dir, 'shared.ts'), `import { Prop } from '@stencil/core';\nexport class Shared { @Prop() ${member}: string; }\n`);
+  shared('one');
+  writeFileSync(file, source);
+  const [plugin] = stencilrs();
+  plugin.configResolved({ command: 'build', root: project, plugins: [] });
+  const ctx = { addWatchFile() {}, warn() {}, error: (m) => assert.fail(m), info() {}, resolve: async () => null };
+  const compile = async () => (await plugin.buildStart.call(ctx), plugin.transform.call(ctx, source, file, {}));
+  const first = await compile();
+  assert.match(first.code, /"one": \[1/);
+  assert.equal(await compile(), first, 'nothing changed: the same result');
+  shared('renamed');
+  assert.match((await compile()).code, /"renamed": \[1/, "the component's metadata has the members it inherits");
+});
+
 test('a watch rebuild does not scan the stylesheets again, but a stylesheet that starts importing a virtual global is still handled', async () => {
   const root = join(project, 'watch-scan');
   mkdirSync(join(root, 'src'), { recursive: true });

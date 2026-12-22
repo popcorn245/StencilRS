@@ -5,7 +5,8 @@
 // its verdict to vite.js. The child is spawned without a shell, from the executable itself (not a `.cmd` shim),
 // so killing a stale run really ends it, on Windows too.
 import { spawn as nodeSpawn } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { accessSync, constants, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -74,6 +75,29 @@ export async function resolveChecker(root, { tsconfig, bin } = {}) {
 }
 
 /**
+ * Flags that let `tsc` and `tsgo` keep what they learned (`--incremental`), so that the next run checks the files an edit can affect and
+ * reports the kept errors of the rest. The file is in `node_modules/.cache/stencilrs`, one per checker and tsconfig; one that is damaged,
+ * or written by another version, is ignored by the checker. None when there is no such folder to write to (that would fail the check).
+ */
+export function incrementalFlags({ name, args, cwd }) {
+  if (name !== 'tsc' && name !== 'tsgo') return [];
+  for (let dir = cwd; ; dir = dirname(dir)) {
+    if (existsSync(join(dir, 'node_modules'))) {
+      const cache = join(dir, 'node_modules', '.cache', 'stencilrs', 'typecheck');
+      try {
+        mkdirSync(cache, { recursive: true });
+        accessSync(cache, constants.W_OK);
+      } catch {
+        return [];
+      }
+      const key = createHash('sha1').update(JSON.stringify([cwd, args])).digest('hex').slice(0, 12);
+      return ['--incremental', '--tsBuildInfoFile', join(cache, `${name}-${key}.tsbuildinfo`)];
+    }
+    if (dirname(dir) === dir) return [];
+  }
+}
+
+/**
  * One checker per plugin instance. `start()` begins a run (killing one still going) and returns its promise, `wait()`
  * settles with the latest run's `{ ok, killed, name, code, errors, output }`, `stop()` kills it.
  * `deps.spawn` / `deps.resolve` are for tests.
@@ -95,7 +119,11 @@ export function createTypecheck(rootOrGetter, option, deps = {}) {
   };
 
   /** Resolve the checker once (throws the clear error); a later `start` reuses it. */
-  const prepare = async () => (checker ??= await resolveBin(getRoot(), options));
+  const prepare = async () => {
+    if (checker) return checker;
+    const cmd = await resolveBin(getRoot(), options);
+    return (checker = { ...cmd, args: [...cmd.args, ...incrementalFlags(cmd)] });
+  };
 
   const start = () => {
     kill(current);

@@ -24,6 +24,7 @@ import { resolve } from 'node:path';
 import { hydrateChunkHref, hydrateChunkTag } from './hydrate-chunk.js';
 import { nonceAttr } from './nonce.js';
 import { resolveCompactIds } from './compact-ids.js';
+import { txRefs, textAt, hasNumRefs } from './state-refs.js';
 
 export { hydrateChunkHref };
 
@@ -201,7 +202,8 @@ async function createDomRenderer(load, { url = 'http://localhost/', settleRounds
     // `e`: the events to delegate, for the components that wait.
     if (state) {
       const e = [...types].join(',');
-      out += `<script type="rs/state" e="${e}"${ld ? ` ld="${ld}" lt="${[...seen].filter((t) => !eager.has(t))}"` : ''}>${JSON.stringify(nextId.cid ? Array.from({ length: next + 1 }, (_, i) => state[i] || 0) : state).replace(/</g, '\\u003c')}</script>`;
+      const st = nextId.cid ? Array.from({ length: next + 1 }, (_, i) => state[i] || 0) : state;
+      out += `<script type="rs/state" e="${e}"${ld ? ` ld="${ld}" lt="${[...seen].filter((t) => !eager.has(t))}"` : ''}>${JSON.stringify(st).replace(/</g, '\\u003c')}</script>`;
       // Interactive before the runtime arrives: this catches those events until it does (which
       // replays them, see `replay` in runtime.js), and says so with an `rsinit` event.
       if (e) out += `<script${nonceText}>(d=>{const q=[],t="${e}".split(","),f=e=>q.push([e,e.composedPath()]);for(const k of t)d.addEventListener(k,f,!0);d.__rsq={q,off(){for(const k of t)d.removeEventListener(k,f,!0)}};d.dispatchEvent(new Event("rsinit"))})(document)</script>`;
@@ -232,11 +234,11 @@ async function createDomRenderer(load, { url = 'http://localhost/', settleRounds
  * render of the default renderer does.
  */
 async function createHybrid(load, options) {
-  const { url, resumable = true, lazyDefine, compactIds = 'auto', hydrateChunk, onFallback = null } = options;
+  const { url, resumable = true, lazyDefine, compactIds = 'auto', hydrateChunk, singlePass, onFallback = null } = options;
   const { createStringRenderer } = await import('./runtime-string.js');
   let strRender;
   try {
-    strRender = await createStringRenderer(() => load({ renderer: 'string' }), { resumable, lazyDefine, compactIds, hydrateChunk, url });
+    strRender = await createStringRenderer(() => load({ renderer: 'string' }), { resumable, lazyDefine, compactIds, hydrateChunk, singlePass, url });
   } catch (e) {
     if (e?.code === 'ERR_MODULE_NOT_FOUND' || e?.code === 'ERR_PACKAGE_PATH_NOT_EXPORTED') e.message += `\n[stencilrs] renderer: 'string' needs the server bundle built for it: set stringRenderer: true in stencilrs() and run the SSR build again (docs/runtime.md).`;
     throw e;
@@ -288,18 +290,23 @@ function stateEntry(host, document) {
   const tag = host.localName;
   if (!fresh.has(tag)) fresh.set(tag, document.createElement(tag));
   const def = fresh.get(tag);
+  const { names, slotList } = host.constructor.__meta;
   const s = {};
   let any = false;
-  for (const name of Object.keys(host.constructor.__meta.members)) {
-    const v = host.__v.get(name);
-    const d = def.__v.get(name);
+  for (let i = 0; i < names.length; i++) {
+    const x = slotList[i];
+    const v = host.__v[x];
+    const d = def.__v[x];
     if (v === d || (v === undefined && d === undefined)) continue;
     if (!plain(v)) return null;
     if (JSON.stringify(v) === JSON.stringify(d)) continue;
-    s[name] = v;
+    s[names[i]] = v;
     any = true;
   }
-  return any ? s : undefined;
+  if (!any) return undefined;
+  // Numbers by reference are checked against the host's markup once it is written (`serialize`).
+  if (hasNumRefs(host.constructor)) host.__txe = s;
+  return txRefs(host.constructor, s);
 }
 
 /** Waits until every component in the tree has loaded and no render is queued. */
@@ -472,5 +479,10 @@ function serialize(node, ids, nextId, ctx) {
   if (VOID.has(tag)) return `<${tag}${attrs}>`;
   const kids = tag === 'template' ? node.content : node;
   inner += serializeKids(kids.firstChild, ids, nextId, isHost(node) ? node : ctx);
+  if (node.__txe !== undefined) {
+    const e = node.__txe;
+    node.__txe = undefined;
+    txRefs(node.constructor, e, (c) => textAt(inner, c, false));
+  }
   return `<${tag}${attrs}>${inner}</${tag}>`;
 }

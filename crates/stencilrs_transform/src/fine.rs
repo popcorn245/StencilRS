@@ -278,12 +278,14 @@ pub fn generate(
         }
         // Decorators that are not Stencil's own: members, then the class's, after the class and
         // before `__rs_define` registers it (`docs/decorators.md`).
+        let mut has_custom_decs = false;
         if let Some(cls) = &name {
             let mut calls = custom_member_calls(class, source, &mut ed, cls, &is_custom);
 
             calls.extend(custom_class_call(class, source, cls, &is_custom));
             if !calls.is_empty() {
                 uses_decorate = true;
+                has_custom_decs = true;
                 after_classes.push((stmt_end, calls.join("\n")));
             }
             if let (Some(o), true) = (page_options, opts.page_server) {
@@ -292,6 +294,27 @@ pub fn generate(
         }
 
         let (Some(cmp), Some(name)) = (cmp, name) else { continue };
+        if (opts.ssr_render || opts.page_server) && !has_custom_decs && page_options.is_none() {
+            let scope_cls = (cmp.encapsulation == Encapsulation::Scoped && !styles_of(cmp).is_empty())
+                .then(|| format!("sc-{}", cmp.tag_name));
+            if let Some(method) = crate::ssr::compile_component(
+                class,
+                &name,
+                cmp,
+                source,
+                scope_cls.as_deref(),
+                &jsx.host_name,
+                &jsx.fragment_name,
+            ) {
+                if opts.ssr_render {
+                    ed.insert(class.body.span.end - 1, method);
+                } else if let Some(i) = method.find(" static __tx = ") {
+                    // The DOM renderer's server build keeps only the state-by-reference table (`state-refs.js`).
+                    let end = method[i..].find("}; ").map_or(method.len(), |j| i + j + 3);
+                    ed.insert(class.body.span.end - 1, method[i..end].to_string());
+                }
+            }
+        }
         if cmp.form_associated {
             ed.insert(class.body.span.start + 1, " static get formAssociated() { return true; } ");
         }
@@ -438,12 +461,13 @@ pub fn generate(
     ed.insert(source.len() as u32, format!("\n{}\n", defines.join("\n")));
 
     let (edited, _offsets) = ed.apply_mapped();
-    let (code, _map, _anchors) = strip_types_and_jsx(&edited, opts)?;
+    let (code, _map, _anchors, _vdom) = strip_types_and_jsx(&edited, opts, &[], false)?;
     Ok(Generated {
         code,
         map: None,
         meta: Vec::new(),
         meta_inputs: Vec::new(),
+        vdom: Default::default(),
     })
 }
 

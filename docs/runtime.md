@@ -47,7 +47,8 @@ A component's first load follows Stencil's schedule, not the connect:
   defined later (`ion-toolbar` after `ion-title`) has its listeners by then. `emit()` still returns the event; it has not
   been dispatched yet when called there.
 - Slot relocation (light DOM) leaves a child that is already where its slot is (only the render's own markers between)
-  where it is, as Stencil does: it is not disconnected and connected again by the parent's first render.
+  where it is, as Stencil does: it is not disconnected and connected again by the parent's first render. The check stops at the first
+  other element, so many children alternating between two slots cost one look each.
 - Updates are unchanged: a state or prop change renders on a microtask.
 - The server renderer (`__RS_SERVER__`) still loads synchronously, and a resumable component that waits
   for an event loads when woken (see Resuming).
@@ -81,6 +82,18 @@ runtimes (`npx vitest run --config vitest.rs.config.ts`). Ionic's 95 components 
 **Boolean attributes:** `"false"` is true. `<ion-toggle checked="false">` is checked, as in Stencil 5 (`parsePropertyValue`
 maps any string but a missing attribute to `true` for a boolean member); Stencil 4 read the string `"false"` as `false`. Leave the
 attribute out, or set the property (`checked={false}`), for false.
+
+## Updates cost what changed
+
+Counted by `test/runtime-update-scale.test.js` and `test/signals-watch-scale.test.js`, so they stay that way:
+
+- A light-DOM (or scoped) host that re-renders does not go through its slotted children, however many it holds.
+- A list a light-DOM host relocates (`<my-box>{items.map(...)}</my-box>`) holds one node per item when the item is text or a template with
+  one root, as a list anywhere else does. Reversing, trimming or clearing it is linear (it was quadratic: 16,000 rows, 3.2 s → 0.06 s to reverse).
+- A slotted child taken out with `el.remove()`, or moved to another host, stays where it was put, and its old host lets it go.
+- `@Listen` on `window`, `document` and `body` is off while the component is disconnected, as in Stencil: a page that mounts and removes
+  components does not collect listeners, or the elements behind them.
+- A write to a TC39 signal, or the end of a binding, costs the parts it reaches, not every signal on the page.
 
 ## Not yet
 
@@ -178,6 +191,8 @@ stays on screen meanwhile (declarative shadow DOM), and events are caught by the
 arrived. A host the server rendered that connects while the chunk is still missing (its tag was defined before the page was seen as
 server-rendered, say a document still streaming in) waits for it too. Nothing renders twice and no state is lost; the order of everything
 else is unchanged.
+
+Whether a page is server-rendered is looked up once (when the first tag is defined after the document is parsed), not once per tag.
 
 **Timing differences (only with `lazyHydration`).** On a server-rendered page, after a module that defines components has run, `customElements.get(tag)` is `undefined`
 and the server's elements are not upgraded until the chunk has loaded and run (a few milliseconds with the preload below, one extra round trip without it).
@@ -429,6 +444,32 @@ nonce must be fresh per response. The `<script type="rs/state">` data block carr
 apply to it. Without a nonce the output is byte-identical to before. `engine.nonce(...)` is middleware that sets `res.locals.stencil.nonce`
 (the same as `res.render(view, { stencil: { nonce } })`); a nonce per request is part of the render options, so it misses `renderCache`.
 
+### Single-pass rendering: `singlePass` (on by default)
+
+```js
+const render = await createRenderer(load, { renderer: 'string', singlePass: false }); // off; or per render: render(html, { singlePass: false }), or STENCILRS_SINGLE_PASS=0
+```
+
+The string renderer writes a page in one pass over its component tree when it can. The string variant of an SSR build (`stringRenderer: true`) gives each eligible
+component a compiled `static __ssr`: a function that writes the component's HTML and state from its props, with no instance, no template values and no `JSON.stringify`.
+Eligible is a light or scoped component with no lifecycle hook, constructor, `@Listen`, `@Watch`, `@Event`, reflected prop or base class, literal member defaults, and a
+`render()` that is variable declarations and one returned JSX tree of plain elements, text, static child components and `.map()` / `Array.from({ length })` lists of them.
+Other light and scoped components with no lifecycle hook, `@Listen`, reflected prop, style modes or async `render()` go through the single pass's own instance path.
+
+Which pages it takes:
+
+- The first render of a page (by its markup) is the general renderer's. The single pass takes the page from the second render on, and only if that first render met
+  nothing it does not model: a shadow component, a hook, an `h()` vnode, `<Host>`, a value that is not a string, number, boolean or template, and so on. A page it does not
+  take costs nothing more than before, and no `render()` runs twice for it.
+- If a later render meets such a thing after all (a value of another type than in the first render), the general renderer renders that page again from the start, so a
+  `render()` with side effects (a module-level counter) runs twice that once. The component where it happened is not tried in a single pass again, and a page that keeps
+  falling back (more than one render in nine) stops being tried.
+- The output is the general renderer's, byte for byte, in every mode (`spike/compare/check-identical.mjs`).
+
+The 500-card page (`spike/compare/bench-ab.mjs`, 4 shared vCPUs, median / p25 ms): `singlePass` on 0.57 / 0.48, off 1.63 / 1.25, `solid-js` `renderToString` 0.70 / 0.56.
+The Express bench's scoped page (`list-50-scoped`): 0.10 ms on, 0.58 ms off. Its shadow page (`list-50`) is the general renderer's either way.
+`stringRenderer: { ssrRender: false }` (or `STENCILRS_SSR_RENDER=0`) builds the variant without the compiled functions.
+
 ### Smaller resumable HTML: `compactIds` (`'auto'` by default)
 
 ```js
@@ -506,7 +547,8 @@ What differs from the platform while a tag is held back (everything the page can
   defined. Side effects: `'bump' in anyHtmlElement` is true while the tag is held back, and assigning `el.bump = x` on another
   element creates an own property as usual. `forceUpdate(el)` defines the tag itself.
 - Client-created instances: one `MutationObserver` on the document (childList, subtree) runs while any tag is held back and
-  defines the tag of an element that gets connected, then disconnects when nothing is held back. It is cheaper and less
+  defines the tag of an element that gets connected, then disconnects when nothing is held back. What the page adds is searched
+  with one `:not(:defined)` selector, so its cost does not grow with the number of tags held back. It is cheaper and less
   intrusive than patching `document.createElement`/`importNode`/`innerHTML`, which would not cover the parser, a framework's
   templates or `cloneNode`. The element is upgraded in the microtask after it is connected, not synchronously: code that
   creates and appends an element and then reads a getter in the same task sees a plain element (methods still work, see above;

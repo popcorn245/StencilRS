@@ -19,6 +19,10 @@ export class SpWrap { render() { return <Host><slot /></Host>; } }`,
   'sp-box': `import { Component, h } from '@stencil/core';
 @Component({ tag: 'sp-box', styles: 'div{color:red}', encapsulation: { type: 'scoped' } })
 export class SpBox { render() { return <div><slot /></div>; } }`,
+  // Two slots right under the host: children for one and the other can alternate.
+  'sp-two': `import { Component, Host, h } from '@stencil/core';
+@Component({ tag: 'sp-two' })
+export class SpTwo { render() { return <Host><slot name="a" /><slot /></Host>; } }`,
   // Counts its connects and disconnects and emits from connectedCallback (ion-title).
   'sp-kid': `import { Component, Event, h } from '@stencil/core';
 @Component({ tag: 'sp-kid', encapsulation: { type: 'shadow' } })
@@ -115,22 +119,43 @@ test('SlotPart.slotted is pruned when children are removed (churn stays bounded)
         const n = document.createElement('i');
         box.appendChild(n);
         n.remove(); // native: the host is not told
-        max = Math.max(max, sp.slotted.length);
+        max = Math.max(max, sp.slotted.size);
       }
       let max2 = 0;
       for (let i = 0; i < 500; i++) {
         const n = document.createElement('i');
         box.appendChild(n);
         box.removeChild(n);
-        max2 = Math.max(max2, sp.slotted.length);
+        max2 = Math.max(max2, sp.slotted.size);
       }
       const keep = document.createElement('u');
       box.appendChild(keep);
-      return { max, max2, len: sp.slotted.length, text: box.querySelector('div').children.length };
+      return { max, max2, len: sp.slotted.size, text: box.querySelector('div').children.length };
     });
     assert.ok(r.max <= 33, `slotted grew to ${r.max}`);
     assert.ok(r.max2 <= r.max, 'removeChild keeps it as small');
     assert.ok(r.len <= 17, `${r.len}`);
     assert.equal(r.text, 1);
+  });
+});
+
+test('children of two slots that alternate are placed in order, without walking past the ones in between', chromiumOnly, async () => {
+  await open('', async (page) => {
+    await page.evaluate(() => import('/wave.js'));
+    const mount = (n) => page.evaluate(async (n) => {
+      const el = document.createElement('sp-two');
+      for (let i = 0; i < n; i++) el.append(Object.assign(document.createElement('i'), { id: `i${i}`, slot: i % 2 ? 'a' : '' }));
+      const d = Object.getOwnPropertyDescriptor(Node.prototype, 'nextSibling');
+      let steps = 0;
+      Object.defineProperty(Node.prototype, 'nextSibling', { ...d, get() { steps++; return d.get.call(this); } });
+      document.body.append(el);
+      await new Promise((r) => setTimeout(r));
+      Object.defineProperty(Node.prototype, 'nextSibling', d);
+      return { steps, order: [...el.children].map((c) => c.id) };
+    }, n);
+    const { steps, order } = await mount(400);
+    const ids = Array.from({ length: 400 }, (_, i) => `i${i}`);
+    assert.deepEqual(order, [...ids.filter((_, i) => i % 2), ...ids.filter((_, i) => i % 2 === 0)]);
+    assert.ok(steps < 400 * 5, `${steps} nextSibling reads for 400 children`);
   });
 });
