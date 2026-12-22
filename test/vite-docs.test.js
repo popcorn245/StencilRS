@@ -2,7 +2,7 @@
 // @stencil/unplugin's (compared here with a build of the same project through it), and TypeScript is
 // never loaded while every file compiles in stencilrs.
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -161,6 +161,11 @@ test('docs and types: stencilrs writes what @stencil/unplugin writes', async () 
     rmSync(join(project, 'src', 'components.d.ts'));
 
     const ours = await manifestOf(await bundle([stencilrs({ docs: true, types: true, resolveImports: false })]));
+    if (process.versions.bun) {
+      // Unplugin's components follow the order the directory was listed in, which Node sorts and Bun does not. Ours are checked on their own, below.
+      const at = (m) => ours.modules.findIndex((o) => o.path === m.path);
+      expectedCem.modules.sort((a, b) => at(a) - at(b));
+    }
     assert.equal(types(), expectedTypes, 'components.d.ts');
     assert.deepEqual(withoutGeneratedTags(ours), withoutGeneratedTags(expectedCem), 'the manifest');
     assert.equal(JSON.stringify(withoutGeneratedTags(ours)), JSON.stringify(withoutGeneratedTags(expectedCem)), 'the manifest, key order too');
@@ -288,6 +293,23 @@ export class NC${i} {
     process.chdir(cwd);
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('the docs are in the order of the file names, however the directory is listed', () => {
+  const script = `
+    import fs from 'node:fs';
+    import { syncBuiltinESMExports } from 'node:module';
+    const list = fs.readdirSync;
+    fs.readdirSync = (...args) => list(...args).reverse();
+    syncBuiltinESMExports();
+    const { createProject } = await import(${JSON.stringify(new URL('../vite-project.js', import.meta.url).href)});
+    const p = createProject({ stencil: { docs: true }, root: process.cwd(), resolveImports: true, sassCss: async (source) => source });
+    await p.start();
+    console.log(JSON.stringify(p.docsComponents().map((c) => c.tag)));
+  `;
+  const out = execFileSync(process.execPath, ['--input-type=module', '-e', script], { cwd: project, encoding: 'utf8' });
+  const tags = JSON.parse(out.trim().split('\n').at(-1));
+  assert.ok(tags.indexOf('doc-skipped') < tags.indexOf('doc-plain') && tags.indexOf('doc-skipped') >= 0, out);
 });
 
 test('docs compile each stylesheet once, with the compiler given for the component stylesheets; include alone reads no component', async () => {

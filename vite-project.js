@@ -73,7 +73,8 @@ const isTsSourceFile = (abs) => (abs.endsWith('.tsx') || abs.endsWith('.ts')) &&
 function collectFiles(dir, matches, out) {
   let entries;
   try {
-    entries = readdirSync(dir, { withFileTypes: true });
+    // By name, as Node lists them on Linux: Bun gives the directory's own order, and the docs follow the order of the files.
+    entries = readdirSync(dir, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1));
   } catch {
     return;
   }
