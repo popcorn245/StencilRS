@@ -13,11 +13,12 @@ import { createRequire } from 'node:module';
 import { dirname, extname, join, posix, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
+import { transpileMany } from './index.js';
 import { createFileFilter, globFileFilter } from './vite-filter.js';
 
 export { createFileFilter, globFileFilter };
 
-import { addGeneratedDocTags, cmpMetaToDocsComponent, collectStyleDocs, generateComponentTypesFile, generateManifest, hasComponentDecorator, normalizePath, stencilMeta, stencilrsMeta } from './vite-docs.js';
+import { addGeneratedDocTags, cmpMetaToDocsComponent, collectStyleDocs, generateComponentTypesFile, generateManifest, hasComponentDecorator, metaOfResult, metaOptions, normalizePath, stencilMeta, stencilrsMeta } from './vite-docs.js';
 
 // ---- stencil.config ---------------------------------------------------------------------------------------------
 
@@ -96,35 +97,54 @@ async function importFromProject(name, root) {
 
 /**
  * The stylesheet tools `docs` needs: Sass and Less to compile a stylesheet (as unplugin's `compileCssForDocs`: no other
- * step), and postcss for a stylesheet with custom properties.
+ * step), and postcss for a stylesheet with custom properties. `sassCss` (the plugin's: vite-css.js) compiles a Sass stylesheet
+ * with the component stylesheets' own compiler, options and cache; without it, or when it gives null, `sass` does it here.
  */
-function createStyleTools(getRoot) {
+function createStyleTools(getRoot, sassCss = async () => null) {
   let loading;
+  let sassLoading;
   let mods = null;
+  let compiled = new Map(); // stylesheet -> `{ css }` or `{ error }`, while a scan runs
+  const unwrap = (m) => (m && m.default && !m.compileString && !m.render && !m.parse ? m.default : m);
+  const loadSass = () => (sassLoading ??= (async () => unwrap((await importFromProject('sass', getRoot())) ?? (await importFromProject('sass-embedded', getRoot()))))());
   const load = () =>
     (loading ??= (async () => {
-      const unwrap = (m) => (m && m.default && !m.compileString && !m.render && !m.parse ? m.default : m);
-      const sass = unwrap((await importFromProject('sass', getRoot())) ?? (await importFromProject('sass-embedded', getRoot())));
       const less = unwrap(await importFromProject('less', getRoot()));
       const postcss = await importFromProject('postcss', getRoot());
-      mods = { sass, less, postcss: postcss?.default ?? postcss };
+      mods = { less, postcss: postcss?.default ?? postcss };
       return mods;
     })());
+  const compile = async (abs) => {
+    const { less } = await load();
+    const ext = extname(abs).slice(1);
+    const text = readFileSync(abs, 'utf-8');
+    if (ext === 'scss' || ext === 'sass') {
+      const css = await sassCss(text, abs);
+      if (css !== null) return css;
+      const sass = await loadSass();
+      const url = new URL(`file://${abs}`);
+      return sass ? sass.compileString(text, { url, syntax: ext === 'sass' ? 'indented' : 'scss' }).css : text;
+    }
+    if (less && ext === 'less') return (await less.render(text, { filename: abs, paths: [dirname(abs)] })).css;
+    return text;
+  };
   return {
     async prepare() {
       return load();
     },
+    /** Compile these stylesheets at once; `css` has them until `release`. */
+    async precompile(files) {
+      await Promise.all([...new Set(files)].filter((f) => existsSync(f)).map((f) => compile(f).then((css) => compiled.set(f, { css }), (error) => compiled.set(f, { error }))));
+    },
+    release() {
+      compiled = new Map();
+    },
     async css(abs) {
       if (!existsSync(abs)) return null;
-      const { sass, less } = await load();
-      const ext = extname(abs).slice(1);
-      const text = readFileSync(abs, 'utf-8');
-      if (sass && (ext === 'scss' || ext === 'sass')) {
-        const url = new URL(`file://${abs}`);
-        return sass.compileString(text, { url, syntax: ext === 'sass' ? 'indented' : 'scss' }).css;
-      }
-      if (less && ext === 'less') return (await less.render(text, { filename: abs, paths: [dirname(abs)] })).css;
-      return text;
+      const known = compiled.get(abs);
+      if (!known) return compile(abs);
+      if (known.error) throw known.error;
+      return known.css;
     },
     // Read once `prepare` has run. Stencil's own parser needs postcss for a stylesheet with custom properties: without it, unsupported.
     get postcss() {
@@ -138,18 +158,23 @@ function createStyleTools(getRoot) {
   };
 }
 
+/** The stylesheet files a component links. `componentPath`: its file. */
+const stylesheetsOf = (cmp, componentPath) =>
+  (cmp.styles ?? []).flatMap((style) => (style.externalStyles ?? []).map((external) => resolve(dirname(componentPath), external.originalComponentPath ?? external.relativePath)));
+
 /**
  * @param {object} options
  * @param {{ docs?: boolean, types?: boolean, include?: unknown, exclude?: unknown, stencilConfig?: object }} options.stencil the plugin's @stencil/unplugin options
  * @param {string} [options.root] the project root (`setRoot` changes it)
  * @param {boolean} options.resolveImports follow imports for prop and event types, as `stencil build` does
+ * @param {(source: string, file: string) => Promise<string | null>} [options.sassCss] compiles a Sass stylesheet for `docs` (`load.sassCss` of vite-css.js)
  * @param {boolean} [options.generatedTags] docs carry the `@default` and `@readonly` tags `stencil build` adds (docs-json has them); false: as @stencil/unplugin's
  */
-export function createProject({ stencil, root = process.cwd(), resolveImports, generatedTags = true, onUnported }) {
+export function createProject({ stencil, root = process.cwd(), resolveImports, generatedTags = true, onUnported, sassCss }) {
   const filter = createFileFilter(stencil.include ?? [/\.tsx?$/], stencil.exclude ?? ['node_modules/**']);
   const docsOn = !!stencil.docs;
   const typesOn = !!stencil.types;
-  const tools = createStyleTools(() => root);
+  const tools = createStyleTools(() => root, sassCss);
   /** tag -> docs component, tag -> compiler metadata, source file -> tags. */
   const docsRegistry = new Map();
   const metaRegistry = new Map();
@@ -163,9 +188,9 @@ export function createProject({ stencil, root = process.cwd(), resolveImports, g
   /** The files whose metadata came from Stencil's compiler. */
   const fallbackFiles = new Set();
 
-  /** The metadata of the components of one file: stencilrs', or Stencil's for a file stencilrs does not port yet. */
-  async function metaOf(file, code) {
-    const own = stencilrsMeta(file, code, { resolveImports, onUnported });
+  /** The metadata of the components of one file: stencilrs' (`result`, when the scan compiled it already), or Stencil's for a file stencilrs does not port yet. */
+  async function metaOf(file, code, result) {
+    const own = result ? metaOfResult(file, result, { onUnported }) : stencilrsMeta(file, code, { resolveImports, onUnported });
     if (own) {
       counts.stencilrs++;
       return own;
@@ -175,7 +200,8 @@ export function createProject({ stencil, root = process.cwd(), resolveImports, g
     return stencilMeta(file, code);
   }
 
-  async function register(file, code) {
+  /** The components of a file, in place of what it had before. `metas`: its metadata, when the scan has it already. */
+  async function register(file, code, metas) {
     const abs = normalizePath(file, false);
     for (const tag of tagsByFile.get(abs) ?? []) {
       docsRegistry.delete(tag);
@@ -183,7 +209,7 @@ export function createProject({ stencil, root = process.cwd(), resolveImports, g
     }
     tagsByFile.delete(abs);
     if (!hasComponentDecorator(code)) return false;
-    const items = (await metaOf(file, code)).filter((item) => item.tagName);
+    const items = (metas ?? (await metaOf(file, code))).filter((item) => item.tagName);
     if (!items.length) return false;
     if (docsOn) await tools.prepare();
     for (const item of items) {
@@ -199,12 +225,10 @@ export function createProject({ stencil, root = process.cwd(), resolveImports, g
       }
       docsRegistry.set(item.tagName, cmpMetaToDocsComponent(item, abs));
       metaRegistry.set(item.tagName, item);
-      for (const style of item.styles ?? []) {
-        for (const external of style.externalStyles ?? []) {
-          const css = normalizePath(resolve(dirname(abs), external.originalComponentPath ?? external.relativePath), false);
-          if (!tagsByStylesheet.has(css)) tagsByStylesheet.set(css, new Set());
-          tagsByStylesheet.get(css).add(item.tagName);
-        }
+      for (const sheet of stylesheetsOf(item, abs)) {
+        const css = normalizePath(sheet, false);
+        if (!tagsByStylesheet.has(css)) tagsByStylesheet.set(css, new Set());
+        tagsByStylesheet.get(css).add(item.tagName);
       }
     }
     tagsByFile.set(abs, items.map((i) => i.tagName));
@@ -222,19 +246,23 @@ export function createProject({ stencil, root = process.cwd(), resolveImports, g
         if (readFileSync(css, 'utf-8').includes('@component')) return void (unsupported = `CSS-only components (${css})`);
       } catch {}
     }
-    await Promise.all(
-      cssFiles
-        .filter((abs) => isTsSourceFile(abs) && filter(abs))
-        .map(async (abs) => {
-          let code;
-          try {
-            code = readFileSync(abs, 'utf-8');
-          } catch {
-            return;
-          }
-          await register(abs, code);
-        }),
-    );
+    if (!docsOn && !typesOn) return; // `include` / `exclude` only: nothing reads the registries
+    const sources = [];
+    for (const abs of cssFiles) {
+      if (!isTsSourceFile(abs) || !filter(abs)) continue;
+      try {
+        const code = readFileSync(abs, 'utf-8');
+        if (hasComponentDecorator(code)) sources.push([abs, code]);
+      } catch {}
+    }
+    // One batch, on every core and off the main thread.
+    const results = await transpileMany(sources.map(([abs, code]) => ({ source: code, options: metaOptions(abs, { resolveImports }) })));
+    const metas = await Promise.all(sources.map(([abs, code], i) => metaOf(abs, code, results[i].error ? undefined : results[i])));
+    if (stencil.docs === true) await tools.precompile(sources.flatMap(([abs], i) => metas[i].flatMap((item) => stylesheetsOf(item, abs))));
+    // In the order of the files, those Stencil's compiler read last.
+    const byStencil = (i) => fallbackFiles.has(normalizePath(sources[i][0], false));
+    for (const wave of [false, true]) await Promise.all(sources.map(([abs, code], i) => (byStencil(i) === wave ? register(abs, code, metas[i]) : null)));
+    tools.release();
   }
 
   /** The `docs`-and-`types` config; `undefined` when it can't be read (`unsupported`). */

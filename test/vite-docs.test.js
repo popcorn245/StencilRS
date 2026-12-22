@@ -241,3 +241,78 @@ test('a project with CSS-only components is left to @stencil/unplugin', async ()
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+// Many components, one shared types file, names that collide (`Color` twice: `Color1`) or are not plain words (`$`): what the generator skips must not matter.
+test('types: names shared by many components, renamed names and names with `$`', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'stencilrs-names-'));
+  const cwd = process.cwd();
+  const put = (name, text) => (mkdirSync(join(dir, name, '..'), { recursive: true }), writeFileSync(join(dir, name), text));
+  try {
+    put('src/shared.ts', `export interface Color { a: string }\nexport interface ColorMap { b: string }\nexport interface Item$ { c: string }\nexport type Mode = 'a' | 'b';\n`);
+    put('src/other.ts', `export interface Color { z: number }\nexport interface Item$ { y: number }\nexport type Mode = 'c';\n`);
+    put('entry.js', 'export default 1;\n');
+    const names = ['shared', 'other', 'shared', 'other', 'shared'];
+    names.forEach((from, i) =>
+      put(
+        `src/c${i}.tsx`,
+        `import { Component, Prop, Event, EventEmitter, Method, h } from '@stencil/core';
+import { Color, Item$, Mode } from './${from}';
+import { ColorMap } from './shared';
+/** Component ${i}. */
+@Component({ tag: 'n-c${i}' })
+export class NC${i} {
+  @Prop() color: Color;
+  @Prop() both: Color | ColorMap | Record<string, Color[]>;
+  @Prop() item: Item$ | string;
+  @Prop() text: 'Color' | Mode = 'Color';
+  @Event() picked: EventEmitter<{ color: Color; mode: Mode }>;
+  @Method() async take(color: Color, item?: Item$): Promise<ColorMap> { return null; }
+  render() { return <p />; }
+}
+`,
+      ),
+    );
+    process.chdir(dir);
+    await build({ root: dir, configFile: false, logLevel: 'silent', plugins: [stencilrs({ types: true })], build: { write: false, lib: { entry: join(dir, 'entry.js'), formats: ['es'], fileName: 'out' } } });
+    const out = readFileSync(join(dir, 'src/components.d.ts'), 'utf8');
+    assert.match(out, /^import \{ Color, ColorMap, Item\$, Mode \} from ".\/shared";\nimport \{ Color as Color1, Item\$ as Item\$1, Mode as Mode1 \} from ".\/other";$/m);
+    names.forEach((from, i) => {
+      const body = out.slice(out.indexOf(`    interface NC${i} {`)).split('\n    }\n')[0];
+      const [color, mode] = from === 'shared' ? ['Color', 'Mode'] : ['Color1', 'Mode1'];
+      assert.ok(body.includes(`"color": ${color};`), body);
+      assert.ok(body.includes(`"both": ${color} | ColorMap | Record<string, ${color}[]>;`), body);
+      assert.ok(body.includes(`"take": (color: ${color}, item?: Item$) => Promise<ColorMap>;`), body);
+      assert.ok(body.includes(`"text": 'Color' | ${mode};`), body);
+    });
+  } finally {
+    process.chdir(cwd);
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('docs compile each stylesheet once, with the compiler given for the component stylesheets; include alone reads no component', async () => {
+  const cwd = process.cwd();
+  process.chdir(project);
+  try {
+    const { createProject } = await import('../vite-project.js');
+    const run = async (stencil) => {
+      const sheets = [];
+      const p = createProject({ stencil, root: project, resolveImports: true, sassCss: async (source, file) => (sheets.push(file), source) });
+      await p.start();
+      return { p, sheets };
+    };
+    const docs = await run({ docs: true, exclude: ['node_modules/**', 'src/elsewhere/**'] });
+    assert.deepEqual(docs.sheets, [join(project, 'src/panel/panel.scss')]);
+    assert.deepEqual(docs.p.docsComponents().map((c) => c.tag), ['doc-skipped', 'doc-plain', 'doc-panel'], 'the order does not depend on which stylesheet is compiled first');
+    assert.ok(docs.p.docsComponents()[2].styles.some((s) => s.name === '--panel-color'));
+    // An edit reads the stylesheet as it is then.
+    await docs.p.changed(join(project, 'src/panel/panel.tsx'));
+    assert.equal(docs.sheets.length, 2);
+    const filterOnly = await run({ include: ['src/**'] });
+    assert.deepEqual(filterOnly.sheets, []);
+    assert.deepEqual(filterOnly.p.counts, { stencilrs: 0, stencil: 0 });
+    assert.equal(filterOnly.p.unsupported, null);
+  } finally {
+    process.chdir(cwd);
+  }
+});

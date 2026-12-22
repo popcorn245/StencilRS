@@ -40,6 +40,12 @@ export function scanTags(code) {
 export function tagUses(ctx, files, scanned) {
   const known = new Set(files.values());
   const direct = new Map();
+  const imports = new Map(); // module -> the project's modules it imports: a helper that many tags share is asked for once
+  const importsOf = (id) => {
+    let list = imports.get(id);
+    if (!list) imports.set(id, (list = (ctx.getModuleInfo(id)?.importedIds ?? []).filter((next) => !next.includes('/node_modules/') && !next.startsWith('\0'))));
+    return list;
+  };
   for (const [file, tag] of files) {
     const uses = new Set();
     const seen = new Set([file]);
@@ -47,8 +53,8 @@ export function tagUses(ctx, files, scanned) {
     while (queue.length) {
       const id = queue.shift();
       for (const name of scanned.get(id) ?? []) if (known.has(name)) uses.add(name);
-      for (const next of ctx.getModuleInfo(id)?.importedIds ?? []) {
-        if (seen.has(next) || next.includes('/node_modules/') || next.startsWith('\0')) continue;
+      for (const next of importsOf(id)) {
+        if (seen.has(next)) continue;
         seen.add(next);
         // Another component's file: it is a use, and its own uses come with it.
         if (files.has(next)) uses.add(files.get(next));
@@ -59,7 +65,8 @@ export function tagUses(ctx, files, scanned) {
     direct.set(tag, uses);
   }
   const closure = {};
-  for (const tag of direct.keys()) {
+  // By name: the order of `files` is the order their compiles finished in, and the manifest is part of the entry's code.
+  for (const tag of [...direct.keys()].sort()) {
     const all = new Set();
     const queue = [...direct.get(tag)];
     while (queue.length) {
