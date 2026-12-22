@@ -288,13 +288,15 @@ const resolveSpecifier = (specifier, importer) => {
 const depsFresh = (deps, stamps) =>
   deps.every(([path, was]) => {
     let now = stamps.get(path);
-    if (now === undefined) {
-      const st = statSync(path, { bigint: true, throwIfNoEntry: false });
-      now = st?.isFile() ? `${st.mtimeNs}:${st.size}` : null;
-      stamps.set(path, now);
-    }
+    if (now === undefined) stamps.set(path, (now = stampOf(path)));
     return now === was;
   });
+const stampOf = (path) => {
+  const st = statSync(path, { bigint: true, throwIfNoEntry: false });
+  return st?.isFile() ? `${st.mtimeNs}:${st.size}` : null;
+};
+/** What a transpile's result depends on besides its source: `result.deps`, and the ancestors' files, which `deps` does not list. */
+const depsOf = (result) => [...result.deps, ...result.baseClasses.map((b) => [b, stampOf(b)])];
 
 /** tsconfig `jsx`, or @stencil/unplugin's heuristic: classic `h` when the file imports it. */
 const jsxFor = (code, tsconfigJsx) => {
@@ -1219,7 +1221,7 @@ export function stencilrs(options = {}) {
           if (isDev && !ssr) out += hmrSnippet(tagName, componentClassName);
           const value = { code: out, map };
           if (result.diagnostics.length || !result.deps) memo.delete(memoKey);
-          else memo.set(memoKey, { source: original, deps: result.deps, baseClasses: result.baseClasses, tagName, result: value });
+          else memo.set(memoKey, { source: original, deps: depsOf(result), baseClasses: result.baseClasses, tagName, result: value });
           return value;
         })();
       };
