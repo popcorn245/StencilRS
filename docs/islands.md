@@ -227,7 +227,7 @@ The client is built by `stencilrs({ hydrateClient: { islands: true } })` (docs/v
 
 **One component, many instances.** A custom element is global: once `ion-item` is defined, every `ion-item` in the page upgrades and connects, in any island. So the gate is per instance: the client wraps each class's
 `connectedCallback` as `customElements.define` is called (a guarded patch: a class without one is left alone and warned about). A host whose closest `[data-island]`, looking through the shadow roots it
-sits in, is not active yet is parked and connected by hand, in document order, when its island activates; a host of a `static` or `none` island is never connected (it is upgraded, so its
+sits in, is not active yet is parked and connected by hand, in document order (one walk of the island, so the cost follows its size), when its island activates; a host of a `static` or `none` island is never connected (it is upgraded, so its
 properties work, and nothing renders or hydrates). A tag used by both a static and a hydrated island therefore behaves per instance. A host in no island, or in one the manifest does not list, connects as usual.
 
 **One synchronous pass.** The modules of one activation (the shell and every `load` island together at boot, later one island at a time, queued) are imported with `customElements.define` held back and then all defined in
