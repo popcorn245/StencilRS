@@ -533,7 +533,8 @@ What differs from the platform while a tag is held back (everything the page can
   defined. Side effects: `'bump' in anyHtmlElement` is true while the tag is held back, and assigning `el.bump = x` on another
   element creates an own property as usual. `forceUpdate(el)` defines the tag itself.
 - Client-created instances: one `MutationObserver` on the document (childList, subtree) runs while any tag is held back and
-  defines the tag of an element that gets connected, then disconnects when nothing is held back. It is cheaper and less
+  defines the tag of an element that gets connected, then disconnects when nothing is held back. What the page adds is searched
+  with one `:not(:defined)` selector, so its cost does not grow with the number of tags held back. It is cheaper and less
   intrusive than patching `document.createElement`/`importNode`/`innerHTML`, which would not cover the parser, a framework's
   templates or `cloneNode`. The element is upgraded in the microtask after it is connected, not synchronously: code that
   creates and appends an element and then reads a getter in the same task sees a plain element (methods still work, see above;

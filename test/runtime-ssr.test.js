@@ -525,6 +525,19 @@ test('client: lazy define (wake): an instance created by app code is upgraded, a
     // A subtree inserted as HTML, with the tag deep inside; and an element the page moves is not a reason to wait.
     const { page, errors, define, tick } = await servePage(b2, await render('<ssr-gauge></ssr-gauge>', { lazyDefine: 'wake' }));
     await define();
+    // What the page adds is searched with one selector, whatever number of tags is held back.
+    const selectors = await page.evaluate(async () => {
+      const seen = new Set();
+      for (const m of ['querySelector', 'querySelectorAll']) {
+        const own = Element.prototype[m];
+        Element.prototype[m] = function (s) { seen.add(s); return own.call(this, s); };
+      }
+      for (let i = 0; i < 3; i++) document.body.append(Object.assign(document.createElement('div'), { innerHTML: '<p><b>plain</b></p>' }));
+      await new Promise((r) => setTimeout(r));
+      return [...seen];
+    });
+    assert.deepEqual(selectors, [':not(:defined)']);
+    assert.equal(await page.evaluate(() => !!customElements.get('ssr-gauge')), false);
     await page.evaluate(() => { const d = document.createElement('div'); d.innerHTML = '<p><ssr-gauge id="deep"></ssr-gauge></p>'; document.body.append(d); });
     await tick();
     assert.equal(await page.evaluate(() => document.querySelector('#deep').matches(':defined') && !!document.querySelector('#deep button')), true);
