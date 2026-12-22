@@ -629,7 +629,8 @@ export function stencilrs(options = {}) {
   /**
    * Ends the deferral once the page has loaded: no request in flight for `idle` ms (200), or `cap` ms (5000) after the server
    * starts when no request comes (a health check, a user who has not opened the page, middleware mode behind another server).
-   * Then the root is added to the watcher again, without the hiding, and Sass is loaded. A file saved meanwhile is not reported until its next
+   * Then the root is added to the watcher again, without the hiding. Sass and the project scan (`afterFirstPage`) also wait for
+   * a page that is still loading at `cap`, for up to a minute: they would take the server's time from it. A file saved meanwhile is not reported until its next
    * save: the crawl has not seen it (`ignoreInitial`), and no event was due.
    */
   const deferWatchFor = (server) => {
@@ -637,10 +638,20 @@ export function stencilrs(options = {}) {
     const { idle = 200, cap = 5000 } = typeof deferWatch === 'object' ? deferWatch : {};
     let inflight = 0;
     let idleTimer;
+    let last = 0; // when a request last came or ended
+    let closed = false;
+    let pageLoaded = false;
     const end = () => {
       stopDeferring();
       deferring = false;
       server.watcher.add(server.config.root);
+      afterPage(Date.now() + 60_000);
+    };
+    const afterPage = (until) => {
+      if (closed) return;
+      const quiet = Date.now() - last;
+      if (quiet < idle && Date.now() < until) return void setTimeout(afterPage, idle - quiet, until).unref();
+      pageLoaded = true;
       // The first edit of a stylesheet should not wait for Sass to load: 0.4 s, and nothing loaded it if the cache had every stylesheet.
       const sheet = [...cssFileToIds.values()].map(([id]) => parseStencilCssId(id).file).find((f) => /\.s[ac]ss$/.test(f));
       if (sheet && server.httpServer) void loadCss.warm(sheet);
@@ -654,10 +665,12 @@ export function stencilrs(options = {}) {
       stopDeferring = () => {};
     };
     server.middlewares.use((req, res, next) => {
-      if (!deferring) return next();
+      if (pageLoaded) return next();
+      last = Date.now();
       inflight++;
       clearTimeout(idleTimer);
       res.once('close', () => {
+        last = Date.now();
         if (--inflight > 0 || !deferring) return;
         idleTimer = setTimeout(end, idle);
         idleTimer.unref();
@@ -666,7 +679,7 @@ export function stencilrs(options = {}) {
     });
     // Middleware mode has no `httpServer` to close: the server's own `close` stops the timers.
     const close = server.close;
-    server.close = () => (stopDeferring(), close.call(server));
+    server.close = () => ((closed = true), stopDeferring(), close.call(server));
   };
 
   const reportCheck = (r) => {

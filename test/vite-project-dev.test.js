@@ -92,3 +92,19 @@ test('the dev server answers before it scans the project; the docs module waits 
     await server.close();
   }
 });
+
+test('a page still loading at the cap keeps the project scan waiting until its requests stop', async () => {
+  rmSync(dts, { force: true });
+  const server = await createServer({ root, configFile: false, logLevel: 'silent', plugins: stencilrs({ types: true, deferWatch: { idle: 400, cap: 300 } }), server: { port: 0, host: '127.0.0.1' }, optimizeDeps: { noDiscovery: true, include: [] } });
+  await server.listen();
+  try {
+    for (let i = 0; i < 25; i++) {
+      await (await fetch(`${server.resolvedUrls.local[0]}src/card.tsx?n=${i}`)).text();
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    assert.equal(existsSync(dts), false, 'more than a second of requests, and no scan beside them');
+    await until(() => existsSync(dts));
+  } finally {
+    await server.close();
+  }
+});
