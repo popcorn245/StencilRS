@@ -82,6 +82,18 @@ runtimes (`npx vitest run --config vitest.rs.config.ts`). Ionic's 95 components 
 maps any string but a missing attribute to `true` for a boolean member); Stencil 4 read the string `"false"` as `false`. Leave the
 attribute out, or set the property (`checked={false}`), for false.
 
+## Updates cost what changed
+
+Counted by `test/runtime-update-scale.test.js` and `test/signals-watch-scale.test.js`, so they stay that way:
+
+- A light-DOM (or scoped) host that re-renders does not go through its slotted children, however many it holds.
+- A list a light-DOM host relocates (`<my-box>{items.map(...)}</my-box>`) holds one node per item when the item is text or a template with
+  one root, as a list anywhere else does. Reversing, trimming or clearing it is linear (it was quadratic: 16,000 rows, 3.2 s → 0.06 s to reverse).
+- A slotted child taken out with `el.remove()`, or moved to another host, stays where it was put, and its old host lets it go.
+- `@Listen` on `window`, `document` and `body` is off while the component is disconnected, as in Stencil: a page that mounts and removes
+  components does not collect listeners, or the elements behind them.
+- A write to a TC39 signal, or the end of a binding, costs the parts it reaches, not every signal on the page.
+
 ## Not yet
 
 - Stencil's lazy loader (per-tag loading is the plugin's `lazy` option instead: [vite-plugin.md](./vite-plugin.md#loading-components-per-tag-lazy))
