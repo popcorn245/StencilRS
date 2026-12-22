@@ -47,7 +47,8 @@ A component's first load follows Stencil's schedule, not the connect:
   defined later (`ion-toolbar` after `ion-title`) has its listeners by then. `emit()` still returns the event; it has not
   been dispatched yet when called there.
 - Slot relocation (light DOM) leaves a child that is already where its slot is (only the render's own markers between)
-  where it is, as Stencil does: it is not disconnected and connected again by the parent's first render.
+  where it is, as Stencil does: it is not disconnected and connected again by the parent's first render. The check stops at the first
+  other element, so many children alternating between two slots cost one look each.
 - Updates are unchanged: a state or prop change renders on a microtask.
 - The server renderer (`__RS_SERVER__`) still loads synchronously, and a resumable component that waits
   for an event loads when woken (see Resuming).

@@ -1207,7 +1207,7 @@ class SlotPart {
     for (let i = nodes.length - 1; i >= 0; i--) {
       const n = nodes[i];
       let at = n.parentNode === parent;
-      if (at) for (let x = n.nextSibling; x !== ref; x = x.nextSibling) if (x.nodeType !== 8 && x.nodeType !== 3) at = false;
+      if (at) for (let x = n.nextSibling; at && x !== ref; x = x.nextSibling) if (x.nodeType !== 8 && x.nodeType !== 3) at = false;
       if (!at && !(F_HYDRATE && this.host && this.host.__adoptMap && n.parentNode === parent)) ins(parent, n, ref);
       ref = n;
     }
