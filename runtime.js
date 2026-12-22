@@ -1697,6 +1697,11 @@ export class Base extends (F_LIGHT ? Light : HTMLElement) {
       if (F_LAZYH && server && !H) return whenHydrate(() => this.isConnected && this.connectedCallback());
       this.__f |= CONNECTED_ONCE;
       const id = server ? H.sid(this) : null;
+/** `@Listen`'s listeners on window, document and body: off while `el` is disconnected, or the page would hold and call every element ever removed. */
+const onPage = (el, how) => {
+  if (el._l) for (const [on, ev, fn] of el._l) on[how](ev, fn);
+};
+
       if (!F_HYDRATE && !SERVER && !noHydrate && this.hasAttribute('s-rs')) err('stencilrs: server-rendered page, build without hydration (runtimeFeatures)'), (noHydrate = 1);
       const wait = F_RESUME && id !== null && H.resumable(this, id);
       if (this._e) {
@@ -1707,7 +1712,9 @@ export class Base extends (F_LIGHT ? Light : HTMLElement) {
       if (O_REFLECT && id === null) meta.reflectAll(this);
       if (O_LISTEN) {
         for (const [ev, method, target] of meta.listeners) {
-          (target === 'window' ? window : target === 'document' ? document : target === 'body' ? document.body : this).addEventListener(ev, (e) => this[method](e));
+          const fn = (e) => this[method](e);
+          if (target) (this._l ||= []).push([target === 'window' ? window : target === 'document' ? document : document.body, ev, fn]);
+          else this.addEventListener(ev, fn);
         }
       }
       if (O_HOOKS && this.__connected) {
@@ -1746,6 +1753,7 @@ export class Base extends (F_LIGHT ? Light : HTMLElement) {
   }
 }
 if (F_SIGNALS) {
+        onPage(this, 'addEventListener');
   Base.prototype.__schedule = function () { schedEl(this); };
   Base.prototype.__rerender = function () {
     if (this.__f & (QUEUED | RENDERING) || !(this.__f & HAS_LOADED) || (F_RESUME && this.__lazy)) return schedEl(this);
@@ -1760,11 +1768,13 @@ if (F_HOT) {
 }
 
 /** `<Host>` and `<Fragment>` for `h()` called directly; compiled JSX never reaches them. */
+      if (O_LISTEN) onPage(this, 'addEventListener');
 export const Host = { __host: true };
 export const Fragment = (_props, children) => children;
 
 /** Stencil's `h()`, for code that calls it directly: a vnode the node parts render. */
 export function h(tag, props, ...children) {
+    if (O_LISTEN) onPage(this, 'removeEventListener');
   children = children.flat(Infinity);
   if (typeof tag === 'function' && tag !== Fragment) return fc(tag, props || {}, children);
   if (tag === Host) throw new Error('stencilrs runtime: h(Host) is not supported; use JSX');
