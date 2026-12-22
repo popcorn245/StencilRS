@@ -5,11 +5,15 @@
 import { mkdirSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { brotliCompressSync, constants, gzipSync } from 'node:zlib';
+import { promisify } from 'node:util';
+import { brotliCompress, constants, gzip } from 'node:zlib';
 
 import { createStringRenderer } from './runtime-string.js';
 import { NOT_FOUND } from './page.js';
 import { SHELL_VERSION, headHtml, holeClose, holeOpen, linksOf, paramsHash, pathOf, routeKey, stateScript } from './pages-shared.js';
+
+const brotli = promisify(brotliCompress);
+const gzipAsync = promisify(gzip);
 
 /** `<!--rs-head-->` and `<!--rs-page-->` in the document template: where the head of the page and the page go. */
 export const DEFAULT_TEMPLATE = '<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n<meta name="viewport" content="width=device-width, initial-scale=1">\n<!--rs-head-->\n</head>\n<body>\n<!--rs-page-->\n</body>\n</html>\n';
@@ -152,6 +156,17 @@ export async function prerenderPages(o) {
   const table = [];
   const stats = { shells: 0, bytes: 0, holes: 0 };
   const seenRoutes = new Map();
+  // Brotli at its best level takes longer than the render: it runs on zlib's threads while the next shells render, `concurrency` files at a time at most.
+  const compressing = new Set();
+  const compressFile = async (file, html) => {
+    while (compressing.size >= concurrency) await Promise.race(compressing);
+    const job = Promise.all([
+      brotli(html, { params: { [constants.BROTLI_PARAM_QUALITY]: 11 } }).then((data) => writeFileSync(`${file}.br`, data)),
+      gzipAsync(html, { level: 9 }).then((data) => writeFileSync(`${file}.gz`, data)),
+    ]).then(() => void compressing.delete(job));
+    job.catch(() => {}); // stays in `compressing`: awaited there, and at the end
+    compressing.add(job);
+  };
   for (const page of pages) {
     const { options, tag, cls } = page;
     if (typeof options.route !== 'string') throw new Error(`stencilrs: <${tag}> has @Page but no route`);
@@ -185,18 +200,16 @@ export async function prerenderPages(o) {
           writeFileSync(join(dir, `${hash}.json`), json);
           const html = staticHtml(shell);
           writeFileSync(join(dir, `${hash}.html`), html);
-          if (compress) {
-            writeFileSync(join(dir, `${hash}.html.br`), brotliCompressSync(html, { params: { [constants.BROTLI_PARAM_QUALITY]: 11 } }));
-            writeFileSync(join(dir, `${hash}.html.gz`), gzipSync(html, { level: 9 }));
-          }
           entryOut.shells[hash] = { params, path: pathOf(options.route, params) };
           stats.shells++;
           stats.bytes += Buffer.byteLength(json);
           stats.holes += shell.holes.length;
+          if (compress) await compressFile(join(dir, `${hash}.html`), html);
         }),
       );
     }
   }
+  await Promise.all(compressing);
   const routes = { v: SHELL_VERSION, holeStride, ld: lazyDefineOf(render, lazyDefine), entry: relative(out, entry), template: template ?? null, hydrateChunk: hydrateChunk ?? null, routes: table };
   writeFileSync(join(out, 'routes.json'), JSON.stringify(routes));
   return { ...stats, routes: table.length, out };
