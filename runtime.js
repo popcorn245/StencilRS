@@ -1170,7 +1170,7 @@ class SlotPart {
     this.name = name;
     this.host = host;
     this.fallback = new NodePart(marker, host);
-    this.slotted = [];
+    this.slotted = new Set();
     this.cap = 16;
     this.taken = false;
     this.fb = null;
@@ -1185,7 +1185,7 @@ class SlotPart {
         if (slotName(n) !== this.name) continue;
         unhide(n);
         n.__slot = this;
-        this.slotted.push(n);
+        this.slotted.add(n);
         take.push(n);
       }
       // The marker is still in a fragment the render builds (the template, not yet in the host): the nodes are placed once
@@ -1207,30 +1207,34 @@ class SlotPart {
     for (let i = nodes.length - 1; i >= 0; i--) {
       const n = nodes[i];
       let at = n.parentNode === parent;
-      if (at) for (let x = n.nextSibling; x !== ref; x = x.nextSibling) if (x.nodeType !== 8 && x.nodeType !== 3) at = false;
+      for (let x = n.nextSibling; at && x !== ref; x = x.nextSibling) if (x.nodeType !== 8 && x.nodeType !== 3) at = false;
       if (!at && !(F_HYDRATE && this.host && this.host.__adoptMap && n.parentNode === parent)) ins(parent, n, ref);
       ref = n;
     }
   }
   /** A node the host routed here after the first render. */
   add(n) {
-    this.slotted.push(n);
-    // Nodes taken out natively (`el.remove()`) never tell the host: sweep them out when the list has doubled.
-    if (this.slotted.length > this.cap) {
-      const parent = this.m.parentNode;
-      this.slotted = this.slotted.filter((x) => x.__slot === this && x.parentNode === parent);
-      this.cap = Math.max(16, this.slotted.length * 2);
+    this.slotted.add(n);
+    // Nodes taken out natively (`el.remove()`) never tell the host: sweep them out, of the host's list too, when the list has doubled.
+    if (this.slotted.size > this.cap) {
+      for (const x of this.slotted) {
+        if (x.__slot === this && !x.parentNode) x.__slot = null, x.__lp.__slotted.delete(x);
+        if (x.__slot !== this || x.parentNode !== this.m.parentNode) this.slotted.delete(x);
+      }
+      this.cap = Math.max(16, this.slotted.size * 2);
     }
     if (this.fallback.v != null && real(n)) this.fallback.set(null);
   }
   /** A node that left (it was dropped, or another slot took it). */
   remove(n) {
-    const i = this.slotted.indexOf(n);
-    if (i >= 0) this.slotted.splice(i, 1);
+    this.slotted.delete(n);
   }
   has() {
-    this.slotted = this.slotted.filter((n) => n.__slot === this);
-    return this.slotted.some(real);
+    for (const n of this.slotted) {
+      if (n.__slot !== this) this.slotted.delete(n);
+      else if (real(n)) return true;
+    }
+    return false;
   }
 }
 
@@ -1425,6 +1429,7 @@ class Light extends HTMLElement {
       detach(n);
     }
   }
+    if (node.__lp !== undefined && node.__lp !== this) node.__lp.__slotted.delete(node); // it moves here from another host
   // Outside shadow DOM, children added after the first render go to their slot too.
   appendChild(n) {
     if (this.__slotParts === undefined) return super.appendChild(n);
@@ -1626,8 +1631,9 @@ const renderEl = (el, first) => {
       el.__late = undefined;
       for (let i = 0; i < late.length; i += 2) late[i].__place(late[i + 1]);
     }
-    if (F_LIGHT && el.__slotted !== undefined && el.__slotted.size) {
-      for (const n of el.__slotted) if (n.nodeType === 1 && !el.contains(n)) el.__stash(n);
+    // The children of a slot this render took out; those of a slot still there stay as they are (a host may hold thousands).
+    if (F_LIGHT && el.__slotParts !== undefined) {
+      for (const sp of el.__slotParts.values()) if (!el.contains(sp.m)) for (const n of el.__slotted) if (n.nodeType === 1 && slotName(n) === sp.name && !el.contains(n)) el.__stash(n);
     }
   } catch (e) {
     if (F_HYDRATE && (!F_LAZYH || H) && e === H.M) throw e;

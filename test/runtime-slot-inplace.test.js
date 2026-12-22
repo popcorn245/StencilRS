@@ -115,18 +115,18 @@ test('SlotPart.slotted is pruned when children are removed (churn stays bounded)
         const n = document.createElement('i');
         box.appendChild(n);
         n.remove(); // native: the host is not told
-        max = Math.max(max, sp.slotted.length);
+        max = Math.max(max, sp.slotted.size);
       }
       let max2 = 0;
       for (let i = 0; i < 500; i++) {
         const n = document.createElement('i');
         box.appendChild(n);
         box.removeChild(n);
-        max2 = Math.max(max2, sp.slotted.length);
+        max2 = Math.max(max2, sp.slotted.size);
       }
       const keep = document.createElement('u');
       box.appendChild(keep);
-      return { max, max2, len: sp.slotted.length, text: box.querySelector('div').children.length };
+      return { max, max2, len: sp.slotted.size, text: box.querySelector('div').children.length };
     });
     assert.ok(r.max <= 33, `slotted grew to ${r.max}`);
     assert.ok(r.max2 <= r.max, 'removeChild keeps it as small');
