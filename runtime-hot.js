@@ -2,15 +2,27 @@
 // ships. While it is loaded the runtime also warns when hydration falls back.
 import { __hot, define } from './runtime.js';
 
-/** Live instances per tag. */
+/** Live instances per tag, wherever they are (a component's shadow root is out of `querySelectorAll`'s reach). */
 const live = new Map();
+const instances = function* (tag) {
+  for (const ref of live.get(tag) ?? []) {
+    const el = ref.deref();
+    if (el) yield el;
+  }
+};
+/** Drops the elements that are gone once a tag's set has doubled: a page that replaces its rows all day keeps the live ones only. */
+const prune = (set) => {
+  for (const ref of set) if (!ref.deref()) set.delete(ref);
+  set.limit = Math.max(1000, set.size * 2);
+};
 const { sheets, cssText } = __hot({
   track(el) {
     const tag = el.constructor.__meta?.tag;
     if (!tag) return;
     let set = live.get(tag);
-    if (!set) live.set(tag, (set = new Set()));
+    if (!set) live.set(tag, (set = Object.assign(new Set(), { limit: 1000 })));
     set.add(new WeakRef(el));
+    if (set.size > set.limit) prune(set);
   },
   /**
    * A custom element can't be defined twice, so the new class's methods, accessors and metadata
@@ -21,11 +33,16 @@ const { sheets, cssText } = __hot({
     for (const [k, d] of Object.entries(Object.getOwnPropertyDescriptors(New.prototype))) {
       if (k !== 'constructor') Object.defineProperty(Old.prototype, k, d);
     }
+    // A base class or mixin that changed is another object: the members a component inherits come from it.
+    const parent = Object.getPrototypeOf(New);
+    if (Object.getPrototypeOf(Old) !== parent) {
+      Object.setPrototypeOf(Old, parent);
+      Object.setPrototypeOf(Old.prototype, parent.prototype);
+    }
     Object.assign(Old.__meta, New.__meta);
     sheets.delete(Old);
-    for (const ref of live.get(meta.tag) || []) {
-      const el = ref.deref();
-      if (el?.isConnected && el.__f & 1 /* loaded */) {
+    for (const el of instances(meta.tag)) {
+      if (el.isConnected && el.__f & 1 /* loaded */) {
         el.__hostT = null;
         el.__render(false);
       }
@@ -40,7 +57,8 @@ const importMetaHot = import.meta.hot;
 if (importMetaHot) {
   importMetaHot.on('stencil:hmr-style', ({ tagName, mode, css }) => {
     const Cstr = customElements.get(tagName);
-    if (!Cstr?.__meta) return location.reload();
+    if (!Cstr) return; // not on this page (yet): its module is loaded with the new style
+    if (!Cstr.__meta) return location.reload();
     const m = mode && mode !== '$' ? mode : '$';
     const id = m === '$' ? tagName : `${tagName}-${m}`;
     const style = Cstr.__meta.style;
@@ -53,14 +71,20 @@ if (importMetaHot) {
       sheet.replaceSync(cssText(css));
       done = true;
     }
-    for (const el of document.querySelectorAll(tagName)) {
-      for (const root of [el.shadowRoot, el.getRootNode()]) {
-        for (const st of root?.querySelectorAll?.(`style[sty-id="${id}"]`) ?? []) {
-          st.textContent = cssText(css);
-          done = true;
-        }
+    let any = false;
+    const roots = new Set(); // each once: a list of 10,000 rows shares one
+    for (const el of instances(tagName)) {
+      if (!el.isConnected) continue;
+      any = true;
+      roots.add(el.getRootNode());
+      if (el.shadowRoot) roots.add(el.shadowRoot);
+    }
+    for (const root of roots) {
+      for (const st of root.querySelectorAll?.(`style[sty-id="${id}"]`) ?? []) {
+        st.textContent = cssText(css);
+        done = true;
       }
     }
-    if (!done && document.querySelector(tagName)) location.reload();
+    if (!done && any) location.reload();
   });
 }

@@ -26,7 +26,7 @@ cold `vite build` of the ui-kit loads `typescript`, `@stencil/core`'s compiler o
 | `buildStart` | loads `stencil.config.*` (`signalBacking`, `compat`, `hydratedFlag`); with `docs` / `types`, scans the project; writes the virtual global stylesheets, if a stylesheet imports one; `components.d.ts` with `types` | stencilrs for the project scan and `components.d.ts` (it reads `srcDir` and `signalBacking` from `stencil.config.*` with jiti); unplugin, loaded when a stylesheet imports a virtual global stylesheet (a text scan, as unplugin does) |
 | `configResolved` | `isDev`, whether to fold flags, the root | both |
 | `configureServer` | watches added / deleted files for docs, virtual stylesheets, `types` | stencilrs for docs and `types`; unplugin for the virtual stylesheets, when loaded |
-| `handleHotUpdate` | `stencil:hmr` for a changed component, `stencil:hmr-style` (the new CSS text, swapped in place: no component re-request, state kept; `stencil:hmr` when it cannot be had) for a changed stylesheet; virtual stylesheets; docs; `types` | stencilrs for its components, stylesheets, docs (`stencil:docs-update`) and `types`; then unplugin's, when loaded |
+| `handleHotUpdate` | `stencil:hmr` for a changed component; its stylesheets; virtual stylesheets; docs; `types` | stencilrs for its components, base classes, types and stylesheets ("Hot reload" below), docs (`stencil:docs-update`) and `types`; then unplugin's, when loaded |
 | `transform` (rebuilds) | a watch rebuild runs `transform` for every module again; a component's result is kept by module id and reused while its exact source and every file the compile read (imports followed by `resolveImports`, tsconfigs, reported by `transpile` as `deps`) are unchanged | n/a |
 | `watchChange` | nothing under Vite | n/a |
 | `optimizeDeps`, `define`, `ssr`, core / runtime aliases, app-data | not set by unplugin | n/a (the app-data module is the runtime's) |
@@ -298,6 +298,20 @@ formatters (least recently used goes first), and a call that throws caches nothi
 
 What can be observed: two calls with equal arguments return the same object (`a === b`), and a formatter built without a `timeZone` keeps the time zone that was current when it was first built.
 Code that mutates a formatter or compares identities would see that; turn the option off for it.
+
+## Hot reload
+
+What an edit does to an open page, for both runtimes (`hmr-client.js`, `runtime-hot.js`). The page is not reloaded and live elements keep their state.
+
+| Edited | Sent |
+|---|---|
+| a component | the component's module (Vite's own update; `stencil:hmr` is still sent for listeners of unplugin's event) |
+| a module components import | every component that imports it, directly or not |
+| a base class or mixin | the base class and every component that inherits from it, compiled again: the members they inherit are in their metadata |
+| a type a prop or event is declared with (`import type`) | the components that compile to something else with it, usually none |
+| a stylesheet, or a Sass partial | the new CSS of each stylesheet it is in (`stencil:hmr-style`), swapped in place: no module is requested |
+
+A class field's initial value and a constructor are those of the first class for elements that exist and for new ones, until the next page load: a custom element cannot be defined twice.
 
 ## Folders the dev server does not watch (`watchIgnore`)
 

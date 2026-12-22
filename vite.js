@@ -74,6 +74,7 @@ const SCRIPT_RE = /\.[cm]?[jt]sx?$/;
 const SIDE_EFFECT_IMPORT_RE = /^[ \t]*import\s*(["'])([^"'\n]+)\1\s*;?[ \t]*$/gm;
 const RUNTIME_STRING_FILE = fileURLToPath(new URL('./runtime-string.js', import.meta.url));
 const RUNTIME_HOT_FILE = fileURLToPath(new URL('./runtime-hot.js', import.meta.url));
+const HMR_CLIENT_FILE = fileURLToPath(new URL('./hmr-client.js', import.meta.url));
 // The runtime's own files: what a module imports from them is not a use of the runtime (`runtimeFeatures`).
 // Forward slashes: Vite's module ids use them on Windows too, and `fileURLToPath` gives backslashes there. A backslash entry never
 // matched, so the feature scan loaded runtime.js, whose own transform waits for that scan: a build that never ends on Windows.
@@ -181,7 +182,7 @@ const lazyProject = (options) => {
   };
 };
 const slash = (p) => p.replaceAll('\\', '/');
-const OWN_RUNTIME_SET = new Set([RUNTIME_FILE, RUNTIME_HOT_FILE, SIGNALS_FILE, ...['runtime-hydrate.js', 'runtime-server.js', 'islands-client.js', 'lazy-client.js'].map((f) => fileURLToPath(new URL(`./${f}`, import.meta.url)))].map(slash));
+const OWN_RUNTIME_SET = new Set([RUNTIME_FILE, RUNTIME_HOT_FILE, HMR_CLIENT_FILE, SIGNALS_FILE, ...['runtime-hydrate.js', 'runtime-server.js', 'islands-client.js', 'lazy-client.js'].map((f) => fileURLToPath(new URL(`./${f}`, import.meta.url)))].map(slash));
 const RUNTIME_HYDRATE_FILE = slash(fileURLToPath(new URL('./runtime-hydrate.js', import.meta.url)));
 const OWN_RUNTIME_FILES = { has: (file) => OWN_RUNTIME_SET.has(slash(file)) };
 const SIGNALS_FILE_SLASH = slash(SIGNALS_FILE);
@@ -288,13 +289,13 @@ const resolveSpecifier = (specifier, importer) => {
 const depsFresh = (deps, stamps) =>
   deps.every(([path, was]) => {
     let now = stamps.get(path);
-    if (now === undefined) {
-      const st = statSync(path, { bigint: true, throwIfNoEntry: false });
-      now = st?.isFile() ? `${st.mtimeNs}:${st.size}` : null;
-      stamps.set(path, now);
-    }
+    if (now === undefined) stamps.set(path, (now = stampOf(path)));
     return now === was;
   });
+const stampOf = (path) => {
+  const st = statSync(path, { bigint: true, throwIfNoEntry: false });
+  return st?.isFile() ? `${st.mtimeNs}:${st.size}` : null;
+};
 
 /** tsconfig `jsx`, or @stencil/unplugin's heuristic: classic `h` when the file imports it. */
 const jsxFor = (code, tsconfigJsx) => {
@@ -316,55 +317,15 @@ const readTsconfigOptions = (root) => {
   }
 };
 
-/**
- * Client side of `stencil:hmr-style`: swaps a component's stylesheet in place (the Stencil runtime's scope id is `sc-<tag>[-<mode>]`).
- * Shadow roots adopt one shared sheet per component (`replaceSync` reaches every instance and the runtime's own `styles` entry);
- * scoped and unconstructable styles are `style[sty-id]` elements in the document head or an enclosing shadow root. Returns false
- * when it finds nothing it can swap with confidence, and the caller re-imports the component.
- */
-const STYLE_SWAP = `function(d, reg) {
-  var ids = ['sc-' + d.tagName + (d.mode ? '-' + d.mode : '')];
-  var els = Array.from(document.querySelectorAll(d.tagName));
-  if (!els.length) return false;
-  var done = false, sheets = new Set(), nodes = new Set();
-  els.forEach(function(el) {
-    var sr = el.shadowRoot;
-    if (sr && sr.adoptedStyleSheets && sr.adoptedStyleSheets.length === 1) sheets.add(sr.adoptedStyleSheets[0]);
-    [sr, el.getRootNode()].forEach(function(root) {
-      if (!root || !root.querySelectorAll) return;
-      ids.forEach(function(id) { root.querySelectorAll('style[sty-id="' + id + '"]').forEach(function(n) { nodes.add(n); }); });
-    });
-  });
-  // The runtime's own entry, which a component added later is styled from (a sheet is the one adopted above, a string is replaced).
-  var cur = reg && reg.get && reg.get(ids[0]);
-  if (typeof cur === 'string') reg.set(ids[0], d.css);
-  else if (cur && cur.replaceSync) { cur.replaceSync(d.css); done = true; }
-  sheets.forEach(function(s) { s.replaceSync(d.css); done = true; });
-  nodes.forEach(function(n) { n.textContent = d.css; done = true; });
-  return done;
-}`;
-
-/** @stencil/unplugin's Vite HMR client snippet (transform.ts `buildHmrSnippet`). */
-const hmrSnippet = (tagName, className) => {
-  const tag = JSON.stringify(tagName);
-  return (
-    `\nimport * as __stencil_core__ from '${RUNTIME_ID}';` +
-    `\n${className}.__stencil_module__ = import.meta.url;` +
-    `\nif (import.meta.hot && !import.meta.url.includes('s-hmr=')) {` +
-    `\n  import.meta.hot.accept(() => {});` +
-    `\n  import.meta.hot.on('stencil:hmr', function({ tagName }) {` +
-    `\n    if (tagName === ${tag}) {` +
-    `\n      var v = Date.now().toString(36);` +
-    `\n      document.querySelectorAll(${tag}).forEach(function(el) { el['s-hmr'] && el['s-hmr'](v); });` +
-    `\n    }` +
-    `\n  });` +
-    `\n  import.meta.hot.on('stencil:hmr-style', function(d) {` +
-    `\n    if (d.tagName !== ${tag}) return;` +
-    `\n    if (!(${STYLE_SWAP})(d, __stencil_core__.styles)) { var v = Date.now().toString(36); document.querySelectorAll(${tag}).forEach(function(el) { el['s-hmr'] && el['s-hmr'](v); }); }` +
-    `\n  });` +
-    `\n}`
-  );
-};
+/** What a component module ends with in dev: it accepts itself, and hands its class to hmr-client.js, which applies it to the page. */
+const hmrSnippet = (tagName, className) =>
+  `\nimport * as __stencil_core__ from '${RUNTIME_ID}';` +
+  `\nimport { hot as __stencil_hot__ } from ${JSON.stringify(slash(HMR_CLIENT_FILE))};` +
+  `\n${className}.__stencil_module__ = import.meta.url;` +
+  `\nif (import.meta.hot) {` +
+  `\n  import.meta.hot.accept(() => {});` +
+  `\n  __stencil_hot__(__stencil_core__, ${JSON.stringify(tagName)}, ${className});` +
+  `\n}`;
 
 /** What @stencil/unplugin's `mode: 'spec-page'` passes to `transpileSync` (transformStencil). */
 const SPEC_PAGE_OPTIONS = {
@@ -614,6 +575,18 @@ export function stencilrs(options = {}) {
   // every file the compile read (`resolveImports`: imported modules, tsconfigs) are unchanged. Only clean results
   // are kept (no diagnostics, not the fallback), so a reused one has nothing to replay but the result.
   const memo = new Map();
+  // Dev: what each component module was compiled from, for an edit of a file it does not import at run time (`hotUpdate`): module id -> its source, options
+  // and output; the files its types were read from, and the ones its base classes are in -> the ids of the components.
+  const compiled = new Map();
+  const readBy = new Map();
+  const inheritedBy = new Map();
+  const noteCompiled = (id, source, options, result) => {
+    if (!isServe) return;
+    compiled.set(id, { source, options, code: result.code });
+    const link = (map, file) => map.get(file)?.add(id) ?? map.set(file, new Set([id]));
+    for (const [file, stamp] of result.deps ?? []) if (stamp && !file.endsWith('.json')) link(readBy, posix(file));
+    for (const file of result.baseClasses) link(inheritedBy, posix(file));
+  };
   // `fs.stat` results of the current build, for `depsFresh`.
   let stamps = new Map();
   const runtimeByDir = new Map();
@@ -734,14 +707,12 @@ export function stencilrs(options = {}) {
   // Component stylesheets served here.
   const serveCss = true;
   const loadCss = createCssPipeline(cssOptions);
-  // For HMR, as @stencil/unplugin's cssFileToTagNames / cssRealToVirtualIds.
-  const cssFileToTags = new Map();
+  // For HMR, as @stencil/unplugin's cssRealToVirtualIds.
   const cssFileToIds = new Map();
-  const trackCss = (file, tag, id) => {
-    if (!cssFileToTags.has(file)) cssFileToTags.set(file, new Set());
-    cssFileToTags.get(file).add(tag);
-    if (!cssFileToIds.has(file)) cssFileToIds.set(file, new Set());
-    cssFileToIds.get(file).add(id);
+  const trackCss = (file, id) => {
+    const key = posix(file);
+    if (!cssFileToIds.has(key)) cssFileToIds.set(key, new Set());
+    cssFileToIds.get(key).add(id);
   };
 
   /** The `stencil:hmr-style` payloads (`{ tagName, mode, encapsulation, css }`) of a changed stylesheet; null when one cannot be had. */
@@ -764,22 +735,51 @@ export function stencilrs(options = {}) {
     }
   };
 
-  /** The HMR modules for a changed component or stylesheet; undefined when the file is neither. */
-  const hotUpdate = async ({ file, server }) => {
-    const tags = new Set(cssFileToTags.get(file));
-    const tagName = fileToTag.get(file.replaceAll('\\', '/'));
-    if (tagName) tags.add(tagName);
-    if (!tags.size) return undefined;
-    // A changed stylesheet: drop its modules, then reload the components that import it.
-    for (const id of cssFileToIds.get(file) ?? []) {
-      const mod = server.moduleGraph.getModuleById?.(id) ?? server.moduleGraph.idToModuleMap?.get(id);
-      if (mod) server.moduleGraph.invalidateModule(mod, new Set(), Date.now(), true);
+  /** The modules (Vite's nodes) of the components in `ids`, to be compiled again: what they were compiled from changed, not their own text. */
+  const recompile = (ids, server) => {
+    const mods = [];
+    for (const id of ids) {
+      const mod = server.moduleGraph.getModuleById(id);
+      if (!mod) continue;
+      server.moduleGraph.invalidateModule(mod, new Set(), Date.now(), true);
+      mods.push(mod);
     }
+    return mods;
+  };
+
+  /** Of the components whose compile read `file` (a type's declaration: no import in the output, so not in Vite's graph), those that compile to something else now. */
+  const changedByDependency = async (file) => {
+    const changed = await Promise.all(
+      [...(readBy.get(file) ?? [])].map(async (id) => {
+        const { source, options, code } = compiled.get(id);
+        return (await transpileAsync(source, options)).code === code ? null : id;
+      }),
+    );
+    return changed.filter(Boolean);
+  };
+
+  /** The HMR modules for a changed component, base class, type or stylesheet; undefined when the file is none of them. */
+  const hotUpdate = async ({ file, server, modules }) => {
+    const key = posix(file);
+    const tagName = fileToTag.get(key);
+    // The component's module accepts itself: Vite sends the update. The event is for whoever listens to unplugin's.
+    if (tagName) server.ws.send({ type: 'custom', event: 'stencil:hmr', data: { tagName } });
+    const inherited = new Set(inheritedBy.get(key));
+    if (inherited.size || readBy.has(key)) {
+      const base = inherited.size ? server.moduleGraph.getModuleById(BASE_PREFIX + key) : null; // a virtual module: Vite does not know its file
+      const dependents = recompile([...inherited, ...(await changedByDependency(key)).filter((id) => !inherited.has(id))], server);
+      return [...new Set([...modules, ...(base ? [base] : []), ...dependents])];
+    }
+    const ids = cssFileToIds.get(key);
+    if (!ids) return tagName ? modules : undefined;
+    // A changed stylesheet: drop its modules, for the next request of a component that imports it.
+    const sheets = [...ids].map((id) => server.moduleGraph.getModuleById(id)).filter(Boolean);
+    for (const mod of sheets) server.moduleGraph.invalidateModule(mod, new Set(), Date.now(), true);
     // Only a stylesheet changed: send the new text, so the page swaps the style in place and keeps every instance's state.
-    // Anything that does not come out as plain text takes today's path (`stencil:hmr`: re-import the component).
-    const styles = tagName ? null : await restyle(file);
-    if (styles) for (const data of styles) server.ws.send({ type: 'custom', event: 'stencil:hmr-style', data });
-    else for (const tag of tags) server.ws.send({ type: 'custom', event: 'stencil:hmr', data: { tagName: tag } });
+    // One that does not come out as plain text (or does not compile) is loaded again by its component.
+    const styles = await restyle(key);
+    if (!styles) return sheets;
+    for (const data of styles) server.ws.send({ type: 'custom', event: 'stencil:hmr-style', data });
     return [];
   };
 
@@ -1145,7 +1145,8 @@ export function stencilrs(options = {}) {
           // Experimental: `runtime: 'stencilrs'` compiles client components for the stencilrs runtime
           // (compiled templates, no virtual DOM). No fallback: Stencil's compiler targets its own runtime.
           if (runtime === 'stencilrs' && !ssr && !specPage) {
-            const fine = await transpileAsync(src, { file, resolveImports, componentExport: 'stencilrs', useDefineForClassFields, pageServer: !!transformOpts?.ssr, ...jsxFor(src, tsconfigJsx) });
+            const options = { file, resolveImports, componentExport: 'stencilrs', useDefineForClassFields, pageServer: !!transformOpts?.ssr, ...jsxFor(src, tsconfigJsx) };
+            const fine = await transpileAsync(src, options);
             const errors = fine.diagnostics.filter((d) => d.level === 'error' && !d.message.startsWith('stencilrs:'));
             if (errors.length) this.error(`[stencilrs] ${file}:\n${errors.map((d) => d.message).join('\n')}`);
             if (featuresOn) {
@@ -1160,6 +1161,7 @@ export function stencilrs(options = {}) {
             }
             counts.stencilrs++;
             handled.add(file);
+            noteCompiled(id, src, options, fine);
             fileToTag.set(file, fine.components[0].tagName);
             if (lazy && lazyMod) {
               scannedTags.set(file, lazyMod.scanTags(fine.code));
@@ -1196,6 +1198,7 @@ export function stencilrs(options = {}) {
 
           const { tagName, componentClassName } = result.components[0];
           fileToTag.set(file, tagName);
+          noteCompiled(id, src, transpileOptionsOf(src, file), result);
           emitSplit(this, file, tagName);
 
           const overrides = runtimeFlags({ signals: SIGNALS_IMPORT_RE.test(src), buildFlags, hydrateClient: !!hydrateClient, dev: isDev && !ssr && !specPage });
@@ -1219,7 +1222,8 @@ export function stencilrs(options = {}) {
           if (isDev && !ssr) out += hmrSnippet(tagName, componentClassName);
           const value = { code: out, map };
           if (result.diagnostics.length || !result.deps) memo.delete(memoKey);
-          else memo.set(memoKey, { source: original, deps: result.deps, baseClasses: result.baseClasses, tagName, result: value });
+          // `deps` does not name the files of base classes, whose members are in the output too.
+          else memo.set(memoKey, { source: original, deps: [...result.deps, ...result.baseClasses.map((f) => [f, stampOf(f)])], baseClasses: result.baseClasses, tagName, result: value });
           return value;
         })();
       };
@@ -1321,13 +1325,13 @@ export function stencilrs(options = {}) {
                 return fallbackPlugin.call('load', this, id);
               }
               this.addWatchFile(file);
-              if (tag) trackCss(file, tag, id);
+              if (tag) trackCss(file, id);
               // Vite's own `addWatchFile` only hands files outside the root to the watcher (the root is watched already, minus the
               // ignored folders), so a dependency inside the root costs no `fs.watch`; it is still registered, because Vite links it to
               // this module for HMR and invalidation.
               for (const dep of css.deps) {
                 this.addWatchFile(dep);
-                if (tag) trackCss(dep, tag, id);
+                if (tag) trackCss(dep, id);
               }
               return { code: css.code, map: null };
             })();
@@ -1384,7 +1388,7 @@ export function stencilrs(options = {}) {
       // A stylesheet that starts importing a virtual global stylesheet: @stencil/unplugin generates it.
       if (!fallbackPlugin.loaded && STYLE_FILE_RE.test(ctx.file) && mentionsVirtualGlobalImport(ctx.file)) await fallbackPlugin.ensure(this);
       const theirs = await fallbackPlugin.call('handleHotUpdate', this, mine ? { ...ctx, modules: mine } : ctx);
-      return theirs ?? mine;
+      return mine && theirs ? [...new Set([...mine, ...theirs])] : (theirs ?? mine);
     },
 
     async generateBundle(outputOptions, bundle) {
