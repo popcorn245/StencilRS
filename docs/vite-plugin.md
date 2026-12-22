@@ -343,6 +343,30 @@ stencilrs({ deferWatch: false }); // watch the whole root from the start, as bef
 stencilrs({ deferWatch: { idle: 500, cap: 10_000 } }); // the two times, in ms
 ```
 
+## Component tests (Vitest)
+
+**What a spec file costs is its worker, not the compiler.** With Vitest's default (`isolate: true`) every file starts a worker, loads
+jsdom and evaluates the components again; compiling them is about 2% of a run. Measured on the ui-kit (107 files, 874 tests, 137
+components, 4 cores, jsdom; same results in every row):
+
+| | Full run | Watch: one-line edit to one component |
+|---|---:|---:|
+| every file isolated, a setup file that imports every component | 56.5 s | 66 s (all 107 files) |
+| isolated, each spec importing the components it uses | 31 s | |
+| shared workers, each spec importing the components it uses | 9.9 s | 0.9 s (the 1 file that uses it) |
+
+Both changes are in the project's own config ([vitest.config.ts](../examples/ui-kit/vitest.config.ts)); the plugin does not set them:
+
+- **Share the worker where a spec allows it**: `isolate: false` for the files that leave modules and globals alone, and a second Vitest
+  project for those that call `vi.mock`, `vi.doMock` or `vi.stubGlobal`, which would leak into the next file. Run with
+  `--sequence.shuffle.files` a few times to find a spec that depends on its neighbours.
+- **Import what a spec uses, not the library** (a barrel, or `import.meta.glob` in a setup file). Every spec then depends on every
+  component, so any edit runs them all. [used-components.ts](../examples/ui-kit/harness/used-components.ts) adds a component's children by the tags it mentions.
+
+**The module cache.** Vitest 5 keeps compiled modules on disk between runs (`node_modules/.vitest-cache`). The plugin adds to its key
+what a module's source does not show: the package, the plugin's options, and, for a component, the types it reads from other files.
+A component with a base class, the base class and a stylesheet that loads partials are compiled in every run (0.1 s for all of the ui-kit).
+
 ## Component CSS options (`css`)
 
 `stencilrs({ css: { targets, minify, sass, cache } })`:

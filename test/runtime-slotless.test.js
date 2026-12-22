@@ -1,9 +1,13 @@
 // A light-DOM component whose render has no <slot> leaves its children alone (Stencil's
 // hasSlotRelocation); one with a <slot> still relocates them. Client, server and hydration.
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
+import { pathToFileURL } from 'node:url';
 
+import { transpile } from '../index.js';
 import { createRenderer } from '../runtime-server.js';
 import { chromium, skipReason } from './browser-engine.mjs';
 import { compiledSources, compileFixtures } from './runtime-ssr-fixture.mjs';
@@ -117,4 +121,26 @@ test('client: hydrating a slotless server render keeps every node', chromiumOnly
     assert.deepEqual(r.text, ['Hello bold itL', 'Hello bold itL']);
     assert.equal(r.marks, 0);
   });
+});
+
+test('a slotless component that extends a base class of its own registers, and leaves its children alone', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rs-slotless-'));
+  const runtime = JSON.stringify(new URL('../runtime.js', import.meta.url).href);
+  const write = (name, source, options) => {
+    const { code } = transpile(source, { file: join(dir, `${name}.tsx`), componentExport: 'stencilrs', resolveImports: true, ...options });
+    writeFileSync(join(dir, `${name}.mjs`), code.replaceAll('"@popcorn245/stencilrs/runtime"', runtime).replaceAll("'./slotless-base'", '"./slotless-base.mjs"').replaceAll('"./slotless-base"', '"./slotless-base.mjs"'));
+  };
+  const base = `import { Prop } from '@stencil/core';\nexport class SlotlessBase { @Prop() greeting = 'hey'; }\n`;
+  try {
+    writeFileSync(join(dir, 'slotless-base.ts'), base);
+    write('slotless-base', base, { transformAsBaseClass: true });
+    write('slotless-child', `import { Component, h } from '@stencil/core';\nimport { SlotlessBase } from './slotless-base';\n@Component({ tag: 'slotless-child' })\nexport class SlotlessChild extends SlotlessBase { render() { return <p>{this.greeting}</p>; } }\n`);
+    const renderChild = await createRenderer(() => import(pathToFileURL(join(dir, 'slotless-child.mjs')).href));
+    const html = strip(await renderChild('<slotless-child><b>kid</b></slotless-child>', { lazyDefine: null, resumable: false }));
+    assert.match(html, /<p[^>]*>hey<\/p>/);
+    assert.match(html, /<b>kid<\/b>/);
+    assert.doesNotMatch(html, /hidden/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

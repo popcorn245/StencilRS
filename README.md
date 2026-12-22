@@ -149,6 +149,9 @@ stencilrs({ typecheck: { tsconfig: 'tsconfig.app.json', bin: 'tsc' } });
   install. `bin: 'tsgo' | 'tsc' | 'tsrs' | 'tsc-rs'` forces one; the two Rust checkers (below) are used only when named. `tsconfig` (default `tsconfig.json`, relative to the root)
   picks the config. It runs `--noEmit --skipLibCheck` (what `stencil build` forces), in a child process
   started without a shell.
+- `tsc` and `tsgo` keep their state in `node_modules/.cache/stencilrs/typecheck` (`--incremental`), so a restart or an edit
+  rechecks what changed and what depends on it. The ui-kit (137 components), an edit to one component: `tsc` 6.9 s to 2.2 s, `tsgo` 2.5 s to
+  0.75 s. An edit to a file whose types `components.d.ts` imports is a full check the first time.
 - The four checkers, on Ionic core (362 files, `--noEmit --skipLibCheck`, median of 7 interleaved runs on a shared
   4-core container; see [the spike](docs/spike-rust-typecheckers.md)):
 

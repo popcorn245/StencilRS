@@ -4,7 +4,7 @@
  * The ui-kit's original helper rendered a component's vnodes by hand, with Stencil's
  * decorators mocked out. This one mounts the real custom elements produced by the compiler
  * under test (stencilrs, or Stencil's own for the baseline): `components` only need to be
- * imported, which registers them. In the customelement output the element is the component
+ * imported, which registers them, and their children (harness/used-components.ts). In the customelement output the element is the component
  * instance, so `rootInstance` is `root`.
  */
 export interface SpecPage<T = any> {
@@ -44,17 +44,7 @@ async function settle(container: Element) {
   await allReady(container);
 }
 
-let componentsLoaded: Promise<unknown> | undefined;
-
-/** Register every component once per spec file (see vitest.setup.ts). */
-function loadAllComponents(): Promise<unknown> {
-  const modules = (globalThis as { __uiKitComponents?: Record<string, () => Promise<unknown>> }).__uiKitComponents ?? {};
-  componentsLoaded ??= Promise.all(Object.values(modules).map((load) => load()));
-  return componentsLoaded;
-}
-
 export async function newSpecPage<T = any>(opts: SpecPageOptions): Promise<SpecPage<T>> {
-  await loadAllComponents();
   document.body.innerHTML = opts.html;
   const root = document.body.firstElementChild as SpecPage['root'];
   await allReady(document.body);
