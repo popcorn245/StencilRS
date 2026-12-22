@@ -791,7 +791,11 @@ class NodePart {
     }
   }
   c() {
-    if (this.t !== null && this.m === this.t) ins(this.t.parentNode, (this.m = mkCmt()), this.t.nextSibling);
+    if (this.t !== null && this.m === this.t) {
+      this.m = mkCmt();
+      // No parent: the element's `innerHTML` was set and took the hole out (`<b innerHTML={html}>{html ? null : text}</b>`).
+      if (this.t.parentNode) ins(this.t.parentNode, this.m, this.t.nextSibling);
+    }
     if (F_HYDRATE && this.defer) H.undefer(this);
     if (F_SIGNALS && this.h?.__sb?.size) unbindIn(this, this.h);
     if (this.i) {
