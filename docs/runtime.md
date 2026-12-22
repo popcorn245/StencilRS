@@ -47,7 +47,8 @@ A component's first load follows Stencil's schedule, not the connect:
   defined later (`ion-toolbar` after `ion-title`) has its listeners by then. `emit()` still returns the event; it has not
   been dispatched yet when called there.
 - Slot relocation (light DOM) leaves a child that is already where its slot is (only the render's own markers between)
-  where it is, as Stencil does: it is not disconnected and connected again by the parent's first render.
+  where it is, as Stencil does: it is not disconnected and connected again by the parent's first render. The check stops at the first
+  other element, so many children alternating between two slots cost one look each.
 - Updates are unchanged: a state or prop change renders on a microtask.
 - The server renderer (`__RS_SERVER__`) still loads synchronously, and a resumable component that waits
   for an event loads when woken (see Resuming).
@@ -81,6 +82,18 @@ runtimes (`npx vitest run --config vitest.rs.config.ts`). Ionic's 95 components 
 **Boolean attributes:** `"false"` is true. `<ion-toggle checked="false">` is checked, as in Stencil 5 (`parsePropertyValue`
 maps any string but a missing attribute to `true` for a boolean member); Stencil 4 read the string `"false"` as `false`. Leave the
 attribute out, or set the property (`checked={false}`), for false.
+
+## Updates cost what changed
+
+Counted by `test/runtime-update-scale.test.js` and `test/signals-watch-scale.test.js`, so they stay that way:
+
+- A light-DOM (or scoped) host that re-renders does not go through its slotted children, however many it holds.
+- A list a light-DOM host relocates (`<my-box>{items.map(...)}</my-box>`) holds one node per item when the item is text or a template with
+  one root, as a list anywhere else does. Reversing, trimming or clearing it is linear (it was quadratic: 16,000 rows, 3.2 s → 0.06 s to reverse).
+- A slotted child taken out with `el.remove()`, or moved to another host, stays where it was put, and its old host lets it go.
+- `@Listen` on `window`, `document` and `body` is off while the component is disconnected, as in Stencil: a page that mounts and removes
+  components does not collect listeners, or the elements behind them.
+- A write to a TC39 signal, or the end of a binding, costs the parts it reaches, not every signal on the page.
 
 ## Not yet
 
@@ -178,6 +191,8 @@ stays on screen meanwhile (declarative shadow DOM), and events are caught by the
 arrived. A host the server rendered that connects while the chunk is still missing (its tag was defined before the page was seen as
 server-rendered, say a document still streaming in) waits for it too. Nothing renders twice and no state is lost; the order of everything
 else is unchanged.
+
+Whether a page is server-rendered is looked up once (when the first tag is defined after the document is parsed), not once per tag.
 
 **Timing differences (only with `lazyHydration`).** On a server-rendered page, after a module that defines components has run, `customElements.get(tag)` is `undefined`
 and the server's elements are not upgraded until the chunk has loaded and run (a few milliseconds with the preload below, one extra round trip without it).
@@ -532,7 +547,8 @@ What differs from the platform while a tag is held back (everything the page can
   defined. Side effects: `'bump' in anyHtmlElement` is true while the tag is held back, and assigning `el.bump = x` on another
   element creates an own property as usual. `forceUpdate(el)` defines the tag itself.
 - Client-created instances: one `MutationObserver` on the document (childList, subtree) runs while any tag is held back and
-  defines the tag of an element that gets connected, then disconnects when nothing is held back. It is cheaper and less
+  defines the tag of an element that gets connected, then disconnects when nothing is held back. What the page adds is searched
+  with one `:not(:defined)` selector, so its cost does not grow with the number of tags held back. It is cheaper and less
   intrusive than patching `document.createElement`/`importNode`/`innerHTML`, which would not cover the parser, a framework's
   templates or `cloneNode`. The element is upgraded in the microtask after it is connected, not synchronously: code that
   creates and appends an element and then reads a getter in the same task sees a plain element (methods still work, see above;

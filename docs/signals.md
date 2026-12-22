@@ -50,7 +50,7 @@ export class MyCounter {
 |---|---|
 | `@Signal(options?)` | The field reads and writes a `Signal.State` (`options` are its `equals`). |
 | `@Computed(options?)` | The getter is cached in a `Signal.Computed`. It recomputes when a signal it read changes, and after each render, so a getter that reads a `@Prop` or `@State` stays current. |
-| Rendering | `render()` runs inside a `Signal.Computed`, watched by a `Signal.subtle.Watcher` while the element is connected. Writing any signal that render read (its own fields, or a shared store) schedules `forceUpdate` on a microtask, so several writes make one render. `@Prop`/`@State` re-render as before. |
+| Rendering | `render()` runs inside a `Signal.Computed`, watched by a `Signal.subtle.Watcher` of its own while the element is connected (a shared one would go through every signal on the page for each write and removal). Writing any signal that render read (its own fields, or a shared store) schedules `forceUpdate` on a microtask, so several writes make one render. `@Prop`/`@State` re-render as before. |
 | `signalOf(el, 'count')` | The `Signal.State` (or `Signal.Computed`) behind a field. Other frameworks can read and write it directly. |
 | `signal()`, `computed()`, `Signals` | Factories and the `Signal` namespace from the same polyfill copy. Use these so stores and components share one signal graph. |
 | Disconnect | The watcher stops watching, so a long-lived store doesn't keep a removed element alive. On reconnect it watches again and re-renders once. |

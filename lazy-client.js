@@ -21,7 +21,6 @@ export const boot = (manifest) => {
   if (globalThis.$rsLazy) return globalThis.$rsLazy;
   const { t: tags, u: uses = {}, c: chunks = [], i: needs = {}, w: warm = {} } = manifest;
   const names = Object.keys(tags);
-  let selector = null;
   let observer = null;
   const registry = customElements;
   const define = registry.define.bind(registry);
@@ -67,26 +66,13 @@ export const boot = (manifest) => {
     return createElement.call(this, name, ...rest);
   };
 
-  const remainingSelector = () => {
-    if (selector !== null) return selector;
-    const left = [];
-    for (let i = 0; i < names.length; i++) {
-      const t = names[i];
-      if (!requested.has(t) && !registry.get(t)) left.push(t);
-    }
-    return (selector = left.join(','));
-  };
   const syncObserver = () => {
-    selector = null;
-    if (remainingSelector() === '') {
+    if (!names.some((t) => !requested.has(t) && !registry.get(t))) {
       observer?.disconnect();
       observer = null;
     } else if (!observer) {
       observer = new MutationObserver((records) => {
-        for (const r of records) {
-          if (!remainingSelector()) return;
-          for (const n of r.addedNodes) scan(n);
-        }
+        for (const r of records) for (const n of r.addedNodes) scan(n);
       });
       observer.observe(document, { childList: true, subtree: true });
     }
@@ -133,11 +119,9 @@ export const boot = (manifest) => {
   };
   const scan = (node) => {
     if (node.nodeType !== 1) return;
-    const sel = remainingSelector();
-    if (!sel) return;
     add(node.localName);
-    if (!node.firstElementChild) return;
-    for (const el of node.querySelectorAll(sel)) add(el.localName);
+    // Not a selector of the tags left to load: every element the page adds would be compared with each of them.
+    if (node.firstElementChild) for (const el of node.querySelectorAll(':not(:defined)')) add(el.localName);
   };
 
   const api = (what) => {

@@ -2,16 +2,16 @@
 // the options, the manifest and what the entry keeps, modulepreload in an html entry, and (Chromium, when there is one) that a page downloads only
 // the tags it uses, defines a parent's children before the parent loads, and loads a tag a controller waits for.
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
+import { existsSync, rmSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { build } from 'vite';
+import { build, createServer } from 'vite';
 
 import stencilrs from '../vite.js';
-import { DEFAULT_GROUP_SIZE, lazyCodeSplitting, lazyOptions, scanTags } from '../vite-lazy.js';
+import { DEFAULT_GROUP_SIZE, closeUses, lazyCodeSplitting, lazyOptions, scanTags, tagOf } from '../vite-lazy.js';
 
 const fixture = join(dirname(fileURLToPath(import.meta.url)), 'fixtures/lazy');
 
@@ -207,6 +207,27 @@ test('Chromium: tags that appear later load: added markup, whenDefined, componen
   });
 });
 
+test('Chromium: markup added later is searched for tags to load without naming each tag of the library, however deep the tag is', { ...chromiumOnly, timeout: 120000 }, async () => {
+  const files = await site({ lazy: { preload: false } });
+  await withPage(files, '', async (page, { requested, errors }) => {
+    await idle(page);
+    const selectors = await page.evaluate(async () => {
+      const seen = new Set();
+      const all = Element.prototype.querySelectorAll;
+      Element.prototype.querySelectorAll = function (s) { seen.add(s); return all.call(this, s); };
+      for (let i = 0; i < 3; i++) document.body.append(Object.assign(document.createElement('div'), { innerHTML: '<p><b>plain</b><x-unknown></x-unknown></p>' }));
+      await new Promise((r) => setTimeout(r));
+      Element.prototype.querySelectorAll = all;
+      return [...seen];
+    });
+    assert.deepEqual(selectors, [':not(:defined)'], 'one selector, the same for any number of tags');
+    assert.deepEqual(requested.filter((f) => f.startsWith('components/')), [], 'a tag the build does not have loads nothing');
+    await page.evaluate(() => document.body.append(Object.assign(document.createElement('div'), { innerHTML: '<p><i><x-never></x-never></i></p>' })));
+    await page.waitForFunction(() => document.querySelector('x-never')?.shadowRoot?.textContent === 'never');
+    assert.deepEqual(errors, []);
+  });
+});
+
 test('Chromium: createElement of a known tag before it connects fetches its module and its children, defines nothing, and loads only when it is connected', { ...chromiumOnly, timeout: 120000 }, async () => {
   const files = await site({ lazy: { preload: false } });
   await withPage(files, '', async (page, { requested, errors }) => {
@@ -261,4 +282,46 @@ test('Chromium: $rsLazy.load loads on purpose, and a failed module is reported a
     await page.evaluate(() => globalThis.$rsLazy('x-kid'));
     await page.evaluate(() => customElements.whenDefined('x-kid'));
   });
+});
+
+test('tagOf: a literal tag of a file with one component, and nothing it is not sure of', () => {
+  assert.equal(tagOf("import x from 'y';\n@Component({\n  styleUrl: 'a.css',\n  tag: 'x-one',\n})\nexport class A {}"), 'x-one');
+  assert.equal(tagOf('@Component({ tag: TAG }) class A {}'), null);
+  assert.equal(tagOf("/** @Component({ tag: 'x-doc' }) */\nexport const a = 1;"), null);
+  assert.equal(tagOf("@Component({ tag: 'x-a' }) class A {}\n@Component({ tag: 'x-b' }) class B {}"), null);
+  assert.deepEqual(closeUses(new Map([['x-a', new Set(['x-b'])], ['x-b', new Set(['x-c', 'x-a'])], ['x-c', new Set()]])), { 'x-a': ['x-b', 'x-c'], 'x-b': ['x-a', 'x-c'] });
+});
+
+const devPage = async (lazy, run) => {
+  const server = await createServer({ root: fixture, configFile: false, logLevel: 'silent', cacheDir: join(fixture, 'node_modules/.vite-lazy'), base: '/app/', plugins: stencilrs({ runtime: 'stencilrs', lazy, deferWatch: false }), server: { port: 0, host: '127.0.0.1' } });
+  await server.listen();
+  const { chromium } = createRequire(import.meta.url)('playwright');
+  const browser = await chromium.launch({ executablePath, args: ['--no-sandbox'] });
+  try {
+    const page = await browser.newPage();
+    const errors = [];
+    const requested = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    page.on('console', (m) => m.type() === 'error' && !/favicon\.ico/.test(m.location().url) && errors.push(m.text()));
+    page.on('request', (r) => /\/src\/x-[a-z]+\.tsx/.test(r.url()) && requested.push(/x-[a-z]+(?=\.tsx)/.exec(r.url())[0]));
+    await page.goto(server.resolvedUrls.local[0]);
+    await page.waitForFunction(() => document.querySelector('x-app')?.shadowRoot?.querySelector('x-card')?.shadowRoot?.querySelector('x-badge')?.shadowRoot?.textContent === 'in card');
+    await run(page, { requested, errors });
+  } finally {
+    await browser.close();
+    await server.close();
+    rmSync(join(fixture, 'node_modules'), { recursive: true, force: true });
+  }
+};
+
+test('Chromium: lazy.dev: a page of the dev server requests the components it shows; without it, every one', { ...chromiumOnly, timeout: 120000 }, async () => {
+  await devPage({ dev: true }, async (page, { requested, errors }) => {
+    assert.deepEqual([...requested].sort(), ['x-app', 'x-badge', 'x-card']);
+    assert.equal(await page.evaluate(() => globalThis.__main), true, 'the entry runs');
+    await page.evaluate(() => void document.body.append(document.createElement('x-never')));
+    await page.waitForFunction(() => document.querySelector('x-never').shadowRoot?.textContent === 'never');
+    assert.deepEqual(errors, []);
+    assert.equal(new Set(requested).size, requested.length);
+  });
+  await devPage(true, async (_page, { requested }) => assert.equal(new Set(requested).size, 7, 'the default is as before'));
 });

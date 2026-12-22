@@ -395,17 +395,20 @@ export function createCssPipeline(options = {}) {
     return { css: result.css, deps };
   };
   let sassVersion;
+  // The key: the file, its content hash, the syntax, Sass' version and options. The entry also holds the hash of each file Sass loaded.
+  const sassKeyOf = (version, source, filePath, indented, sourceHash) => sha('sass', version, sassOptionsKey, indented, toRel(filePath), sourceHash ?? sha(source));
+  const cachedSass = (key) => {
+    const hit = sassMemo.get(key) ?? sassStore?.get(key);
+    if (!hit || !depsCurrent(hit.depHashes)) return null;
+    sassMemo.set(key, hit);
+    return hit;
+  };
   const compileSass = async (source, filePath, indented, sourceHash = null) => {
     if (!memCache || sassOptionsKey === null) return await compileSassUncached(source, filePath, indented);
     sassVersion ??= String(mods.sass.info).split('\t')[1] ?? String(mods.sass.info); // 'dart-sass\t1.99.0\t...' and 'sass-embedded\t1.99.0\t...' alike: the cache does not depend on which package compiled
-    // The key: the file, its content hash, the syntax, Sass' version and options. The entry also holds the hash of each file Sass loaded.
-    const key = sha('sass', sassVersion, sassOptionsKey, indented, toRel(filePath), sourceHash ?? sha(source));
-    let hit = sassMemo.get(key);
-    if (!hit && sassStore) hit = sassStore.get(key);
-    if (hit && depsCurrent(hit.depHashes)) {
-      sassMemo.set(key, hit);
-      return { css: hit.css, deps: hit.deps.map(fromRel), key: sha(key, ...hit.depHashes.flat()) };
-    }
+    const key = sassKeyOf(sassVersion, source, filePath, indented, sourceHash);
+    const hit = cachedSass(key);
+    if (hit) return { css: hit.css, deps: hit.deps.map(fromRel), key: sha(key, ...hit.depHashes.flat()) };
     const { css, deps } = await compileSassUncached(source, filePath, indented);
     const entry = { css, deps: deps.map(toRel), depHashes: deps.map((d) => [toRel(d), fileHash(d)]) };
     sassMemo.set(key, entry);
@@ -585,6 +588,22 @@ export function createCssPipeline(options = {}) {
     }
     return out;
   };
+  /**
+   * The Sass step alone, for `docs` (vite-project.js), which reads the comments of the compiled stylesheet: the result the component's own stylesheet
+   * is made from, so a sheet is compiled once for both, and not at all when the cache has it (Sass is then not even loaded). Null when Sass is not
+   * here, or its options drop the comments (`style: 'compressed'`).
+   */
+  load.sassCss = async (source, filePath) => {
+    if (!has.sass || (sassOptions.style ?? 'expanded') !== 'expanded') return null;
+    const indented = extname(filePath) === '.sass';
+    if (memCache && sassOptionsKey !== null) {
+      const version = sassVersion ?? packageVersion(sassPackage);
+      const hit = version && cachedSass(sassKeyOf(version, source, filePath, indented, null));
+      if (hit) return hit.css;
+    }
+    if (!(await loadMod('sass'))) return null;
+    return (await compileSass(source, filePath, indented)).css;
+  };
   /** The Vite root: cache keys name files relative to it. */
   load.setRoot = (dir) => {
     root = resolve(dir);
@@ -624,9 +643,35 @@ export function createCssPipeline(options = {}) {
     finalStore?.flush();
     stamps?.flush();
   };
+  // A dev server ends with Ctrl-C, a signal: no `exit` event, so what it compiled would be lost and compiled again by the next start.
+  let flushTimer = null;
+  let flushedAt = 0;
+  /** Writes them once no stylesheet was compiled for 2 s, and not more often than every 30 s (a write is the whole file). */
+  load.flushSoon = () => {
+    clearTimeout(flushTimer);
+    flushTimer = setTimeout(() => {
+      flushedAt = Date.now();
+      load.flush();
+    }, Math.max(2000, flushedAt + 30_000 - Date.now()));
+    flushTimer.unref();
+  };
+  /** Loads and warms up what compiles the stylesheet `file` (Sass, lightningcss), so that the first edit does not wait for it. Its result is dropped. */
+  load.warm = async (file) => {
+    const gen = compilerGen;
+    const ext = extname(file).slice(1);
+    try {
+      if (!has.sass || !(await need(ext)) || gen !== compilerGen) return;
+      await compileSassUncached(readSource(file), file, ext === 'sass');
+      if (has.lightningcss) await resolveTargets();
+    } catch {}
+  };
   /** A build starts: what a file hashed to is remembered until the next one. */
   load.newBuild = () => {
     hashesOfBuild = new Map();
+  };
+  /** Files are looked at again each time (a dev server, between two hot updates). */
+  load.endBuild = () => {
+    hashesOfBuild = null;
   };
   /** Stops the Sass compiler process (sass-embedded). A later compilation starts it again. */
   load.dispose = async () => {

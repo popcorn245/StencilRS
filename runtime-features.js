@@ -253,27 +253,56 @@ export function otherUses(code) {
 }
 
 /**
+ * Visits every module a build reaches from `entries`, then the files of `late` (`lazy`: the components it emits, which no module imports any more; more are
+ * added while the walk loads others), until neither has a new one. `visit(id, seen)` adds what it takes to `seen` and returns the modules it imports.
+ * `late` is read when the walk runs dry, not after each module: a project's components are each queued once.
+ */
+export async function walkModules(entries, late, visit) {
+  const seen = new Set();
+  const queue = [...entries];
+  const queued = new Set();
+  for (let i = 0; ; i++) {
+    if (i === queue.length) {
+      for (const file of late.keys()) if (!queued.has(file)) queue.push(file), queued.add(file);
+      if (i === queue.length) return seen;
+    }
+    if (!seen.has(queue[i])) queue.push(...(await visit(queue[i], seen)));
+  }
+}
+
+/**
  * What the Vite plugin collected during a build, per module file. Entries are kept across watch rebuilds (a module that is not
  * transformed again keeps its entry) and `features` asks only for the modules in the current bundle, so a deleted component stops counting.
  */
 export class FeatureScan {
   #files = new Map();
   #opts = new Map();
+  #read = new Map(); // file -> the text `other` last read, so that a watch rebuild looks again only at what changed
 
   /** Forget everything (a build that starts again from nothing). */
   clear() {
     this.#files.clear();
     this.#opts.clear();
+    this.#read.clear();
   }
 
-  /** A module compiled to a component module (or a base class: `components` empty): see `compiledUses`. */
+  /** A module compiled to a component module (or a base class: `components` empty): see `compiledUses`. Returns what `reuse` takes. */
   compiled(file, result) {
-    this.#files.set(file, compiledUses(result));
-    this.#opts.set(file, compiledOpts(result));
+    const found = [compiledUses(result), compiledOpts(result)];
+    this.reuse(file, found);
+    return found;
   }
 
-  /** A module that was not compiled: see `otherUses`. */
+  /** A module whose compiled result is reused (a watch rebuild): what `compiled` found in it then. */
+  reuse(file, [uses, opts]) {
+    this.#files.set(file, uses);
+    this.#opts.set(file, opts);
+  }
+
+  /** A module that was not compiled: see `otherUses`. The same text as last time keeps its entry, also the one `compiled` wrote for it. */
   other(file, code) {
+    if (this.#read.get(file) === code) return;
+    this.#read.set(file, code);
     const uses = otherUses(code);
     if (uses.light || uses.vnode || uses.signals) this.#files.set(file, uses);
     else this.#files.delete(file);
