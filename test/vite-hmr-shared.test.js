@@ -104,3 +104,54 @@ for (const runtime of ['stencil', 'stencilrs']) {
     }
   });
 }
+
+const styles = { 'one style': `styleUrl: 'm.md.scss'`, 'two modes': `styleUrls: { ios: 'm.ios.scss', md: 'm.md.scss' }` };
+for (const [runtime, kind] of ['stencil', 'stencilrs'].flatMap((r) => Object.keys(styles).map((k) => [r, k]))) {
+  test(`a partial, a component, then the partial again: each element keeps its mode's style and the page stays: ${kind}, ${runtime} runtime`, { skip: skipReason || !chromium ? 'no chromium' : false }, async () => {
+    const root = join(tmp, `${kind.replace(' ', '-')}-${runtime}`);
+    mkdirSync(root);
+    const put = (name, text) => writeFileSync(join(root, name), text);
+    const vars = (n) => `$n: ${n};`;
+    put('_vars.scss', vars(10));
+    for (const mode of ['ios', 'md']) put(`m.${mode}.scss`, `@use 'vars' as *;\ni { color: rgb($n, ${mode === 'ios' ? 1 : 2}, 0); }`);
+    const cmp = (tag, encapsulation, text) => `import { Component, h, setMode } from '@stencil/core';\nsetMode(() => 'md');\n@Component({ tag: '${tag}', ${styles[kind]}, encapsulation: { type: '${encapsulation}' } })\nexport class C { render() { return <div><i>${text}</i></div>; } }\n`;
+    put('shadow.tsx', cmp('hv-shadow', 'shadow', 'one'));
+    put('scoped.tsx', cmp('hv-scoped', 'scoped', 'one'));
+    put('index.html', `<!doctype html><title>t</title><hv-shadow></hv-shadow><hv-scoped></hv-scoped><script type="module">import './shadow.tsx'; import './scoped.tsx';</script>`);
+    const server = await createServer({ root, configFile: false, logLevel: 'silent', plugins: stencilrs({ runtime, deferWatch: false }), server: { port: 0, host: '127.0.0.1' }, appType: 'spa' });
+    await server.listen();
+    const browser = await chromium.launch();
+    try {
+      const page = await browser.newPage();
+      const errors = [];
+      page.on('pageerror', (e) => errors.push(String(e)));
+      page.on('console', (m) => m.type() === 'error' && !/favicon/.test(m.location().url) && errors.push(m.text()));
+      const requests = [];
+      page.on('request', (r) => requests.push(new URL(r.url()).pathname));
+      await page.goto(server.resolvedUrls.local[0]);
+      const colors = () => page.evaluate(() => ['hv-shadow', 'hv-scoped'].map((t) => { const h = document.querySelector(t); const i = (h.shadowRoot ?? h).querySelector('i'); return i ? `${i.textContent} ${getComputedStyle(i).color}` : 'none'; }));
+      const settles = async (want) => {
+        for (const end = Date.now() + 10_000; Date.now() < end && String(await colors()) !== String([want, want]); ) await new Promise((r) => setTimeout(r, 50));
+        assert.deepEqual(await colors(), [want, want], errors.join('\n'));
+      };
+      await settles('one rgb(10, 2, 0)');
+      await page.evaluate(() => (globalThis.sameDocument = true));
+      requests.length = 0;
+      put('_vars.scss', vars(20));
+      await settles('one rgb(20, 2, 0)');
+      await new Promise((r) => setTimeout(r, 300));
+      await settles('one rgb(20, 2, 0)');
+      assert.deepEqual(requests.filter((p) => p.endsWith('.tsx')), []);
+      put('shadow.tsx', cmp('hv-shadow', 'shadow', 'two'));
+      put('scoped.tsx', cmp('hv-scoped', 'scoped', 'two'));
+      await settles('two rgb(20, 2, 0)');
+      put('_vars.scss', vars(30));
+      await settles('two rgb(30, 2, 0)');
+      assert.equal(await page.evaluate(() => globalThis.sameDocument), true, 'the page was not reloaded');
+      assert.deepEqual(errors, []);
+    } finally {
+      await browser.close();
+      await server.close();
+    }
+  });
+}

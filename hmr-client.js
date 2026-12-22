@@ -43,6 +43,14 @@ const shownTags = () => {
   return [...tags];
 };
 
+/** New CSS for the runtime's own entry of a scope id, if it has one: what a component added later is styled from, and what shadow roots adopted. */
+const register = (id, css) => {
+  const current = runtime.styles?.get(id);
+  if (typeof current === 'string') runtime.styles.set(id, css);
+  else current?.replaceSync?.(css);
+  return current;
+};
+
 /** The class a module defined when it ran again: its members move onto the registered class, and every instance renders again. */
 const applyClass = (tag, New, els) => {
   const Old = customElements.get(tag);
@@ -60,7 +68,13 @@ const applyClass = (tag, New, els) => {
       if (name !== 'constructor' && (!now || now.configurable)) Object.defineProperty(Old.prototype, name, member);
     }
     const style = Object.getOwnPropertyDescriptor(New, 'style');
-    Old['s-hmr-apply'](Object.defineProperties({ prototype: {} }, style ? { style } : {}));
+    const css = style && New.style;
+    if (css && typeof css === 'object') {
+      // A stylesheet per mode, which Stencil's copy would register as if it were one.
+      Object.defineProperty(Old, 'style', style);
+      for (const mode in css) register(`sc-${tag}-${mode}`, css[mode]);
+    }
+    Old['s-hmr-apply'](Object.defineProperties({ prototype: {} }, typeof css === 'string' ? { style } : {}));
     // Stencil looks for instances in the document only, not in the shadow roots of other components.
     for (const el of els) if (el.getRootNode() !== document) runtime.forceUpdate(el);
   } else els[0]?.['s-hmr']?.(Date.now().toString(36)); // a runtime without the hook imports the module itself
@@ -79,15 +93,10 @@ const sheetOf = (css) => {
  */
 const applyStyle = ({ tagName, mode, css }, els, nodes) => {
   const id = `sc-${tagName}${mode ? `-${mode}` : ''}`;
-  let done = false;
-  // The runtime's own entry, which a component added later is styled from too.
-  const current = runtime.styles?.get(id);
+  const current = register(id, css);
   const text = typeof current === 'string'; // a scoped component's
-  if (text) runtime.styles.set(id, css);
-  else if (current?.replaceSync) {
-    current.replaceSync(css);
-    done = true;
-  } else {
+  let done = !!current?.replaceSync;
+  if (!current) {
     // No instance yet: the first one registers what the class says.
     const Cstr = customElements.get(tagName);
     if (Cstr) {
@@ -107,8 +116,8 @@ const applyStyle = ({ tagName, mode, css }, els, nodes) => {
         done = true;
       }
     }
-  } else {
-    // The sheet of a server-rendered shadow root is not the registry's.
+  } else if (!mode) {
+    // The sheet of a server-rendered shadow root is not the registry's. (Of a component with modes, it does not say whose it is.)
     for (const el of els) {
       const sheets = el.shadowRoot?.adoptedStyleSheets;
       if (sheets?.length === 1 && sheets[0] !== current) adopted.add(sheets[0]);
@@ -116,7 +125,7 @@ const applyStyle = ({ tagName, mode, css }, els, nodes) => {
   }
   for (const sheet of adopted) sheet.replaceSync(css);
   for (const node of nodes.get(id) ?? []) node.textContent = text && node.textContent.includes(current) ? node.textContent.replace(current, () => css) : css;
-  return done || adopted.size > 0 || nodes.has(id) || !els.length;
+  return done || adopted.size > 0 || nodes.has(id) || !els.length || (!current && !!mode); // a mode nothing on the page has asked for
 };
 
 function flush() {

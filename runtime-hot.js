@@ -18,6 +18,30 @@ const prune = (set) => {
   for (const ref of set) if (!ref.deref()) set.delete(ref);
   set.limit = Math.max(1000, set.size * 2);
 };
+/** A component's styles by mode (`$` is the mode-less one), and the `sty-id` its sheet and `<style>` have in each. */
+const byMode = (style) => (style && typeof style === 'object' && !Array.isArray(style) ? style : { $: style });
+const styleId = (tag, mode) => (mode === '$' ? tag : `${tag}-${mode}`);
+/** Swaps the text of the sheet and of every `<style>` with this id: `done` if there was one, `any` if an instance is on the page. */
+const replaceCss = (Cstr, tag, id, css) => {
+  const sheet = sheets.get(Cstr)?.[id];
+  sheet?.replaceSync(cssText(css));
+  let done = !!sheet;
+  let any = false;
+  const roots = new Set(); // each once: a list of 10,000 rows shares one
+  for (const el of instances(tag)) {
+    if (!el.isConnected) continue;
+    any = true;
+    roots.add(el.getRootNode());
+    if (el.shadowRoot) roots.add(el.shadowRoot);
+  }
+  for (const root of roots) {
+    for (const st of root.querySelectorAll?.(`style[sty-id="${id}"]`) ?? []) {
+      st.textContent = cssText(css);
+      done = true;
+    }
+  }
+  return { done, any };
+};
 const { sheets, cssText } = __hot({
   track(el) {
     const tag = el.constructor.__meta?.tag;
@@ -42,8 +66,12 @@ const { sheets, cssText } = __hot({
       Object.setPrototypeOf(Old, parent);
       Object.setPrototypeOf(Old.prototype, parent.prototype);
     }
+    const before = byMode(Old.__meta.style);
     Object.assign(Old.__meta, New.__meta);
-    sheets.delete(Old);
+    // The sheets stay: live instances have adopted them, and a render does not adopt again.
+    for (const [m, css] of Object.entries(byMode(New.__meta.style))) {
+      if (cssText(css) !== cssText(before[m])) replaceCss(Old, meta.tag, styleId(meta.tag, m), css);
+    }
     for (const el of instances(meta.tag)) {
       if (el.isConnected && el.__f & 1 /* loaded */) {
         el.__hostT = null;
@@ -64,31 +92,12 @@ if (importMetaHot) {
     if (!Cstr) return; // not on this page (yet): its module is loaded with the new style
     if (!Cstr.__meta) return location.reload();
     const m = mode && mode !== '$' ? mode : '$';
-    const id = m === '$' ? tagName : `${tagName}-${m}`;
     const style = Cstr.__meta.style;
     // A component with style modes keeps an object of them; one style is replaced whole.
     if (style && typeof style === 'object' && !Array.isArray(style)) style[m] = css;
     else Cstr.__meta.style = css;
-    let done = false;
-    const sheet = sheets.get(Cstr)?.[id];
-    if (sheet) {
-      sheet.replaceSync(cssText(css));
-      done = true;
-    }
-    let any = false;
-    const roots = new Set(); // each once: a list of 10,000 rows shares one
-    for (const el of instances(tagName)) {
-      if (!el.isConnected) continue;
-      any = true;
-      roots.add(el.getRootNode());
-      if (el.shadowRoot) roots.add(el.shadowRoot);
-    }
-    for (const root of roots) {
-      for (const st of root.querySelectorAll?.(`style[sty-id="${id}"]`) ?? []) {
-        st.textContent = cssText(css);
-        done = true;
-      }
-    }
-    if (!done && any) location.reload();
+    const { done, any } = replaceCss(Cstr, tagName, styleId(tagName, m), css);
+    // The style of a mode nothing on the page has asked for is swapped with the class's, above.
+    if (!done && any && m === '$') location.reload();
   });
 }
