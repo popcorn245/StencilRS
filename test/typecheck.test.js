@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { EventEmitter } from 'node:events';
 import { dirname, join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -9,7 +9,7 @@ import { after, test } from 'node:test';
 import { build, createServer } from 'vite';
 
 import stencilrs from '../vite.js';
-import { createTypecheck, formatFailure, normalizeTypecheck, resolveChecker } from '../vite-typecheck.js';
+import { createTypecheck, formatFailure, incrementalFlags, normalizeTypecheck, resolveChecker } from '../vite-typecheck.js';
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const tmp = mkdtempSync(join(tmpdir(), 'stencilrs-typecheck-'));
@@ -183,6 +183,40 @@ test('typecheck: tsc is the fallback when tsgo is not installed, and the command
   assert.equal(c.name, 'tsc');
   assert.equal(c.command, process.execPath);
   assert.deepEqual(c.args.slice(1), ['--noEmit', '--skipLibCheck', '-p', join(root, 'tsconfig.json'), '--pretty', 'false']);
+});
+
+test('typecheck: tsc keeps its state between runs, and still reports every error', async () => {
+  const root = project('incremental', { bad: true });
+  const write = (name, text) => writeFileSync(join(root, 'src', 'check', name), text);
+  write('size.ts', `export type Size = 'small' | 'large';\n`);
+  write('uses.ts', `import type { Size } from './size';\nexport const s: Size = 'small';\n`);
+  const run = () => createTypecheck(root, { bin: 'tsc' }).start(); // a new one each time, as a restarted dev server has
+  const first = await run();
+  assert.deepEqual([first.ok, first.errors], [false, 1]);
+  const cache = join(root, 'node_modules', '.cache', 'stencilrs', 'typecheck');
+  assert.equal(readdirSync(cache).filter((f) => /^tsc-.*\.tsbuildinfo$/.test(f)).length, 1);
+  const again = await run(); // nothing changed: the kept error is reported again
+  assert.deepEqual([again.ok, again.output], [false, first.output]);
+  // An edit that breaks another file: both errors.
+  write('size.ts', `export type Size = 'large';\n`);
+  const broken = await run();
+  assert.equal(broken.errors, 2);
+  assert.match(broken.output, /uses\.ts\(2,14\): error TS2322/);
+  // A damaged state file is ignored.
+  for (const f of readdirSync(cache)) writeFileSync(join(cache, f), '{"fileNames":["x"');
+  assert.equal((await run()).output, broken.output);
+  write('size.ts', `export type Size = 'small';\n`);
+  write('value.ts', `export const n: number = 1;\n`);
+  assert.equal((await run()).ok, true);
+});
+
+test('typecheck: only tsc and tsgo are run incrementally, and not without a node_modules to write to', () => {
+  const root = project('incremental-flags', { link: false });
+  mkdirSync(join(root, 'node_modules'), { recursive: true });
+  assert.equal(incrementalFlags({ name: 'tsgo', args: ['a'], cwd: root })[0], '--incremental');
+  assert.notEqual(incrementalFlags({ name: 'tsgo', args: ['a'], cwd: root })[2], incrementalFlags({ name: 'tsgo', args: ['b'], cwd: root })[2]);
+  assert.deepEqual(incrementalFlags({ name: 'tsrs', args: [], cwd: root }), []);
+  assert.deepEqual(incrementalFlags({ name: 'tsc-rs', args: [], cwd: root }), []);
 });
 
 test('typecheck: with dts the check runs after components.d.ts is written', async () => {
