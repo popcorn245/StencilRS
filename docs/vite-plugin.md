@@ -140,7 +140,7 @@ What the build does:
   import is in flight, in the manifest's order (the tags sorted: the order a single bundle defines them in). A parent that sets props on children in `componentWillLoad`
   (`ion-tabs` on `ion-tab`) finds them defined (`islands-client.js` does the same). A tag is requested once, and defined once.
 - **Where a tag is noticed.** In the document at boot (the entry runs when the page has been parsed); in a node added later (one `MutationObserver` on the
-  document); in a template or a tag the runtime renders (`runtime.js` calls `$rsLazy` once per template, with its html, and when it creates an element for a dynamic tag), which
+  document; what is added is searched with `:not(:defined)`, so its cost does not grow with the number of tags in the build); in a template or a tag the runtime renders (`runtime.js` calls `$rsLazy` once per template, with its html, and when it creates an element for a dynamic tag), which
   covers shadow roots without observing them; in `customElements.whenDefined(tag)` (Ionic's overlay controllers wait for it before `document.createElement('ion-alert')`, so
   `alertController.create()` loads the alert); and in `el.componentOnReady()` on an element whose tag is not defined yet (the loader answers it, then asks the element).
   `customElements.whenDefined` and `componentOnReady` mean what they did: they resolve when the tag is defined and the element is ready.
