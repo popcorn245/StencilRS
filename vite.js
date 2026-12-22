@@ -451,18 +451,16 @@ export function stencilrs(options = {}) {
       let chosen, opts = null;
       if (mode === 'all') chosen = featuresMod.allFeatures();
       else {
-        const seen = new Set(); // 'auto', 'client', and 'explicit' (for fine-grained internal runtime opts)
-        const queue = [...[].concat(typeof buildInput === 'string' ? [buildInput] : Object.values(buildInput ?? {})), ...splitFiles.keys()];
-        while (queue.length) {
-          let id = queue.shift();
-          if (typeof id !== 'string') continue;
+        // 'auto', 'client', and 'explicit' (for fine-grained internal runtime opts)
+        const entries = [].concat(typeof buildInput === 'string' ? [buildInput] : Object.values(buildInput ?? {})).filter((id) => typeof id === 'string');
+        const seen = await featuresMod.walkModules(entries, splitFiles, async (from, seen) => {
+          let id = from;
           if (!isAbsolute(id) && !id.startsWith('\0')) id = (await ctx.resolve(id, undefined, { isEntry: true, skipSelf: false }))?.id;
-          if (!id || seen.has(id) || OWN_RUNTIME_FILES.has(id.split('?')[0])) continue;
+          if (!id || seen.has(id) || OWN_RUNTIME_FILES.has(id.split('?')[0])) return [];
           seen.add(id);
           const info = await ctx.load({ id, resolveDependencies: true });
-          queue.push(...info.importedIds, ...info.dynamicallyImportedIds);
-          for (const f of splitFiles.keys()) if (!seen.has(f)) queue.push(f); // `lazy`: components no module imports any more
-        }
+          return [...info.importedIds, ...info.dynamicallyImportedIds];
+        });
         chosen = mode === 'explicit'
           ? featuresMod.allFeatures(features)
           : featuresMod.autoRuntimeFeatures(featureScan.features(seen), { client: mode === 'client', signals });

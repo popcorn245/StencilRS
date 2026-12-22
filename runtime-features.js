@@ -253,6 +253,24 @@ export function otherUses(code) {
 }
 
 /**
+ * Visits every module a build reaches from `entries`, then the files of `late` (`lazy`: the components it emits, which no module imports any more; more are
+ * added while the walk loads others), until neither has a new one. `visit(id, seen)` adds what it takes to `seen` and returns the modules it imports.
+ * `late` is read when the walk runs dry, not after each module: a project's components are each queued once.
+ */
+export async function walkModules(entries, late, visit) {
+  const seen = new Set();
+  const queue = [...entries];
+  const queued = new Set();
+  for (let i = 0; ; i++) {
+    if (i === queue.length) {
+      for (const file of late.keys()) if (!queued.has(file)) queue.push(file), queued.add(file);
+      if (i === queue.length) return seen;
+    }
+    if (!seen.has(queue[i])) queue.push(...(await visit(queue[i], seen)));
+  }
+}
+
+/**
  * What the Vite plugin collected during a build, per module file. Entries are kept across watch rebuilds (a module that is not
  * transformed again keeps its entry) and `features` asks only for the modules in the current bundle, so a deleted component stops counting.
  */
@@ -281,7 +299,7 @@ export class FeatureScan {
     this.#opts.set(file, opts);
   }
 
-  /** A module that was not compiled: see `otherUses`. */
+  /** A module that was not compiled: see `otherUses`. The same text as last time keeps its entry, also the one `compiled` wrote for it. */
   other(file, code) {
     if (this.#read.get(file) === code) return;
     this.#read.set(file, code);

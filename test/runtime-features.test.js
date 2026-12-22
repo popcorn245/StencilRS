@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { transpile } from '../index.js';
-import { allFeatures, applyRuntimeFeatures, autoRuntimeFeatures, compiledUses, DEFAULT_RUNTIME_FEATURES, FeatureScan, lightOffError, otherUses, resolveRuntimeFeatures, runtimeFeatureDefines } from '../runtime-features.js';
+import { allFeatures, applyRuntimeFeatures, autoRuntimeFeatures, compiledUses, DEFAULT_RUNTIME_FEATURES, FeatureScan, lightOffError, otherUses, resolveRuntimeFeatures, runtimeFeatureDefines, walkModules } from '../runtime-features.js';
 
 /** A source compiled as the plugin compiles it, and what `compiledUses` says of it. */
 const uses = (source, file = 'x.tsx') => {
@@ -160,4 +160,25 @@ test('hooks capability: kept when something outside the scan can add a lifecycle
   assert.equal(optsOf(decorated).hooks, true);
   // The signals module is the package's own (never scanned) and patches connectedCallback / disconnectedCallback.
   assert.equal(optsOf(comp(SHADOW), { signals: true }).hooks, true);
+});
+
+test('walkModules: visits the entries, their imports and the late files, also one added during the walk, and queues each late file once', async () => {
+  const N = 200;
+  const imports = new Map([['/entry', ['/helper', '/c0']], ['/helper', []]]);
+  const late = new Map();
+  let read = 0;
+  const lateFiles = { keys: function* () { for (const k of late.keys()) (read++, yield k); } };
+  for (let i = 0; i < N; i++) imports.set(`/c${i}`, ['/helper', ...(i ? [`/c${i - 1}`] : [])]);
+  const visited = [];
+  const seen = await walkModules(['/entry'], lateFiles, async (id, seen) => {
+    seen.add(id);
+    visited.push(id);
+    if (id === '/entry') for (let i = 0; i < N; i++) late.set(`/c${i}`, `x-c${i}`);
+    if (id === '/c150') (imports.set('/new', ['/only-new']), imports.set('/only-new', []), late.set('/new', 'x-new'));
+    return imports.get(id);
+  });
+  assert.equal(visited.length, N + 4);
+  assert.equal(new Set(visited).size, visited.length, 'each module once');
+  assert.ok(seen.has('/new') && seen.has('/only-new'), 'a component emitted while the walk ran');
+  assert.ok(read <= 4 * N, `${read} late files read for ${N}`);
 });
