@@ -179,7 +179,8 @@ const lazyProject = (options) => {
       return real?.unsupported ?? null;
     },
     manifestJson: () => real.manifestJson(),
-    start: async () => (await load()).start(),
+    start: async (how) => (await load()).start(how),
+    canWait: async () => (await load()).canWait(),
     note: async (file, code) => (await load()).note(file, code),
     changed: async (file) => (await load()).changed(file),
   };
@@ -615,6 +616,7 @@ export function stencilrs(options = {}) {
   let watchedFromStart = new Set(); // the config file's dependencies and `publicDir`: watched at once, as Vite asks
   let envDir = '';
   let stopDeferring = () => {};
+  const afterFirstPage = []; // work of `buildStart` that no page waits for
   const posix = (p) => String(p).replaceAll('\\', '/');
   const deferred = (path) => {
     if (!deferring) return false;
@@ -642,6 +644,7 @@ export function stencilrs(options = {}) {
       // The first edit of a stylesheet should not wait for Sass to load: 0.4 s, and nothing loaded it if the cache had every stylesheet.
       const sheet = [...cssFileToIds.values()].map(([id]) => parseStencilCssId(id).file).find((f) => /\.s[ac]ss$/.test(f));
       if (sheet && server.httpServer) void loadCss.warm(sheet);
+      for (const work of afterFirstPage.splice(0)) work().catch((e) => logger?.error(`[stencilrs] ${e.message}`));
     };
     const capTimer = setTimeout(end, cap);
     capTimer.unref();
@@ -1016,7 +1019,9 @@ export function stencilrs(options = {}) {
         }
       }
       if (project) {
-        await project.start();
+        // Reading every component of the project takes seconds in a large one: a dev server answers the first page before it does.
+        if (deferring && (await project.canWait())) afterFirstPage.push(() => project.start({ beside: true }));
+        else await project.start();
         if (project.unsupported) {
           needsUnplugin = true;
           logger?.warn(`[stencilrs] docs / types / include / exclude are left to @stencil/unplugin: ${project.unsupported}`);
@@ -1406,7 +1411,8 @@ export function stencilrs(options = {}) {
     },
 
     async handleHotUpdate(ctx) {
-      if (project && !needsUnplugin && (await project.changed(ctx.file))) notifyDocsChanged(ctx.server);
+      // Docs and `components.d.ts` follow; the page does not wait for them.
+      if (project && !needsUnplugin) setTimeout(() => project.changed(ctx.file).then((changed) => changed && notifyDocsChanged(ctx.server)).catch((e) => logger?.error(`[stencilrs] ${e.message}`)), 50);
       const mine = await hotUpdate(ctx);
       // A stylesheet that starts importing a virtual global stylesheet: @stencil/unplugin generates it.
       if (!fallbackPlugin.loaded && STYLE_FILE_RE.test(ctx.file) && mentionsVirtualGlobalImport(ctx.file)) await fallbackPlugin.ensure(this);

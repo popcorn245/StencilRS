@@ -415,6 +415,9 @@ All four are done by stencilrs, from the metadata it computes (the `COMPILER_MET
 | `docs` | `import cem from '@stencil/unplugin/docs'` is the Custom Elements Manifest of the project's components, from ports of Stencil's `cmpMetaToDocsComponent` and `generateManifest`, with the style docs (`@prop --x`, documented custom properties in `:host`, `@property`) of each stylesheet (Sass and Less compiled when installed, postcss for the auto-detection). It is rebuilt when a component or stylesheet changes in the dev server (`stencil:docs-update`) |
 | `types` | `<srcDir>/components.d.ts`, from a port of Stencil's `generateComponentTypesFile`, written at `buildStart` when its content changed and kept up to date in the dev server. `srcDir` and `signalBacking` come from `stencil.config.*` (loaded with jiti, as unplugin does) or `stencilConfig` |
 
+In the dev server the scan of the project runs after the first page has loaded (or 5 s after the start), beside its requests, unless `deferWatch` is `false`: `components.d.ts` is written then, and an import of the docs
+module waits for it. A hot update never waits for docs or types, and `components.d.ts` is generated again only by an edit that changes a component's interface.
+
 Output is byte for byte what a `stencil build` writes (`docs-json`'s per component data and `components.d.ts`) for every component
 stencilrs compiles, with two exceptions that are @stencil/unplugin's own: its single-file `transpileSync` can't follow an import, where stencilrs
 does (`resolveImports`, on by default; `resolveImports: false` is unplugin's single-file reading); and unplugin adds the `@default` and `@readonly`
