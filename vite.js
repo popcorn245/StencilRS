@@ -121,12 +121,13 @@ const parseLazyOption = (option) => {
   if (!option) return false;
   const o = option === true ? {} : option;
   if (typeof o !== 'object') throw new Error(`[stencilrs] lazy must be a boolean or an object, got ${JSON.stringify(option)}`);
-  const { manifest = 'components.json', dir = 'components', preload = true, group = false, tags = {}, warm = {}, dev = false, ...rest } = o;
+  const { manifest = 'components.json', dir = 'components', preload = true, group = false, tags = {}, warm = {}, usage, dev = false, ...rest } = o;
   const unknown = Object.keys(rest);
-  if (unknown.length) throw new Error(`[stencilrs] lazy: unknown option ${unknown.map((k) => JSON.stringify(k)).join(', ')} (manifest, dir, preload, group, tags, warm, dev)`);
+  if (unknown.length) throw new Error(`[stencilrs] lazy: unknown option ${unknown.map((k) => JSON.stringify(k)).join(', ')} (manifest, dir, preload, group, tags, warm, usage, dev)`);
   if (!warm || typeof warm !== 'object' || Array.isArray(warm) || Object.values(warm).some((l) => !Array.isArray(l) || l.some((t) => typeof t !== 'string'))) throw new Error(`[stencilrs] lazy.warm must be { tag: [tag, ...] }, got ${JSON.stringify(warm)}`);
+  if (usage !== undefined && usage !== false && usage !== true && typeof usage !== 'string' && (!usage || typeof usage !== 'object' || Array.isArray(usage))) throw new Error(`[stencilrs] lazy.usage must be true, a path to a json file or { route: [tag, ...] }, got ${JSON.stringify(usage)}`);
   if (typeof group !== 'boolean' && !(typeof group === 'number' && group >= 0)) throw new Error(`[stencilrs] lazy.group must be a boolean or a size in bytes, got ${JSON.stringify(group)}`);
-  return { manifest: manifest === false ? false : String(manifest), dir: String(dir).replace(/^\/+|\/+$/g, ''), preload: !!preload, group: group === true ? DEFAULT_GROUP_SIZE : group === false ? false : group, tags: { ...tags }, warm: Object.fromEntries(Object.entries(warm).map(([t, l]) => [t, [...l]])), ...(dev ? { dev: true } : {}) };
+  return { manifest: manifest === false ? false : String(manifest), dir: String(dir).replace(/^\/+|\/+$/g, ''), preload: !!preload, group: group === true ? DEFAULT_GROUP_SIZE : group === false ? false : group, tags: { ...tags }, warm: Object.fromEntries(Object.entries(warm).map(([t, l]) => [t, [...l]])), ...(usage ? { usage } : {}), ...(dev ? { dev: true } : {}) };
 };
 const TYPECHECK_BINS = ['tsgo', 'tsc', 'tsrs', 'tsc-rs'];
 const lazyTypecheck = (getRoot, option) => {
@@ -484,6 +485,9 @@ export function stencilrs(options = {}) {
   };
   // `lazy`: the candidate custom element names each compiled file's templates write (file -> names), and the manifest of the last build.
   const scannedTags = new Map();
+  // The page graph (page-graph.js): the source of each TypeScript module, kept (a watch rebuild may not transform it again), read only if the build has @Page or `lazy.usage`.
+  const graphSources = new Map();
+  const graphCapable = !!(pages || lazy);
   let lazyManifest = null;
   let lazyBase = '/';
   const htmlScripts = new Set();
@@ -1210,6 +1214,7 @@ export function stencilrs(options = {}) {
       }
       if (!/\.tsx?$/.test(file) || file.endsWith('.d.ts')) return null;
       if (file.includes('/node_modules/')) return null;
+      if (graphCapable) graphSources.set(file, code);
       const runTransform = () => {
         // @stencil/unplugin's `transformInclude`.
         if (userFilter && !userFilter(file)) return null;
@@ -1569,7 +1574,12 @@ export function stencilrs(options = {}) {
       // The hydration chunk's file name (it has a hash): what a server preloads (`hydrateChunk` of the renderers, `hydrateChunkHref`).
       const hydrateFile = featuresOn && !ssr ? hydrateChunkOf(bundle) : null;
       if (hydrateFile) this.emitFile({ type: 'asset', fileName: 'stencilrs-hydrate.json', source: `${JSON.stringify({ file: hydrateFile })}\n` });
-      if (lazyActive() && splitFiles.size) lazyManifest = lazyMod.writeLazy(this, bundle, { files: splitFiles, scanned: scannedTags, options: lazy, componentManifest, scanRest: runtime === 'stencil' });
+      let pageGraph = null;
+      if (lazyActive() && splitFiles.size) {
+        const { buildPageGraph } = await import('./page-graph-build.js');
+        pageGraph = buildPageGraph(this, { sources: graphSources, files: splitFiles, usage: lazy.usage, root, html: true });
+      }
+      if (lazyActive() && splitFiles.size) lazyManifest = lazyMod.writeLazy(this, bundle, { files: splitFiles, scanned: scannedTags, options: lazy, componentManifest, scanRest: runtime === 'stencil', pageGraph });
       if (hydrateClient?.split && hydrateClient.manifest && splitFiles.size) this.emitFile({ type: 'asset', fileName: hydrateClient.manifest, source: componentManifest(bundle, splitFiles) });
       // Before the bundle is written: a type error leaves no output. `dts` with a write waits for `writeBundle`.
       if (checker.enabled && !checkDev && !deferCheck) await awaitCheck(this);
@@ -1589,11 +1599,13 @@ export function stencilrs(options = {}) {
     async writeBundle() {
       if (stringBuild) {
         const outer = stringBuild; // the variant's own build resolves its config through this plugin too, and clears `stringBuild`
+        // Read before the variant's build: it goes through this plugin too.
+        const pageGraph = pages ? (await import('./page-graph-build.js')).buildPageGraph(this, { sources: graphSources, root }) : null;
         const { buildStringVariant } = await import('./vite-string.js');
         await buildStringVariant(outer, typeof stringRenderer === 'object' ? stringRenderer : {});
         if (pages) {
           const { prerenderBuild } = await import('./vite-pages.js');
-          await prerenderBuild(this, outer, pages);
+          await prerenderBuild(this, outer, pages, pageGraph);
         }
       }
       if (!checker.enabled || checkDev || !deferCheck) return;

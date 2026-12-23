@@ -8,6 +8,7 @@ import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { brotliCompress, constants, gzip } from 'node:zlib';
 
+import { htmlTags, pageRecord } from './page-graph.js';
 import { createStringRenderer } from './runtime-string.js';
 import { NOT_FOUND } from './page.js';
 import { SHELL_VERSION, headHtml, holeClose, holeOpen, linksOf, paramsHash, pathOf, routeKey, stateScript } from './pages-shared.js';
@@ -144,6 +145,7 @@ const hasRequiredParams = (route) => /\/[:*][^/?]*(?=\/|$)/.test(route);
  * @param {boolean} [o.compress] write `.html.br` and `.html.gz` (default true)
  * @param {number} [o.holeStride] ids reserved per hole (default 1000)
  * @param {(msg: string) => void} [o.warn]
+ * @param {object} [o.graph] the per-tag tables of `componentGraph` (page-graph.js): each route of routes.json then has its page record as `graph`
  */
 export async function prerenderPages(o) {
   const { entry, out, template, hydrateChunk, strict = false, onError = 'fail', concurrency = 8, compress = true, holeStride = 1000, lazyDefine, warn = (m) => console.warn(`[stencilrs] ${m}`) } = o;
@@ -181,6 +183,7 @@ export async function prerenderPages(o) {
     table.push(entryOut);
     if (!sets.length && entryOut.fallback !== 'blocking' && hasRequiredParams(options.route)) warn(`${options.route}: no prerender() and fallback is '404': no path of it will be served`);
     const todo = sets.map((p) => ({ ...p }));
+    let rendered = null; // the tags in the html of the route's shells
     for (let i = 0; i < todo.length; i += concurrency) {
       await Promise.all(
         todo.slice(i, i + concurrency).map(async (params) => {
@@ -200,6 +203,7 @@ export async function prerenderPages(o) {
           writeFileSync(join(dir, `${hash}.json`), json);
           const html = staticHtml(shell);
           writeFileSync(join(dir, `${hash}.html`), html);
+          if (o.graph) htmlTags(html, o.graph.tags).forEach((t) => (rendered ??= new Set()).add(t));
           entryOut.shells[hash] = { params, path: pathOf(options.route, params) };
           stats.shells++;
           stats.bytes += Buffer.byteLength(json);
@@ -208,6 +212,7 @@ export async function prerenderPages(o) {
         }),
       );
     }
+    if (o.graph) entryOut.graph = pageRecord(o.graph, { tag, rendered: rendered && [...rendered] });
   }
   await Promise.all(compressing);
   const routes = { v: SHELL_VERSION, holeStride, ld: lazyDefineOf(render, lazyDefine), entry: relative(out, entry), template: template ?? null, hydrateChunk: hydrateChunk ?? null, routes: table };

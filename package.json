@@ -139,6 +139,8 @@
     "pages.js",
     "pages.d.ts",
     "pages-shared.js",
+    "page-graph.js",
+    "page-graph-build.js",
     "pages-build.js",
     "pages-dev.js",
     "vite-pages.js"

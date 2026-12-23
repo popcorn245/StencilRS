@@ -127,6 +127,49 @@ With nothing to wait for the two are within noise (+5 % req/s); the gain is when
 slowest loader. The page is 10.9 KB with the hole markup against 9.6 KB whole (comments, the state appendix, the swap script). Ids: on this page `compactIds: true` is 1259 B gzip against 1329 B for `'lists'`
 (5.6 % smaller); the penalty is page dependent, and the dense benchmark page of the first draft measured +45 %.
 
+## Page graph
+
+Which tags each page can render, renders, hides and creates, computed at build time. Later passes (chunk planning, islands, server hints) read this JSON and never `@Page` itself. Nothing is written
+for a build with no `@Page` component and no `lazy.usage`: its output is the same as before.
+
+```json
+"/products/:id": {
+  "tag": "product-page",
+  "possible": ["add-to-cart", "product-page", "review-card", "stock-badge"],
+  "unconditional": ["add-to-cart", "product-page"],
+  "rendered": ["add-to-cart", "product-page", "review-card"],
+  "hidden": ["stock-badge"],
+  "created": [],
+  "static": ["product-page", "review-card"],
+  "interactive": ["add-to-cart", "stock-badge"]
+}
+```
+
+| field | |
+|---|---|
+| `tag` | the `@Page` component; absent for a route that only the usage file or an html entry lists. It is in the lists too. |
+| `possible` | every component the page's templates and component imports can reach, transitively (and whatever was seen rendered). |
+| `unconditional` | a static guess at what every render writes (below). |
+| `rendered` | the tags in the route's prerendered html (all its paths), plus its `lazy.usage` entry. Where there is no html (`components.json`, a route with no shell) it is the usage entry plus `unconditional`, or `unconditional`. |
+| `hidden` | `possible` less `rendered`. |
+| `created` | tags created on demand by the modules of the `possible` components, with what those use and create: `document.createElement('x-a')`, `customElements.whenDefined('x-a')` with a literal name, and `alertController.create()` and the other Ionic controllers. It can overlap `possible`. |
+| `static`, `interactive` | `possible` split: interactive has `@State`, `@Listen`, `@Event`, `@Method`, `@Watch`, or an `on*` handler or a spread on an element in its modules, or was compiled elsewhere (nothing is known of it). |
+
+Where it is written:
+
+- `dist/pages/routes.json`: each entry of `routes` has its record as `graph`.
+- the browser build's `components.json` (`lazy`): `pages` (`{ route: record }`) and `created` (`{ tag: [tags] }`, per creating component). The `created` tags are also
+  warmed as if `lazy.warm` listed them.
+
+**Apps without `@Page`** (SPAs, server-rendered routes the build cannot see) turn it on with `lazy.usage`: `true`, a JSON file, or the object itself, `{ "/settings": ["x-picker"] }`. The custom
+elements in the markup of each html entry are a route of their own (`/index.html`).
+
+**What is approximate.** `unconditional` reads the JSX of each component's `render()`: tags written as markup, in every `return`. Anything inside a condition, `&&`, a loop, `<Dynamic>`, `<slot>` fallback or a
+functional component is left out, as is markup held in a variable or built with `h()`, so it under-reports and never guesses upwards. `static` / `interactive` does not look at lifecycle methods, `ref`
+or `addEventListener`. A literal `createElement` in a helper module counts for every component that imports it, and a computed tag name is not seen.
+
+The set logic is `page-graph.js` (pure functions).
+
 ## Limits
 
 - A server build with a `<Dynamic>` whose body names a component only through another component keeps that style after the hole (not hoisted).

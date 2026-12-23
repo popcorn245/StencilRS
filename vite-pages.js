@@ -21,7 +21,7 @@ const entryOf = (dir, config) => {
 };
 
 /** Runs `prerenderPages` for the SSR build `config` (the one `buildStringVariant` just wrote the variant of). */
-export async function prerenderBuild(ctx, config, pages) {
+export async function prerenderBuild(ctx, config, pages, pageGraph = null) {
   const ssrOut = resolve(config.root, config.build.outDir);
   const entry = entryOf(join(ssrOut, STRING_DIR), config);
   // The document: the browser build's index.html (its script and style tags are the page's), unless the plugin is given one.
@@ -47,6 +47,7 @@ export async function prerenderBuild(ctx, config, pages) {
     holeStride: pages.holeStride,
     concurrency: pages.concurrency,
     compress: pages.compress,
+    graph: pageGraph?.graph,
     warn: (m) => ctx.warn(`[stencilrs] ${m}`),
   });
   ctx.info?.(`[stencilrs] pages: ${r.shells} shell(s) of ${r.routes} route(s), ${r.holes} hole(s), ${(r.bytes / 1024).toFixed(1)} KB, in ${Date.now() - started} ms (${out})`);

@@ -10,17 +10,18 @@ const PLACEHOLDER_RE = new RegExp(`(["'\`])${MANIFEST_PLACEHOLDER}\\1`);
 /** The default `lazy.group` threshold: bytes of source (before minification) under which a chunk shared by a few tags is merged into the closest chunk. */
 export const DEFAULT_GROUP_SIZE = 16000;
 
-/** `lazy`, normalised: `false`, or `{ manifest, dir, preload, group, tags, warm }`, with `dev: true` when it was asked for. */
+/** `lazy`, normalised: `false`, or `{ manifest, dir, preload, group, tags, warm }`, with `usage` and `dev: true` when it was asked for. */
 export function lazyOptions(option) {
   if (!option) return false;
   const o = option === true ? {} : option;
   if (typeof o !== 'object') throw new Error(`[stencilrs] lazy must be a boolean or an object, got ${JSON.stringify(option)}`);
-  const { manifest = 'components.json', dir = 'components', preload = true, group = false, tags = {}, warm = {}, dev = false, ...rest } = o;
+  const { manifest = 'components.json', dir = 'components', preload = true, group = false, tags = {}, warm = {}, usage, dev = false, ...rest } = o;
   const unknown = Object.keys(rest);
-  if (unknown.length) throw new Error(`[stencilrs] lazy: unknown option ${unknown.map((k) => JSON.stringify(k)).join(', ')} (manifest, dir, preload, group, tags, warm, dev)`);
+  if (unknown.length) throw new Error(`[stencilrs] lazy: unknown option ${unknown.map((k) => JSON.stringify(k)).join(', ')} (manifest, dir, preload, group, tags, warm, usage, dev)`);
   if (!warm || typeof warm !== 'object' || Array.isArray(warm) || Object.values(warm).some((l) => !Array.isArray(l) || l.some((t) => typeof t !== 'string'))) throw new Error(`[stencilrs] lazy.warm must be { tag: [tag, ...] }, got ${JSON.stringify(warm)}`);
+  if (usage !== undefined && usage !== false && usage !== true && typeof usage !== 'string' && (!usage || typeof usage !== 'object' || Array.isArray(usage))) throw new Error(`[stencilrs] lazy.usage must be true, a path to a json file or { route: [tag, ...] }, got ${JSON.stringify(usage)}`);
   if (typeof group !== 'boolean' && !(typeof group === 'number' && group >= 0)) throw new Error(`[stencilrs] lazy.group must be a boolean or a size in bytes, got ${JSON.stringify(group)}`);
-  return { manifest: manifest === false ? false : String(manifest), dir: String(dir).replace(/^\/+|\/+$/g, ''), preload: !!preload, group: group === true ? DEFAULT_GROUP_SIZE : group === false ? false : group, tags: { ...tags }, warm: Object.fromEntries(Object.entries(warm).map(([t, l]) => [t, [...l]])), ...(dev ? { dev: true } : {}) };
+  return { manifest: manifest === false ? false : String(manifest), dir: String(dir).replace(/^\/+|\/+$/g, ''), preload: !!preload, group: group === true ? DEFAULT_GROUP_SIZE : group === false ? false : group, tags: { ...tags }, warm: Object.fromEntries(Object.entries(warm).map(([t, l]) => [t, [...l]])), ...(usage ? { usage } : {}), ...(dev ? { dev: true } : {}) };
 }
 
 const NAME = '[a-z][a-z0-9]*(?:-[a-z0-9]+)+';
@@ -93,11 +94,13 @@ export function closeUses(direct) {
  * Writes the bundle's lazy parts: the manifest asset, and for each entry chunk that carries the loader the manifest in place of the placeholder. Returns the manifest the html plugin preloads from.
  * `ctx` is the plugin context of `generateBundle`.
  */
-export function writeLazy(ctx, bundle, { files, scanned, options, componentManifest, scanRest }) {
+export function writeLazy(ctx, bundle, { files, scanned, options, componentManifest, scanRest, pageGraph = null }) {
   // A copy: what `scanRest` reads here is this bundle's code, not kept for the next rebuild.
   const uses = tagUses(ctx, files, new Map(scanned), scanRest);
   const full = JSON.parse(componentManifest(bundle, files, uses));
   const tagChunks = new Set(Object.values(full.tags));
+  // The page graph (docs/pages.md), only for a build that has @Page components or `lazy.usage`.
+  if (pageGraph) Object.assign(full, { pages: pageGraph.records, created: pageGraph.graph.created });
   if (options.manifest) ctx.emitFile({ type: 'asset', fileName: options.manifest, source: JSON.stringify(full, null, 2) + '\n' });
   const closureOf = (name, seen = new Set()) => {
     for (const i of bundle[name]?.imports ?? []) if (bundle[i] && !seen.has(i)) closureOf(i, seen.add(i));
@@ -122,7 +125,10 @@ export function writeLazy(ctx, bundle, { files, scanned, options, componentManif
     }
     // `lazy.warm`, restricted to the tags this build has (a subset build of a library lacks some).
     const warm = {};
-    for (const [tag, list] of Object.entries(options.warm ?? {})) {
+    // With a page graph, what a tag creates by a literal name is warmed as if `lazy.warm` listed it.
+    const wanted = { ...options.warm };
+    for (const [tag, list] of Object.entries(pageGraph?.graph.created ?? {})) wanted[tag] = [...new Set([...(wanted[tag] ?? []), ...list])];
+    for (const [tag, list] of Object.entries(wanted)) {
       const known = list.filter((t) => full.tags[t] && t !== tag);
       if (full.tags[tag] && known.length) warm[tag] = known;
     }
