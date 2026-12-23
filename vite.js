@@ -179,6 +179,7 @@ const lazyProject = (options) => {
       return real?.unsupported ?? null;
     },
     manifestJson: () => real.manifestJson(),
+    files: () => real.files(),
     start: async (how) => (await load()).start(how),
     canWait: async () => (await load()).canWait(),
     note: async (file, code) => (await load()).note(file, code),
@@ -327,11 +328,14 @@ const readTsconfigOptions = (root) => {
   }
 };
 
-/** What a component module ends with in dev: it accepts itself, and hands its class to hmr-client.js, which applies it to the page. */
-const hmrSnippet = (tagName, className) =>
+/**
+ * What a component module ends with in dev: it accepts itself, and hands its class to hmr-client.js, which applies it to the page.
+ * `bundled` (Vite's bundled dev): the module has no URL of its own to be run again from (`import.meta.url` is the bundle's).
+ */
+const hmrSnippet = (tagName, className, bundled) =>
   `\nimport * as __stencil_core__ from '${RUNTIME_ID}';` +
   `\nimport { hot as __stencil_hot__ } from ${JSON.stringify(slash(HMR_CLIENT_FILE))};` +
-  `\n${className}.__stencil_module__ = import.meta.url;` +
+  (bundled ? '' : `\n${className}.__stencil_module__ = import.meta.url;`) +
   `\nif (import.meta.hot) {` +
   `\n  import.meta.hot.accept(() => {});` +
   `\n  __stencil_hot__(__stencil_core__, ${JSON.stringify(tagName)}, ${className});` +
@@ -590,6 +594,15 @@ export function stencilrs(options = {}) {
     const moduleUrl = abs === rootSlash.slice(0, -1) ? '/' : abs.startsWith(rootSlash) ? '/' + abs.slice(rootSlash.length) : '/@fs/' + abs.replace(/^\/+/, '');
     return devBase ? devBase.replace(/\/$/, '') + moduleUrl : moduleUrl;
   };
+  // Vite 8's `experimental.bundledDev` (docs/vite-plugin.md, "Bundled dev mode"): the dev server serves a Rolldown bundle. Vite then runs no
+  // `handleHotUpdate`, and its file watcher leaves the root alone; Rolldown watches the files of the bundle and calls `watchChange` for them.
+  let bundledDev = false;
+  let devServer = null; // bundled dev only
+  // Rolldown watches what is a module of the bundle, and what is named here: a type's file is neither.
+  const watchDeps = (ctx, deps) => {
+    if (!bundledDev) return;
+    for (const [file, stamp] of deps ?? []) if (stamp && !file.endsWith('.json')) ctx.addWatchFile(file);
+  };
   let tsconfigJsx = null;
   // A tsconfig with `useDefineForClassFields: false` (Stencil projects set it, so that a @Prop default is a
   // plain assignment) is honoured as Stencil does: stencilrs emits the initializers as constructor
@@ -609,6 +622,7 @@ export function stencilrs(options = {}) {
   const reuseFine = (ctx, key, source, file) => {
     const kept = fineMemo.get(key);
     if (!kept || kept.source !== source || !depsFresh(kept.deps, buildStamps ? stamps : new Map())) return null;
+    watchDeps(ctx, kept.deps);
     if (featuresOn) featureScan?.reuse(file, kept.uses);
     if (kept.tags) scannedTags.set(file, kept.tags);
     if (!kept.tagName) return kept.result; // JSX outside components
@@ -743,6 +757,12 @@ export function stencilrs(options = {}) {
     checker.stop();
   };
   const TS_FILE_RE = /\.(?:[cm]?tsx?|json)$/;
+  // After a change to a TypeScript file or a tsconfig: once edits settle, and a run still going is killed for the new one.
+  const recheck = (file) => {
+    if (!TS_FILE_RE.test(file) || file.includes('/node_modules/') || file.includes('\\node_modules\\')) return;
+    clearTimeout(checkTimer);
+    checkTimer = setTimeout(checkInBackground, 300);
+  };
   const styleKey = (file) => file.split('?')[0].replaceAll('\\', '/');
   const noteStyle = (file, event) => {
     if (!styleScan) return false;
@@ -818,6 +838,18 @@ export function stencilrs(options = {}) {
     if (restyleRun === run) loadCss.endBuild();
     loadCss.flushSoon();
     return failed;
+  };
+
+  /**
+   * A stylesheet's module under bundled dev. It accepts itself, so that Rolldown does not run the component's module again for it, which renders every
+   * instance anew; the page gets the text as it does without bundled dev (`stencil:hmr-style`), from here: a change to a file of it loads it again.
+   */
+  const hotStyle = (id, code) => {
+    const m = /^export default \(\) => ("(?:[^"\\]|\\.)*");?$/s.exec(code);
+    if (!m) return code; // not plain text: the component loads it
+    const { tag: tagName, encapsulation, mode } = parseStencilCssId(id);
+    devServer?.ws.send({ type: 'custom', event: 'stencil:hmr-style', data: { tagName, mode, encapsulation, css: JSON.parse(m[1]) } });
+    return `${code}\nif (import.meta.hot) import.meta.hot.accept();`;
   };
 
   /** The modules (Vite's nodes) of the components in `ids`, to be compiled again: what they were compiled from changed, not their own text. */
@@ -935,6 +967,9 @@ export function stencilrs(options = {}) {
 
     configResolved(config) {
       resolvedConfig = config;
+      bundledDev = config.command === 'serve' && !!config.experimental?.bundledDev;
+      // Nothing to defer: the watcher does not crawl the root under bundled dev, and adding it later would.
+      if (bundledDev) deferring = false;
       fallbackPlugin.remember('resolved', config);
       stringVariant = stringRenderer && isStringVariant(config);
       stringBuild = stringRenderer && !stringVariant && config.command === 'build' && !!config.build?.ssr ? config : null;
@@ -955,6 +990,7 @@ export function stencilrs(options = {}) {
       project?.setRoot(root);
       isServe = config.command === 'serve';
       logger = config.logger;
+      if (bundledDev && lazy?.dev) logger.warn('[stencilrs] lazy.dev is ignored under experimental.bundledDev: every component the entry imports is in the bundle');
       deferCheck = !!dtsFileName && !specPage && !ssr && config.build?.write !== false;
       const tsconfig = readTsconfigOptions(root);
       tsconfigJsx = tsconfig.jsx ? { jsx: String(tsconfig.jsx).toLowerCase(), jsxImportSource: tsconfig.jsxImportSource } : null;
@@ -971,14 +1007,9 @@ export function stencilrs(options = {}) {
         stopDeferring();
         void loadCss?.dispose();
       });
+      devServer = bundledDev ? server : null;
       deferWatchFor(server);
       if (checker.enabled) {
-        // After a change to a TypeScript file or a tsconfig: once edits settle, and a run still going is killed for the new one.
-        const recheck = (file) => {
-          if (!TS_FILE_RE.test(file) || file.includes('/node_modules/') || file.includes('\\node_modules\\')) return;
-          clearTimeout(checkTimer);
-          checkTimer = setTimeout(checkInBackground, 300);
-        };
         for (const event of ['add', 'change', 'unlink']) server.watcher.on(event, recheck);
       }
       if (project) {
@@ -1012,6 +1043,17 @@ export function stencilrs(options = {}) {
         dtsSources.delete(id); // no longer declared
         dtsAnalyses.delete(id);
       }
+      // Bundled dev runs no `handleHotUpdate`: what it does beside the update itself is done from here. The update is Rolldown's.
+      if (!devServer) return undefined;
+      const tagName = fileToTag.get(posix(id));
+      if (tagName) devServer.ws.send({ type: 'custom', event: 'stencil:hmr', data: { tagName } });
+      if (checker.enabled) recheck(id);
+      if (!project || needsUnplugin) return undefined;
+      // Awaited: the docs module watches the component files, and is loaded again after this.
+      return project.changed(id).then(
+        (changed) => changed && devServer.ws.send({ type: 'custom', event: 'stencil:docs-update' }),
+        (e) => logger?.error(`[stencilrs] ${e.message}`),
+      );
     },
 
     async buildStart(options) {
@@ -1211,6 +1253,7 @@ export function stencilrs(options = {}) {
           if (kept && kept.source === original && depsFresh(kept.deps, buildStamps ? stamps : new Map())) {
             counts.reused++;
             handled.add(file);
+            watchDeps(this, kept.deps);
             for (const base of kept.baseClasses) {
               baseClasses.add(base);
               this.addWatchFile(base);
@@ -1239,6 +1282,7 @@ export function stencilrs(options = {}) {
             if (kept && kept.source === original && depsFresh(kept.deps, buildStamps ? stamps : new Map())) {
               counts.reused++;
               handled.add(file);
+              watchDeps(this, kept.deps);
               for (const base of kept.baseClasses) {
                 baseClasses.add(base);
                 this.addWatchFile(base);
@@ -1271,6 +1315,7 @@ export function stencilrs(options = {}) {
             counts.stencilrs++;
             handled.add(file);
             noteCompiled(id, src, options, fine);
+            watchDeps(this, fine.deps);
             fileToTag.set(file, fine.components[0].tagName);
             const tags = lazy && lazyMod ? lazyMod.scanTags(fine.code) : null;
             if (tags) {
@@ -1311,6 +1356,7 @@ export function stencilrs(options = {}) {
           const { tagName, componentClassName } = result.components[0];
           fileToTag.set(file, tagName);
           noteCompiled(id, src, transpileOptionsOf(src, file), result);
+          watchDeps(this, result.deps);
           emitSplit(this, file, tagName);
 
           const overrides = runtimeFlags({ signals: SIGNALS_IMPORT_RE.test(src), buildFlags, hydrateClient: !!hydrateClient, dev: isDev && !ssr && !specPage });
@@ -1331,7 +1377,7 @@ export function stencilrs(options = {}) {
           }
           // `signals: true`: load signals.js once in the app even if no file imports it, so it hands the runtime its binder.
           if (signals && !ssr) out += `\nimport ${JSON.stringify(SIGNALS_FILE_SLASH)};`;
-          if (isDev && !ssr) out += hmrSnippet(tagName, componentClassName);
+          if (isDev && !ssr) out += hmrSnippet(tagName, componentClassName, bundledDev);
           const value = { code: out, map };
           if (result.diagnostics.length || !result.deps) memo.delete(memoKey);
           else memo.set(memoKey, { source: original, deps: depsOf(result), baseClasses: result.baseClasses, tagName, result: value });
@@ -1412,7 +1458,10 @@ export function stencilrs(options = {}) {
       if (collectionSource.size && collectionSource.has(id)) return collectionSource.get(id);
       if (slash(id) === SIGNALS_FILE_SLASH && !signals) this.error(SIGNALS_OFF);
       if (id === DOCS_MODULE && project && !needsUnplugin) {
-        return project.start().then(() => `export default ${project.manifestJson()}`);
+        return project.start().then(() => {
+          if (bundledDev) for (const file of project.files()) this.addWatchFile(file);
+          return `export default ${project.manifestJson()}`;
+        });
       }
       const isStencilCss = id.startsWith(STENCIL_CSS_PREFIX);
       const sheet = isStencilCss ? parseStencilCssId(id).file : id.split('?')[0];
@@ -1447,7 +1496,7 @@ export function stencilrs(options = {}) {
                 this.addWatchFile(dep);
                 if (tag) trackCss(dep, id);
               }
-              return { code: css.code, map: null };
+              return { code: bundledDev ? hotStyle(id, css.code) : css.code, map: null };
             })();
           }
           return fallbackPlugin.call('load', this, id);
@@ -1510,6 +1559,8 @@ export function stencilrs(options = {}) {
     },
 
     async generateBundle(outputOptions, bundle) {
+      // Bundled dev makes its bundle here too, in memory: `dts` is a build's, as without it.
+      if (bundledDev) return;
       // The hydration chunk's file name (it has a hash): what a server preloads (`hydrateChunk` of the renderers, `hydrateChunkHref`).
       const hydrateFile = featuresOn && !ssr ? hydrateChunkOf(bundle) : null;
       if (hydrateFile) this.emitFile({ type: 'asset', fileName: 'stencilrs-hydrate.json', source: `${JSON.stringify({ file: hydrateFile })}\n` });
@@ -1657,7 +1708,7 @@ export function stencilrs(options = {}) {
         transform: {
           filter: { id: { include: /\.[cm]?[jt]sx?(?:\?|$)/, exclude: [/\/node_modules\//, /^\0/] } },
           handler(code, id, options) {
-            if (lazy.dev && isServe && !specPage && !options?.ssr) return lazyInDev(this, code, id);
+            if (lazy.dev && isServe && !bundledDev && !specPage && !options?.ssr) return lazyInDev(this, code, id);
             if (!lazyActive() || id.startsWith('\0') || id.includes('/node_modules/') || !SCRIPT_RE.test(id.split('?')[0]) || code.includes(MANIFEST_PLACEHOLDER)) return null;
             const file = id.split('?')[0].replaceAll('\\', '/');
             if (splitFiles.has(file) || fileToTag.has(file) || OWN_RUNTIME_FILES.has(file)) return null;
