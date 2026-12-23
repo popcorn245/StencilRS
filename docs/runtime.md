@@ -120,7 +120,7 @@ stencilrs({ runtime: 'stencilrs', runtimeFeatures: { vnode: false } }); // the p
 | `light` | components without shadow DOM: slot relocation, scoped and global styles, the `sc-` class | any component of the build has `encapsulation` `none` or `scoped` (metadata the compiler returns for it; Stencil's default is none), or a template has a `<slot>` part outside shadow DOM | 878 |
 | `vnode` | `h()` vnodes in node parts, `{...props}` spreads | the compiled code calls `h()`, uses a functional component or dynamic tag, or a template has a spread part | 362 |
 | `signals` | binding a signal passed to a template | a module imports `@stencil/core/signals` or `@popcorn245/stencilrs/signals`, or the plugin's `signals` option is on | 377 |
-| `hydrate` | hydration in place (claim scanning, `r:n` marks, mismatch fallback); a chunk of its own with `lazyHydration` (see [Hydration chunk](#hydration-chunk-lazyhydration-opt-in)) | always, unless `'client'` or `hydrate: false` (a client build cannot tell that a server rendered its page) | 1,582 |
+| `hydrate` | hydration in place (claim scanning, `r:n` marks, mismatch fallback); a chunk of its own with `lazyHydration` (see [Hydration chunk](#hydration-chunk-lazyhydration)) | always, unless `'client'` or `hydrate: false` (a client build cannot tell that a server rendered its page) | 1,582 |
 | `resume` | the state script, event delegation, waking components, early-event replay (needs `hydrate`), in the same place as `hydrate` | as `hydrate` | 910 |
 | `server` | the `SERVER` branches of `runtime-server.js` | never: a browser build does not render | 303 |
 | `hot` | hot-reload hooks | never: dev server only | 97 |
@@ -156,17 +156,23 @@ false` with a spread throws at run time (`spread is not in this build`).
 **Changing the default.** `DEFAULT_RUNTIME_FEATURES` in `runtime-features.js` is what `runtimeFeatures` is when not set: `'auto'`, or `'all'`
 for the whole runtime as before.
 
-### Hydration chunk (`lazyHydration`, opt-in)
+### Hydration chunk (`lazyHydration`)
 
 Hydration and resuming (`runtime-hydrate.js`: the mark scanner, adopting server nodes, the state script, event delegation and waking, lazy define,
-the mismatch fallback) are about 3.3 KB of the default runtime, and a client-only page never uses them. With the Vite plugin's `lazyHydration: true`
-(`runtime: 'stencilrs'`, production browser build) they are a chunk of their own, loaded with a dynamic `import()` only when the page has
+the mismatch fallback) are a third of the default runtime, and a client-only page never uses them. With `lazyHydration` (`runtime: 'stencilrs'`,
+production browser build) they are a chunk of their own, loaded with a dynamic `import()` only when the page has
 server-rendered hosts when its first tag is defined: an element with `s-rs`, or the `rs/state` script. A page without them (a client-only app) never
-requests the chunk. **Off by default**: without the option the output is what it was before the option existed (the code is part of the runtime, the tags are
-defined at once, there is no extra file and no Vite preload helper).
+requests the chunk.
+
+**Default.** On under `runtimeFeatures: 'auto'` (itself the default), except when the build's own options say a server renders the page, so that
+hydration stays in the runtime and costs no second request: `hydrateClient`, `stringRenderer` or `pages`. Also off for a library build (`build.lib`), a
+non-ES output format, and any other `runtimeFeatures` value. `lazyHydration: true` / `false` overrides all of that.
+
+A client build that sets none of those options cannot tell that a server renders its pages (`createRenderer` in a separate server process, say). Such an app
+should pass `hydrateChunk` to the renderer (below), so the chunk is fetched in parallel, or set `lazyHydration: false`.
 
 ```ts
-stencilrs({ runtime: 'stencilrs', lazyHydration: true });
+stencilrs({ runtime: 'stencilrs', lazyHydration: false }); // hydration always part of the runtime
 ```
 
 It is chosen when the bundle is built (the plugin sets a constant of `runtime.js`, as `runtimeFeatures` does), not on the page: the default build has no
@@ -174,16 +180,16 @@ code for it. It does nothing in the dev server, Vitest, SSR builds and `runtime:
 off (`'client'`, `hydrate: false`): there is no chunk to split off. `runtime.js` keeps the small hooks the render paths need (`claim` checks the host's adopt map,
 the node parts check `defer`); everything else is behind `H`, the chunk's exports.
 
-**When it pays.** It moves bytes from the runtime a client-only page loads to a chunk only server-rendered pages load (reference app, gzip):
+**What it costs.** Bytes move from the runtime a client-only page loads to a chunk only server-rendered pages load (reference app, gzip):
 
-| | default | `lazyHydration: true` |
+| | inline (`lazyHydration: false`) | split |
 |---|---:|---:|
-| client-only page | 8,786 | 6,823 (-22 %) |
-| server-rendered page (runtime + chunk, in parallel) | 8,786 | 10,574 (+1.8 KB) |
+| client-only page | 9,276 | 6,725 (-27 %) |
+| server-rendered page (runtime + chunk, in parallel) | 9,276 | 10,998 (+1.7 KB) |
 
 The server-rendered page pays for a second request and compression stream, the hooks left in the runtime, and Vite's preload helper (about 0.75 KB gzip,
-which any bundle with a dynamic `import()` has: an app that already lazy-loads something pays nothing more). So turn it on for an app whose pages are mostly
-client-rendered (an SPA with a few server-rendered entry pages, a widget library, islands that load late), and leave it off when every page is server-rendered.
+which any bundle with a dynamic `import()` has: an app that already lazy-loads something pays nothing more). So set `lazyHydration: false` when every page is
+server-rendered and the build has none of the options above.
 
 With it on, on a server-rendered page the runtime does not register a tag (`customElements.define`) until the chunk is here: the chunk decides which tags
 lazy define holds back, and a host must not upgrade, and so render, before hydration can adopt the server's nodes in it. The server's markup
@@ -194,7 +200,7 @@ else is unchanged.
 
 Whether a page is server-rendered is looked up once (when the first tag is defined after the document is parsed), not once per tag.
 
-**Timing differences (only with `lazyHydration`).** On a server-rendered page, after a module that defines components has run, `customElements.get(tag)` is `undefined`
+**Timing differences (only with the chunk).** On a server-rendered page, after a module that defines components has run, `customElements.get(tag)` is `undefined`
 and the server's elements are not upgraded until the chunk has loaded and run (a few milliseconds with the preload below, one extra round trip without it).
 Code that needs a component right after `import()` waits with `customElements.whenDefined(tag)` (or `componentOnReady()` once the
 element exists). The `componentOnReady()` and `@Method` forwarders of a held-back tag (lazy define) are likewise installed when the chunk has run. A
@@ -207,15 +213,15 @@ markup stays as it is, not interactive (it is not rendered again beside the serv
 
 ```ts
 import { createRenderer, hydrateChunkHref } from '@popcorn245/stencilrs/runtime/server';
-// vite build (runtime: 'stencilrs', lazyHydration: true) writes <outDir>/stencilrs-hydrate.json: { "file": "assets/runtime-hydrate-<hash>.js" }
+// vite build (runtime: 'stencilrs', with the chunk) writes <outDir>/stencilrs-hydrate.json: { "file": "assets/runtime-hydrate-<hash>.js" }
 const hydrateChunk = hydrateChunkHref('dist/stencilrs-hydrate.json', '/');   // '/assets/runtime-hydrate-<hash>.js'
 const render = await createRenderer('./dist-server/entry.js', { hydrateChunk });
 ```
 
 A `hydrateClient` build also lists it in `components.json` (`hydrate`), and the islands boot (`islands.client`, `<link rel="modulepreload">` and early hints)
-preloads it with the modules it loads at once. A build without the chunk (the default, `'client'`, `hydrate: false`) writes none of this, and `hydrateChunkHref` gives `null`.
+preloads it with the modules it loads at once. A build without the chunk (`hydrateClient`, `lazyHydration: false`, `'client'`, `hydrate: false`) writes none of this, and `hydrateChunkHref` gives `null`.
 
-`build.target` needs dynamic `import()` (every target Vite supports). `test/runtime-features-hydrate.test.js` checks that the default build has no chunk, that with the
+`build.target` needs dynamic `import()` (every target Vite supports). `test/runtime-features-hydrate.test.js` checks which builds have the chunk, that with the
 option a client-only page does not request it, that a server-rendered page with `hydrateChunk` has it fetched before the runtime is let go, and that
 one without it still hydrates.
 

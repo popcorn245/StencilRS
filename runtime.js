@@ -57,7 +57,7 @@ const F_VNODE = typeof __RS_FEAT_VNODE__ === 'undefined' || !!__RS_FEAT_VNODE__;
 // The hot-reload hooks (runtime-hot.js), dev only.
 const F_HOT = typeof __RS_FEAT_HOT__ === 'undefined' || !!__RS_FEAT_HOT__;
 /* eslint-enable no-undef */
-// `lazyHydration` (Vite plugin option, off by default): hydration and resuming (runtime-hydrate.js) are a chunk of their own, loaded only when the page
+// `lazyHydration` (Vite plugin option): hydration and resuming (runtime-hydrate.js) are a chunk of their own, loaded only when the page
 // was rendered by a server. Off, they are part of this module, as they were before the split: the bundler follows the static import below, and the
 // code that loads the chunk is dropped.
 const F_LAZYH = F_HYDRATE && typeof __RS_LAZY_HYDRATION__ !== 'undefined' && !!__RS_LAZY_HYDRATION__;

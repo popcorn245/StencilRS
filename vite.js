@@ -369,7 +369,7 @@ const SPEC_PAGE_OPTIONS = {
  *   `sass`: options for Sass' `compileString` (`silenceDeprecations`, `loadPaths`, `quietDeps`, ...).
  *   `cache` (default true): a stylesheet's result is reused while it and every file Sass loaded for it are unchanged (content hashes),
  *   so a watch rebuild recompiles only what an edit touched; the Sass step is also kept in node_modules/.cache/stencilrs. 'memory': no disk; false: none.
- *   lazyHydration (default false; `runtime: 'stencilrs'`, production browser builds): hydration and resuming become a chunk of their own (runtime-hydrate.js),
+ *   lazyHydration (default: true with `runtimeFeatures: 'auto'` unless hydrateClient, stringRenderer or pages is set; `runtime: 'stencilrs'`, production browser builds): hydration and resuming become a chunk of their own (runtime-hydrate.js),
  *   loaded only by a page that has server-rendered hosts, so a client-only page loads about 22% less. Off: they are part of the runtime and the output is as it was
  *   without the option. Tags of a server-rendered page are then defined when the chunk has loaded. Writes `stencilrs-hydrate.json` (docs/runtime.md, "Hydration chunk").
  *   signals (default false): TC39 signals (`@popcorn245/stencilrs/signals`; docs/signals.md). `signal-polyfill` ships with stencilrs (the project's own
@@ -393,7 +393,7 @@ const SPEC_PAGE_OPTIONS = {
  *   single-file transpileSync (and so @stencil/unplugin) produces.
  */
 export function stencilrs(options = {}) {
-  const { signals = false, fallback = true, watchIgnore = DEFAULT_WATCH_IGNORE, deferWatch = true, verbose = false, dts = false, resolveImports = true, componentExport = 'customelement', buildFlags = {}, foldRuntimeFlags: foldOption, hydrateClient: hydrateClientOption = false, lazy: lazyOption = false, css: cssOptions = {}, styleModes: styleModesOption, typecheck = false, runtime = 'stencil', runtimeFeatures: runtimeFeaturesOption, stringRenderer = false, intlCache: intlCacheOpt, lazyHydration = false, pages: pagesOption = false, ...stencilOptions } = options;
+  const { signals = false, fallback = true, watchIgnore = DEFAULT_WATCH_IGNORE, deferWatch = true, verbose = false, dts = false, resolveImports = true, componentExport = 'customelement', buildFlags = {}, foldRuntimeFlags: foldOption, hydrateClient: hydrateClientOption = false, lazy: lazyOption = false, css: cssOptions = {}, styleModes: styleModesOption, typecheck = false, runtime = 'stencil', runtimeFeatures: runtimeFeaturesOption, stringRenderer = false, intlCache: intlCacheOpt, lazyHydration: lazyHydrationOption, pages: pagesOption = false, ...stencilOptions } = options;
   const intlCache = intlCacheOption(intlCacheOpt);
   if (componentExport !== 'customelement' && componentExport !== 'ssr') {
     throw new Error(`[stencilrs] componentExport must be 'customelement' or 'ssr', got ${JSON.stringify(componentExport)}`);
@@ -404,6 +404,7 @@ export function stencilrs(options = {}) {
   let featuresMod = null;
   let featureScan = null;
   let featuresOn = false;
+  let lazyHydration = false; // decided in `configResolved`
   let featuresChosen = null; // a promise of this build's features, made when the runtime module is first transformed (`chooseFeatures`)
   let buildInput = null;
   // `runtimeFeatures`: the features the build needs. 'auto' loads the build's modules (`this.load` runs each one's transform, which fills `featureScan`) from its entries,
@@ -948,6 +949,10 @@ export function stencilrs(options = {}) {
       viteSsrBuild = !!config.build?.ssr; // a Vite SSR bundle: the server runtime, whose flags are not these
       buildStamps = config.command === 'build';
       wantSourceMap = config.command === 'serve' || !!config.build?.sourcemap;
+      const splittable = !config.build?.lib && [config.build?.rolldownOptions?.output ?? config.build?.rollupOptions?.output ?? {}].flat().every((o) => ['es', 'esm', 'module', undefined].includes(o.format));
+      // On by default under 'auto', except when this build's own options say a server renders the page (hydration stays inline: no second request)
+      // and when the output is not an app's ES modules (a library, iife).
+      lazyHydration = lazyHydrationOption ?? (featureOption.mode === 'auto' && !hydrateClient && !stringRenderer && !pages && splittable);
       root = config.root;
       loadCss?.setRoot(root);
       watchedFromStart = new Set([...(config.configFileDependencies ?? []), config.publicDir || ''].filter(Boolean).map(posix));

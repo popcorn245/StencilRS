@@ -10,6 +10,7 @@
 > runtime before it is bundled (a late substitution left dead classes in the bundle), and `deferDefine`'s lazy-define code, which was not
 > behind `F_RESUME`, now is (the whole runtime stayed 9,034 B gzip; a shadow-only `'client'` app is 4,609 B, 4,547 B before the console message; default `'auto'` 6,996 B).
 > The whole runtime measures 9,034 B gzip here against 9,307 B for the commit before this spike, so the 25 B regression is gone.
+> Since #326 `lazyHydration` is on by default under 'auto' (docs/runtime.md, "Hydration chunk"): `run.mjs stencilrs-default` then adds up two chunks, of which a client-only page loads only the first (6,726 B gzip).
 > Numbers below are the spike's own, not re-measured, except where docs/runtime.md has newer ones.
 
 Question: `runtime: 'stencilrs'` (`runtime.js`) is 25.4 KB raw / 9.5 KB gzip with hydration in place, resuming and signal

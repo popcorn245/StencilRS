@@ -219,7 +219,7 @@ const HYDRATE_CHUNK = /^\/runtime-hydrate-.*\.js$/;
 
 const LAZY = { lazyHydration: true };
 
-test('by default there is no hydration chunk: one script, the tags defined at once, hydration in place', chromiumOnly, async () => {
+test('a library build (build.lib) has no hydration chunk by default: one script, the tags defined at once, hydration in place', chromiumOnly, async () => {
   const js = await client('shadow.ts');
   assert.equal(client.manifest, undefined, 'no stencilrs-hydrate.json');
   assert.deepEqual([...chunks.keys()].filter((k) => HYDRATE_CHUNK.test(`/${k}`)), [], 'no chunk of its own');
@@ -238,7 +238,7 @@ test('by default there is no hydration chunk: one script, the tags defined at on
 
 test('lazyHydration: a client-only page (no server-rendered host) never fetches the hydration chunk', chromiumOnly, async () => {
   const js = await client('shadow.ts', LAZY);
-  assert.ok([...chunks.keys()].some((k) => HYDRATE_CHUNK.test(`/${k}`)), 'sanity: the default build has the chunk');
+  assert.ok([...chunks.keys()].some((k) => HYDRATE_CHUNK.test(`/${k}`)), 'sanity: this build has the chunk');
   await withPage('<rf-counter label="solo"></rf-counter>', js, async ({ page, requests, errors }) => {
     // The component rendered on the client, and nothing asked for the chunk.
     assert.equal(await page.evaluate(() => document.querySelector('rf-counter').shadowRoot.querySelector('button').textContent.trim()), 'solo: 0');
@@ -297,6 +297,40 @@ test('lazyHydration: a server-rendered page without the preload still hydrates (
     assert.equal(asked.length, 1);
     assert.equal(asked[0].afterRelease, true);
     assert.equal(state.kept, before);
+    assert.deepEqual(errors, []);
+  });
+});
+
+/** An app build (not `build.lib`, which keeps hydration inline), with the entry as `/out.js` and the other chunks next to it. */
+const app = async (options = {}) => {
+  const result = await build({
+    root: fixture,
+    configFile: false,
+    logLevel: 'silent',
+    plugins: [stencilrs({ runtime: 'stencilrs', ...options })],
+    build: { write: false, rolldownOptions: { input: join(fixture, 'shadow.ts'), output: { entryFileNames: 'out.js', chunkFileNames: '[name]-[hash].js' } } },
+  });
+  const out = [result].flat().flatMap((r) => r.output).filter((o) => o.type === 'chunk');
+  for (const o of out) if (!o.isEntry) chunks.set(o.fileName, o.code);
+  return { js: out.find((o) => o.fileName === 'out.js').code, split: out.some((o) => HYDRATE_CHUNK.test(`/${o.fileName}`)) };
+};
+
+test("an app build splits hydration off by default under 'auto', and not when the build says a server renders it", async () => {
+  assert.equal((await app()).split, true);
+  assert.equal((await app({ lazyHydration: false })).split, false);
+  assert.equal((await app({ hydrateClient: { split: false, manifest: false } })).split, false, 'hydrateClient: no second request');
+  assert.equal((await app({ stringRenderer: true })).split, false, 'stringRenderer: no second request');
+  assert.equal((await app({ runtimeFeatures: 'all' })).split, false);
+  assert.equal((await app({ runtimeFeatures: false })).split, false);
+});
+
+test('default app build: a resumable server page fetches the hydration chunk, keeps the server nodes and wakes on a click', chromiumOnly, async () => {
+  const { js } = await app();
+  await withPage(await render(SHADOW_PAGE), js, async ({ page, requests, state, before, errors }) => {
+    assert.equal(requests.filter((r) => HYDRATE_CHUNK.test(r.path)).length, 1);
+    assert.equal(state.kept, before);
+    await page.click('body > rf-counter button');
+    await page.waitForFunction(() => document.querySelector('body > rf-counter').shadowRoot.querySelector('button').textContent.trim() === 'solo: 1');
     assert.deepEqual(errors, []);
   });
 });
