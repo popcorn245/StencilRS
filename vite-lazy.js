@@ -24,20 +24,22 @@ export function lazyOptions(option) {
 }
 
 const NAME = '[a-z][a-z0-9]*(?:-[a-z0-9]+)+';
-const TAGS_RE = new RegExp(`<(${NAME})(?=[\\s/>\\\\])|\\bh\\(\\s*"(${NAME})"`, 'g');
+// `<x-a ...` in a template or in JSX source; `h("x-a"`, and the automatic JSX runtime's `_jsx("x-a"` / `jsxs("x-a"` / `_jsxDEV("x-a"` (the default runtime's output).
+const TAGS_RE = new RegExp(`<(${NAME})(?=[\\s/>\\\\])|\\b(?:h|_?jsxs?|_?jsxDEV)\\(\\s*(["'\`])(${NAME})\\2`, 'g');
 
-/** The custom element names a compiled file's templates (`<ion-button ...` in a template string) and `h("tag")` calls write. A candidate list: the build keeps the ones that are components. */
+/** The custom element names a compiled file's templates (`<ion-button ...` in a template string) and `h("tag")` / `jsx("tag")` calls write. A candidate list: the build keeps the ones that are components. */
 export function scanTags(code) {
   const found = new Set();
-  for (const m of code.matchAll(TAGS_RE)) found.add(m[1] ?? m[2]);
+  for (const m of code.matchAll(TAGS_RE)) found.add(m[1] ?? m[3]);
   return found;
 }
 
 /**
  * Each tag's closure: the other tags its module graph writes, transitively (a parent loads with its children, in one wave).
  * `files` is file -> tag, `scanned` file -> candidate names, `ctx` the plugin context (`getModuleInfo`).
+ * `scanRest`: also read the transformed code of the modules the plugin did not compile (the default runtime leaves a helper's JSX to Vite).
  */
-export function tagUses(ctx, files, scanned) {
+export function tagUses(ctx, files, scanned, scanRest = false) {
   const known = new Set(files.values());
   const direct = new Map();
   const imports = new Map(); // module -> the project's modules it imports: a helper that many tags share is asked for once
@@ -52,7 +54,9 @@ export function tagUses(ctx, files, scanned) {
     const queue = [file];
     while (queue.length) {
       const id = queue.shift();
-      for (const name of scanned.get(id) ?? []) if (known.has(name)) uses.add(name);
+      let names = scanned.get(id);
+      if (!names && scanRest) scanned.set(id, (names = scanTags(ctx.getModuleInfo(id)?.code ?? '')));
+      for (const name of names ?? []) if (known.has(name)) uses.add(name);
       for (const next of importsOf(id)) {
         if (seen.has(next)) continue;
         seen.add(next);
@@ -89,8 +93,9 @@ export function closeUses(direct) {
  * Writes the bundle's lazy parts: the manifest asset, and for each entry chunk that carries the loader the manifest in place of the placeholder. Returns the manifest the html plugin preloads from.
  * `ctx` is the plugin context of `generateBundle`.
  */
-export function writeLazy(ctx, bundle, { files, scanned, options, componentManifest }) {
-  const uses = tagUses(ctx, files, scanned);
+export function writeLazy(ctx, bundle, { files, scanned, options, componentManifest, scanRest }) {
+  // A copy: what `scanRest` reads here is this bundle's code, not kept for the next rebuild.
+  const uses = tagUses(ctx, files, new Map(scanned), scanRest);
   const full = JSON.parse(componentManifest(bundle, files, uses));
   const tagChunks = new Set(Object.values(full.tags));
   if (options.manifest) ctx.emitFile({ type: 'asset', fileName: options.manifest, source: JSON.stringify(full, null, 2) + '\n' });
@@ -121,7 +126,7 @@ export function writeLazy(ctx, bundle, { files, scanned, options, componentManif
       const known = list.filter((t) => full.tags[t] && t !== tag);
       if (full.tags[tag] && known.length) warm[tag] = known;
     }
-    const manifest = { t: Object.fromEntries(Object.entries(full.tags).map(([t, f]) => [t, rel(f)])), ...(Object.keys(uses).length ? { u: uses } : {}), ...(Object.keys(warm).length ? { w: warm } : {}), ...(options.preload && chunks.length ? { c: chunks, i: needs } : {}) };
+    const manifest = { t: Object.fromEntries(Object.entries(full.tags).map(([t, f]) => [t, rel(f)])), ...(scanRest ? { p: 1 } : {}), ...(Object.keys(uses).length ? { u: uses } : {}), ...(Object.keys(warm).length ? { w: warm } : {}), ...(options.preload && chunks.length ? { c: chunks, i: needs } : {}) };
     chunk.code = chunk.code.replace(PLACEHOLDER_RE, () => JSON.stringify(manifest));
   }
   return full;

@@ -9,6 +9,7 @@
     "migrate": "node scripts/migrate.mjs",
     "build:stencil": "node scripts/build.mjs stencil",
     "build:stencilrs": "node scripts/build.mjs stencilrs",
+    "build:stencilrs-lazy": "node scripts/build.mjs stencilrs-lazy",
     "build:stencilrs-rt": "node scripts/build.mjs stencilrs-rt",
     "build:stencilrs-rt-lazy": "node scripts/build.mjs stencilrs-rt-lazy",
     "check:rt-parity": "node check/rt-parity.mjs",

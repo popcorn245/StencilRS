@@ -35,7 +35,7 @@ const subset = process.env.IONIC_SUBSET === 'tabs' ? new Set(TABS_SUBSET) : null
 const exclude = new Set((process.env.IONIC_EXCLUDE ?? '').split(',').map((s) => s.trim()).filter(Boolean));
 // IONIC_RUNTIME=stencilrs: the plugin's own runtime (`stencilrs({ runtime: 'stencilrs' })`), not the default Stencil one.
 const runtime = process.env.IONIC_RUNTIME === 'stencilrs' ? ({ runtime: 'stencilrs' } as const) : {};
-// IONIC_LAZY=1 (with IONIC_RUNTIME=stencilrs): `lazy: true`, each tag a module of its own that the loader imports when the tag appears (docs/vite-plugin.md).
+// IONIC_LAZY=1 (either runtime): `lazy: true`, each tag a module of its own that the loader imports when the tag appears (docs/vite-plugin.md).
 // ionic.js is then the loader entry, so pages and the harness load it as before. ion-icon (ionicons ships it compiled) is a tag of its own through `lazy.tags`.
 // `lazy.warm`: ion-select builds its popover in the click handler; loaded only then, the handler stops at the import and the click's label focus lands mid-presentation (issue #285).
 const lazy = process.env.IONIC_LAZY === '1';

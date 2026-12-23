@@ -105,18 +105,29 @@ runtime throws `Cannot read properties of undefined (reading 'length')` (and onc
 
 ## Loading components per tag (`lazy`)
 
-A client-rendered app of the stencilrs runtime (`runtime: 'stencilrs'`) normally ships one bundle that defines every component. With `lazy` a production
-build writes one module per tag and a loader of about 1 KB gzipped, and a page downloads, parses and defines only the tags it uses. Measured on Ionic
-(95 tags; `examples/ionic`, `npm run build:stencilrs-rt-lazy`): see "Measured" below.
+A client-rendered app normally ships one bundle that defines every component. With `lazy` a production build writes one module per tag and a loader of about
+1 KB gzipped, and a page downloads, parses and defines only the tags it uses. It works with the default runtime (Stencil's `@stencil/core`) and with
+`runtime: 'stencilrs'`. Measured on Ionic (95 tags; `examples/ionic`): on the stencilrs runtime (`npm run build:stencilrs-rt-lazy`) see "Measured" in
+[runtime.md](https://github.com/popcorn245/StencilRS/blob/main/docs/runtime.md); on the default runtime (`npm run build:stencilrs-lazy`) a page with one tag
+downloads 28.6 KB gzip of JS, not 228.8 KB (34 tags: 135.9 KB).
 
 ```ts
+stencilrs({ lazy: true }); // the default runtime
 stencilrs({ runtime: 'stencilrs', lazy: true });
 stencilrs({ runtime: 'stencilrs', lazy: { manifest: 'components.json', dir: 'components', preload: true, group: 16000, tags: { 'ion-icon': './src/ion-icon.ts' }, warm: { 'ion-select': ['ion-popover'] } } });
 ```
 
 It is its own option, not `hydrateClient.split`: that one emits the same per-tag modules for pages a Stencil hydrate app rendered, and leaves loading them to
-you (`islands-client.js`, or your own script). `lazy` also loads them, and it is for the stencilrs runtime only (`lazy` with the default runtime, with
-`componentExport: 'ssr'` or with `hydrateClient` is an error). `vite build --ssr` is unchanged (every component is imported, as before), and so is the dev server without `dev: true`.
+you (`islands-client.js`, or your own script). `lazy` also loads them (`lazy` with `componentExport: 'ssr'` or with `hydrateClient` is an error).
+`vite build --ssr` is unchanged (every component is imported, as before), and so is the dev server without `dev: true`.
+
+**On the default runtime.** Each tag's module is the component's usual compiled code, which calls Stencil's `defineCustomElement` when it is evaluated; the runtime,
+Ionic-style global scripts and `setMode` / `setAssetPath` calls are shared with the entry. Lazy builds (and `lazy.dev`) patch two lines of Stencil's
+`dist/runtime/client/runtime.js` (`client-patches.js`; a build fails, naming the patch, if a Stencil release changes them): the virtual DOM tells the loader each
+custom element it creates, so a tag no template names still loads in a shadow root; and a property set on an element before its upgrade is kept, which Stencil's
+standalone components otherwise overwrite with the field's default. And after the first wave, a wave defines a tag before the tags nested in it, not in the manifest's order:
+content added to a running page then upgrades parents first, as in a single bundle, and a parent hears what a child emits as it connects (`ion-title`'s `ionStyle`, which `ion-toolbar` listens for). Two limits: a tag transformer (`setTagTransformer`) is not supported, since the loader knows the
+tags as written; and a component file left to Stencil's compiler (`fallback`) is not split, it loads with the module that imports it.
 
 | Option | Default | Meaning |
 |---|---|---|
@@ -142,7 +153,7 @@ What the build does:
   (`ion-tabs` on `ion-tab`) finds them defined (`islands-client.js` does the same). A tag is requested once, and defined once.
 - **Where a tag is noticed.** In the document at boot (the entry runs when the page has been parsed); in a node added later (one `MutationObserver` on the
   document; what is added is searched with `:not(:defined)`, so its cost does not grow with the number of tags in the build); in a template or a tag the runtime renders (`runtime.js` calls `$rsLazy` once per template, with its html, and when it creates an element for a dynamic tag), which
-  covers shadow roots without observing them; in `customElements.whenDefined(tag)` (Ionic's overlay controllers wait for it before `document.createElement('ion-alert')`, so
+  covers shadow roots without observing them (on the default runtime the virtual DOM calls it for each custom element it creates); in `customElements.whenDefined(tag)` (Ionic's overlay controllers wait for it before `document.createElement('ion-alert')`, so
   `alertController.create()` loads the alert); and in `el.componentOnReady()` on an element whose tag is not defined yet (the loader answers it, then asks the element).
   `customElements.whenDefined` and `componentOnReady` mean what they did: they resolve when the tag is defined and the element is ready.
 - **An html entry.** `index.html` gets `<link rel="modulepreload">` for the tags its markup uses, with their `uses` and shared chunks, so a page's first tags start

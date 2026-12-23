@@ -22,6 +22,31 @@ export const CLIENT_RUNTIME_PATCHES = [
   },
 ];
 
+/**
+ * `lazy` builds only (lazy-client.js), where a tag's elements can be in the page long before the tag is defined:
+ * - `lazyCreateElement`: tell the loader every custom element the virtual DOM creates. The loader's observer does not see into shadow roots, and a tag the
+ *   templates do not name (`const Tag = 'x-a'; <Tag />`) is in no `uses` list; runtime.js of the stencilrs runtime makes the same call for a dynamic tag.
+ * - `lazyKeepProps`: a property set on an element before its upgrade is an own property, which the component's class field (`label = ''`) then overwrites.
+ *   `H` (what every component extends) reads them before the fields run and puts them in `s-pp`, which `connectedCallback` applies.
+ */
+export const LAZY_RUNTIME_PATCHES = [
+  {
+    name: 'lazyCreateElement',
+    from: ': win.document.createElement(tag, registryOpts);',
+    to: ': win.document.createElement(tag, registryOpts);\n\t\tif (tag.includes("-")) globalThis.$rsLazy?.(tag);',
+  },
+  {
+    name: 'lazyKeepProps',
+    from: 'const H = win.HTMLElement || class {};',
+    to: 'const H = win.HTMLElement ? class extends win.HTMLElement {\n\tconstructor() {\n\t\tsuper();\n\t\tfor (const key of Object.keys(this)) if (!key.startsWith("s-")) (this["s-pp"] ||= new Map()).set(key, this[key]);\n\t}\n} : class {};',
+  },
+];
+
+export const applyLazyRuntimePatch = (code, file) => {
+  if (!/\/node_modules\/@stencil\/core\/dist\/runtime\/client\/runtime\.js$/.test(file.replaceAll('\\', '/').split('?')[0])) return code;
+  return LAZY_RUNTIME_PATCHES.reduce((out, p) => swap(p.name, out, p.from, p.to), code);
+};
+
 /** Stencil's client runtime files, by path. */
 export const CLIENT_RUNTIME_RE = /\/node_modules\/@stencil\/core\/dist\/runtime\/client\/(?:runtime|lazy)\.js$/;
 
