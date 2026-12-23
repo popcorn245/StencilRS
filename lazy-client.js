@@ -4,7 +4,8 @@
 //   { t: { "ion-button": "components/ion-button.js" },      the module that defines each tag (paths relative to the entry)
 //     u: { "ion-select": ["ion-icon", ...] },              the tags a tag's templates use, transitively: they load with it, in one wave
 //     c: ["chunk-a1b2.js", ...], i: { "ion-select": [0] },  the shared chunks a tag's module imports, to preload (not the entry's own)
-//     w: { "ion-select": ["ion-popover"] } }                the tags a tag creates at runtime (`lazy.warm`): loaded when the browser is idle after it is defined
+//     w: { "ion-select": ["ion-popover"] },                 the tags a tag creates at runtime (`lazy.warm`): loaded when the browser is idle after it is defined
+//     p: 1 }                                                default runtime: after the first pass, define a tag before the tags nested in it
 //
 // A tag loads the first time it shows up: in the document at boot, in a node added later (one MutationObserver on the document), in a template or
 // element the runtime renders (`$rsLazy`, called by runtime.js with the template's html or the tag), in `customElements.whenDefined(tag)` (Ionic's
@@ -19,7 +20,7 @@
 
 export const boot = (manifest) => {
   if (globalThis.$rsLazy) return globalThis.$rsLazy;
-  const { t: tags, u: uses = {}, c: chunks = [], i: needs = {}, w: warm = {} } = manifest;
+  const { t: tags, u: uses = {}, c: chunks = [], i: needs = {}, w: warm = {}, p: parentsFirst } = manifest;
   const names = Object.keys(tags);
   let observer = null;
   const registry = customElements;
@@ -35,8 +36,26 @@ export const boot = (manifest) => {
   // The manifest's order (the tags sorted, which is the order a single bundle defines them in), not the order the network delivered the modules in:
   // defining a tag upgrades its elements, so which tag is defined first decides what an event emitted at connect time finds listening.
   const order = new Map(names.map((tag, i) => [tag, i]));
+  // Default runtime (`p`), after the first pass: content added to a page that is running. A single bundle has every tag defined by then, so a parent upgrades
+  // before its children, and hears what they emit as they connect (`ion-title`'s `ionStyle`, which `ion-toolbar` listens for). Define ancestors first.
+  let late = false;
+  const byAncestry = (list) => {
+    const byTag = new Map(list.map((args) => [args[0], args]));
+    const seen = new Set();
+    const out = [];
+    const visit = (tag) => {
+      if (seen.has(tag)) return;
+      seen.add(tag);
+      for (const el of document.getElementsByTagName(tag)) for (let p = el.parentElement; p; p = p.parentElement) if (byTag.has(p.localName)) visit(p.localName);
+      out.push(byTag.get(tag));
+    };
+    for (const tag of byTag.keys()) visit(tag);
+    return out;
+  };
   const pass = () => {
-    const list = held.sort((a, b) => (order.get(a[0]) ?? names.length) - (order.get(b[0]) ?? names.length));
+    let list = held.sort((a, b) => (order.get(a[0]) ?? names.length) - (order.get(b[0]) ?? names.length));
+    if (parentsFirst && late) list = byAncestry(list);
+    late = true;
     held = [];
     for (const args of list) registry.get(args[0]) || define(...args);
   };
@@ -160,6 +179,7 @@ export const boot = (manifest) => {
   });
 
   if (document.documentElement) scan(document.documentElement);
+  late = !scheduled; // a page whose markup has no tag has no first pass: what comes is content added later
   syncObserver();
   return api;
 };

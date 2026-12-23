@@ -15,7 +15,7 @@ npm run build:stencilrs && npm run build:stencilrs-rt && npm run build:stencilrs
 node screens/run.mjs [--screens tabs,feed] [--mode ios|md] [--builds ref,rt,lazy] [--animated] [--max-diff 0.1] [--jobs 2] [--copy <dir>]
 ```
 
-`ref` is `dist-stencilrs` (default runtime), `rt` is `dist-stencilrs-rt`, `lazy` is `dist-stencilrs-rt-lazy`. Each screen has `index.html` (`<!--IONIC-->` is replaced by the build's
+`ref` is `dist-stencilrs` (default runtime), `rt` is `dist-stencilrs-rt`, `lazy` is `dist-stencilrs-rt-lazy`. `dlazy` (`--builds ref,dlazy`, `npm run build:stencilrs-lazy`) is the default runtime with `lazy`, `dist-stencilrs-lazy`. Each screen has `index.html` (`<!--IONIC-->` is replaced by the build's
 CSS and `ionic.js`), `app.js` and `steps.mjs` (the steps: action, then DOM assertions and a small `state` that is compared across builds).
 The report (`screens/out/report.md`, git-ignored) lists per step the assertions, the pixel diff to `ref`, state equality, errors only `rt` / `lazy` have, and rendered nodes of scoped components that lack their scope class.
 `SCREENS_EVAL='<js>'` prints an expression's value after every step (a debugging aid).

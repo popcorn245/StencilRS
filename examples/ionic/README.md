@@ -19,6 +19,7 @@ npm run build:stencilrs      # the same migrated/ source through @popcorn245/ste
 npm run check                # both builds in headless Chrome: smoke, screenshots, all 94 components, no fallbacks
 npm run build:stencilrs-rt   # the plugin's own runtime (runtime: 'stencilrs') -> dist-stencilrs-rt/
 npm run build:stencilrs-rt-lazy  # the same with per-tag loading (lazy) -> dist-stencilrs-rt-lazy/
+npm run build:stencilrs-lazy # `build:stencilrs` (default runtime) with per-tag loading -> dist-stencilrs-lazy/ (`npm run screens -- --builds ref,dlazy`)
 npm run check:rt-parity      # every tag, ios + md: dist-stencilrs-rt against dist-stencilrs (--rt dist-stencilrs-rt-lazy for lazy)
 npm run screens              # five app screens driven step by step on all three builds (screens/README.md)
 npm run all                  # fetch, migrate, build:stencil, smoke

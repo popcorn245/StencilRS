@@ -9,6 +9,7 @@
 // navigation, swipes, a pull to refresh, scrolling). After every step the runner records console / page errors, takes a screenshot,
 // and runs the step's DOM assertions; `state` (a small JSON the step returns) is compared across builds. Builds:
 //   ref  = dist-stencilrs (default runtime, the reference)   rt = dist-stencilrs-rt (our runtime)   lazy = dist-stencilrs-rt-lazy (ours, per-tag loading)
+//   dlazy = dist-stencilrs-lazy (default runtime, per-tag loading; not run unless `--builds` names it)
 // rt and lazy are compared to ref: pixel diff (YIQ, as check/rt-parity.mjs, computed in Chromium), state equality, errors only they have,
 // assertions that fail only on them. Writes <out>/report.md, results.json and <out>/<screen>/<mode>/<step>/*.png. Animations are off
 // (`ionic:animated=false`) so screenshots are stable; --animated turns them on (pixel diffs then include in-flight frames).
@@ -28,13 +29,13 @@ const outDir = resolve(opt('out', join(here, 'out')));
 const allScreens = ['tabs', 'signin', 'settings', 'overlays', 'feed'];
 const screens = opt('screens', '') ? opt('screens', '').split(',') : allScreens;
 const modes = opt('mode', '') ? [opt('mode', '')] : ['ios', 'md'];
-const BUILD_DIRS = { ref: 'dist-stencilrs', rt: 'dist-stencilrs-rt', lazy: 'dist-stencilrs-rt-lazy' };
+const BUILD_DIRS = { ref: 'dist-stencilrs', rt: 'dist-stencilrs-rt', lazy: 'dist-stencilrs-rt-lazy', dlazy: 'dist-stencilrs-lazy' };
 const builds = (opt('builds', 'ref,rt,lazy')).split(',');
 const maxDiff = Number(opt('max-diff', 0.1));
 const jobs = Number(opt('jobs', 2));
 const animated = flag('animated');
 const W = 390, H = 844;
-for (const b of builds) if (!existsSync(join(root, BUILD_DIRS[b], 'ionic.js'))) { console.error(`${BUILD_DIRS[b]} has no ionic.js: npm run build:${{ ref: 'stencilrs', rt: 'stencilrs-rt', lazy: 'stencilrs-rt-lazy' }[b]}`); process.exit(2); }
+for (const b of builds) if (!existsSync(join(root, BUILD_DIRS[b], 'ionic.js'))) { console.error(`${BUILD_DIRS[b]} has no ionic.js: npm run build:${{ ref: 'stencilrs', rt: 'stencilrs-rt', lazy: 'stencilrs-rt-lazy', dlazy: 'stencilrs-lazy' }[b]}`); process.exit(2); }
 if (!builds.includes('ref')) { console.error('the reference build (ref) is required'); process.exit(2); }
 
 rmSync(outDir, { recursive: true, force: true });
@@ -210,11 +211,11 @@ const cell = (o, tot) => (o ? `${o.passed}/${o.passed + o.failed.length}` : '');
 const flagged = [];
 for (const r of results) {
   md.push(`## ${r.screen} (${r.mode})`, '');
-  md.push('| # | step | ref | rt | rt diff | rt state | rt err | lazy | lazy diff | lazy state | lazy err |', '|---|---|---|---|---:|---|---:|---|---:|---|---:|');
+  const others = builds.filter((b) => b !== 'ref');
+  md.push(`| # | step | ref | ${others.map((b) => `${b} | ${b} diff | ${b} state | ${b} err`).join(' | ')} |`, `|---|---|---|${'---|---:|---|---:|'.repeat(others.length)}`);
   r.rows.forEach((row, i) => {
-    const f = (b) => { const o = row.builds[b]; return o ? [cell(o), o.diffPct == null ? 'n/a' : o.diffPct.toFixed(2), o.stateDiffers ? 'DIFF' : 'same', o.newErrors.length] : ['', '', '', '']; };
-    const [rt, lz] = [f('rt'), f('lazy')];
-    md.push(`| ${i + 1} | ${row.step} | ${cell(row.builds.ref)} | ${rt[0]} | ${rt[1]} | ${rt[2]} | ${rt[3]} | ${lz[0]} | ${lz[1]} | ${lz[2]} | ${lz[3]} |`);
+    const f = (b) => { const o = row.builds[b]; return [cell(o), o.diffPct == null ? 'n/a' : o.diffPct.toFixed(2), o.stateDiffers ? 'DIFF' : 'same', o.newErrors.length]; };
+    md.push(`| ${i + 1} | ${row.step} | ${cell(row.builds.ref)} | ${others.map((b) => f(b).join(' | ')).join(' | ')} |`);
     for (const b of builds) {
       const o = row.builds[b];
       const why = [];

@@ -107,6 +107,7 @@ for (const [name, options] of [
   ['resolve-off', { resolveImports: false }],
   ['stencilrs', { runtime: 'stencilrs' }],
   ['stencilrs-lazy', { runtime: 'stencilrs', lazy: true }],
+  ['default-lazy', { lazy: true }],
 ]) {
   test(`watch, ${name}: a rebuild compiles the edited component; a base class's edit reaches the components that extend it`, { timeout: 120_000 }, async () => {
     const project = makeProject(name);
