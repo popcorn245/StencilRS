@@ -14,7 +14,7 @@ import { constants, createBrotliCompress, createGzip } from 'node:zlib';
 
 import { nonceAttr } from './nonce.js';
 import { buildShell, readTemplate } from './pages-build.js';
-import { SHELL_VERSION, createMatcher, headHtml, holeClose, holeOpen, paramsHash, stateScript, directivesOf } from './pages-shared.js';
+import { SHELL_VERSION, createMatcher, headHtml, holeClose, holeOpen, modulesOf, paramsHash, stateScript, directivesOf } from './pages-shared.js';
 import { createStringRenderer } from './runtime-string.js';
 
 const defaultOnError = (err, { route, hole, phase }) => console.error(`[stencilrs] ${route}${hole !== undefined ? ` <Dynamic> ${hole}` : ''} (${phase}): ${err?.stack ?? err}`);
@@ -87,6 +87,10 @@ const TEXT_ENCODER = new TextEncoder();
 const SWAP = (nonce) =>
   `<script${nonce}>function $RSH(k){var c=document.getElementById("rs-hc-"+k),s=null,e=null;(function f(r){var w=document.createTreeWalker(r,129),n;while(!e&&(n=w.nextNode())){if(n.nodeType==8){if(n.data==="rs-h"+k)s=n;else if(n.data==="/rs-h"+k)e=n}else if(n.shadowRoot)f(n.shadowRoot)}})(document);if(s&&e){while(s.nextSibling!==e)s.parentNode.removeChild(s.nextSibling);while(c.firstChild)e.parentNode.insertBefore(c.firstChild,e)}c.remove();var j=document.currentScript;j&&j.remove()}document.currentScript.remove()</script>`;
 
+/** Module preloads in the middle of a stream: a script that puts them in the head and removes itself, so that no element stays among the page's own. */
+const PRELOAD = (urls, nonce) =>
+  `<script${nonce}>for(const h of ${JSON.stringify(urls).replace(/</g, '\\u003c')}){const l=document.createElement("link");l.rel="modulepreload";l.crossOrigin="";l.href=h;document.head.append(l)}document.currentScript?.remove()</script>`;
+
 /**
  * @param {object} o
  * @param {string} o.dir the directory `prerenderPages` wrote (`dist/pages`)
@@ -94,6 +98,7 @@ const SWAP = (nonce) =>
  * @param {string} [o.template] for a shell built on a request (`fallback: 'blocking'`): the document template (default: the build's)
  * @param {string|null} [o.hydrateChunk] for such a shell
  * @param {number} [o.shells] how many parsed shells are kept (default 1000)
+ * @param {boolean} [o.earlyHints] send `103 Early Hints` where the host can (default true; the `Link` header of the response is always there)
  * @param {(err: unknown, info: { route: string, hole?: number, phase: string }) => void} [o.onError]
  * @param {(rq) => string | undefined | Promise<string | undefined>} [o.nonce] a CSP nonce per request
  * @param {boolean} [o.compress] gzip or brotli the response (default: not here; compress in front of it, or pass true)
@@ -120,7 +125,9 @@ export async function createPages(o = {}) {
   const matcher = createMatcher(routes);
   const template = readTemplate(o.template) ?? table.template;
   const graphs = new Map(table.routes.map((r) => [r.route, r.graph]));
-  const env = { graphs, render, template, hydrateChunk: o.hydrateChunk ?? table.hydrateChunk ?? undefined, holeStride, lazyDefine: table.ld === null ? null : table.ld, checkDeterminism: false, warn: (m) => console.warn(`[stencilrs] ${m}`) };
+  // A shell built on a request preloads what routes.json lists for its route.
+  const preload = (route) => modulesOf(routes.find((r) => r.route === route)?.links ?? []);
+  const env = { graphs, render, template, preload, hydrateChunk: o.hydrateChunk ?? table.hydrateChunk ?? undefined, holeStride, lazyDefine: table.ld === null ? null : table.ld, checkDeterminism: false, warn: (m) => console.warn(`[stencilrs] ${m}`) };
   const shells = lru(o.shells ?? 1000);
   const building = new Map();
   const holeTables = lru(o.shells ?? 1000);
@@ -235,10 +242,12 @@ export async function createPages(o = {}) {
   };
 
   /** Matches a request to a page: `{ route, params, shell }`, or null (not ours: the host's next handler). */
-  async function match(rq) {
+  async function match(rq, onRoute) {
     if (rq.method !== 'GET' && rq.method !== 'HEAD') return null;
     const m = matcher.match(rq.url.pathname);
     if (m === null) return null;
+    // Early hints go before the shell is read or built, for a path that has one.
+    if (onRoute && (m.route.fallback === 'blocking' || m.route.shells[paramsHash(m.params)])) onRoute(m.route);
     const shell = await shellFor(m.route, m.params);
     if (shell === null) return null;
     rq.params = m.params;
@@ -295,6 +304,13 @@ export async function createPages(o = {}) {
       const types = new Set(shell.types);
       const seen = new Set(shell.seen);
       const eager = new Set(shell.eager);
+      // The chunks a hole needs beyond the shell's, each once: they go out ahead of the hole, while its loader runs.
+      const preloaded = new Set();
+      const preloads = (h) => {
+        const urls = (h.preload ?? []).filter((u) => !preloaded.has(u));
+        for (const u of urls) preloaded.add(u);
+        return urls.length ? PRELOAD(urls, nonce) : '';
+      };
       const take = (r) => {
         if (r.state) Object.assign(appendix, r.state);
         for (const t of r.types) types.add(t);
@@ -305,6 +321,7 @@ export async function createPages(o = {}) {
       for (let i = 0; i < shell.order.length; i++) {
         const k = shell.order[i];
         const h = shell.holes[k];
+        chunk += preloads(h);
         if (h.defer) {
           chunk += holeOpen(k) + (h.fallback ? h.fallback.html + h.fallback.styles : '') + holeClose(k) + shell.segments[i + 1];
           swap = true;
@@ -392,10 +409,20 @@ function adapters({ match, respond, o, onError }) {
   };
   const serve = async (req, res, next, locals) => {
     const rq = fromNode(req, res, locals);
-    const m = await match(rq);
+    // Early hints: the build knows them, so the first request has them too (before `guard` and before any loader). HTTP/1.0 has no 1xx responses.
+    let hinted = o.earlyHints === false || !res.writeEarlyHints || req.httpVersion === '1.0';
+    const hint = (links) => {
+      if (hinted || !links?.length || res.headersSent) return;
+      hinted = true;
+      try {
+        res.writeEarlyHints({ link: links });
+      } catch (err) {
+        onError(err, { route: rq.url.pathname, phase: 'hints' });
+      }
+    };
+    const m = await match(rq, (route) => hint(route.links));
     if (m === null) return next?.();
-    // Early hints: the build knows them, so the first request has them too (before `guard` and before any loader).
-    if (m.shell.links.length && res.writeEarlyHints && !res.headersSent) res.writeEarlyHints({ link: m.shell.links });
+    hint(m.shell.links); // a route table without them (the dev server's)
     let r;
     try {
       r = await respond(m, rq);

@@ -128,6 +128,23 @@ With nothing to wait for the two are within noise (+5 % req/s); the gain is when
 slowest loader. The page is 10.9 KB with the hole markup against 9.6 KB whole (comments, the state appendix, the swap script). Ids: on this page `compactIds: true` is 1259 B gzip against 1329 B for `'lists'`
 (5.6 % smaller); the penalty is page dependent, and the dense benchmark page of the first draft measured +45 %.
 
+## Server hints
+
+The build writes what each route loads into `routes.json` (`links`: its stylesheets, the entry and, under `lazy: 'auto'`, the core and page chunks; with several paths,
+what all of them load). The server only reads it.
+
+- **`103 Early Hints`** (`pages.handle` and `pages.middleware()`, where the response has `writeEarlyHints`, not to HTTP/1.0): sent with these links before the shell is
+  read, before `guard` and any loader. `createPages({ earlyHints: false })` turns it off, for a proxy that does not pass 1xx on.
+- **`Link`** on every page response (200; `pages.fetch` included, which cannot send a 103: hosts and CDNs that make early hints from this header do).
+- **Holes.** Under `lazy: 'auto'`, the chunks of the tags a `<Dynamic>` can render (and of its fallback) that the shell does not preload are written ahead of the hole,
+  while its loader runs: a script adds `<link rel="modulepreload">` to the head and removes itself, so no element is left among the page's own. It carries the request's
+  nonce. In a shadow page `document.currentScript` is null and the script element stays. A shell built on a request (`fallback: 'blocking'`) has no hole preloads.
+
+**Styles.** The shell's head has the styles of the tags the page renders, and of the components a `<Dynamic>` names in its markup (hoisted, so that no `<style>` is among
+the hole's content). Other hidden tags' styles come with their chunk or with the hole that renders them.
+
+A stylesheet's preload carries the tag's `crossorigin` (otherwise the browser would download it twice); one with `media` is not hinted.
+
 ## Page graph
 
 Which tags each page can render, renders, hides and creates, computed at build time. Later passes (chunk planning, islands, server hints) read this JSON and never `@Page` itself. Nothing is written
