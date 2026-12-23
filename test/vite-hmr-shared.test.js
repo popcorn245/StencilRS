@@ -54,7 +54,7 @@ for (const runtime of ['stencil', 'stencilrs']) {
     // `never`: imports the type and is on no page
     put('never.tsx', `import { Component, Prop, h } from '@stencil/core';\nimport type { Size } from './types';\n@Component({ tag: 'hu-never' })\nexport class Never { @Prop() other: number; f(a: Size) { return a; } render() { return <i></i>; } }\n`);
     put('index.html', `<!doctype html><title>t</title><hu-leaf size="5"></hu-leaf><hu-outer></hu-outer><script type="module">import './leaf.tsx'; import './outer.tsx'; import './never.tsx';</script>`);
-    const server = await createServer({ root, configFile: false, logLevel: 'silent', plugins: stencilrs({ runtime, deferWatch: false }), server: { port: 0, host: '127.0.0.1' }, appType: 'spa' });
+    const server = await createServer({ root, experimental: { bundledDev: false }, configFile: false, logLevel: 'silent', plugins: stencilrs({ runtime, deferWatch: false }), server: { port: 0, host: '127.0.0.1' }, appType: 'spa' });
     await server.listen();
     const browser = await chromium.launch();
     try {
@@ -118,7 +118,7 @@ for (const [runtime, kind] of ['stencil', 'stencilrs'].flatMap((r) => Object.key
     put('shadow.tsx', cmp('hv-shadow', 'shadow', 'one'));
     put('scoped.tsx', cmp('hv-scoped', 'scoped', 'one'));
     put('index.html', `<!doctype html><title>t</title><hv-shadow></hv-shadow><hv-scoped></hv-scoped><script type="module">import './shadow.tsx'; import './scoped.tsx';</script>`);
-    const server = await createServer({ root, configFile: false, logLevel: 'silent', plugins: stencilrs({ runtime, deferWatch: false }), server: { port: 0, host: '127.0.0.1' }, appType: 'spa' });
+    const server = await createServer({ root, experimental: { bundledDev: false }, configFile: false, logLevel: 'silent', plugins: stencilrs({ runtime, deferWatch: false }), server: { port: 0, host: '127.0.0.1' }, appType: 'spa' });
     await server.listen();
     const browser = await chromium.launch();
     try {
