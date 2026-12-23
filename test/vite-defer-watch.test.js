@@ -18,7 +18,7 @@ writeFileSync(join(tmp, 'public', 'p.txt'), 'p');
 writeFileSync(join(tmp, '.env'), 'A=1');
 
 const start = async (deferWatch, server = {}) => {
-  const s = await createServer({ root: tmp, configFile: false, logLevel: 'silent', plugins: stencilrs({ deferWatch }), optimizeDeps: { noDiscovery: true, include: [] }, server: { ws: false, ...server } });
+  const s = await createServer({ root: tmp, experimental: { bundledDev: false }, configFile: false, logLevel: 'silent', plugins: stencilrs({ deferWatch }), optimizeDeps: { noDiscovery: true, include: [] }, server: { ws: false, ...server } });
   await new Promise((r) => setTimeout(r, 300)); // the crawl of this small project is over
   return s;
 };
@@ -82,7 +82,7 @@ test('deferWatch: a closed server stops its timers, and server.watch: null is le
   const s = await start({ cap: 100 });
   await s.close();
   await new Promise((r) => setTimeout(r, 200)); // the cap timer would call `watcher.add` on a closed watcher
-  const n = await createServer({ root: tmp, configFile: false, logLevel: 'silent', plugins: stencilrs(), server: { ws: false, watch: null } });
+  const n = await createServer({ root: tmp, experimental: { bundledDev: false }, configFile: false, logLevel: 'silent', plugins: stencilrs(), server: { ws: false, watch: null } });
   try {
     assert.deepEqual(n.config.server.watch, null);
   } finally {

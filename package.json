@@ -105,6 +105,7 @@
     "intl-cache.js",
     "vite-fallback.js",
     "vite-hint.js",
+    "vite-bundled-dev.js",
     "vite-hot.js",
     "vite-lazy.js",
     "vite-typecheck.js",

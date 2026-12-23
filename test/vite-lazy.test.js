@@ -326,7 +326,7 @@ test('Chromium: default runtime: content added later is defined parents first, s
 });
 
 const devPage = async (runtime, lazy, run) => {
-  const server = await createServer({ root: fixture, configFile: false, logLevel: 'silent', cacheDir: join(fixture, 'node_modules/.vite-lazy'), base: '/app/', plugins: stencilrs({ runtime, lazy, deferWatch: false }), server: { port: 0, host: '127.0.0.1' } });
+  const server = await createServer({ root: fixture, experimental: { bundledDev: false }, configFile: false, logLevel: 'silent', cacheDir: join(fixture, 'node_modules/.vite-lazy'), base: '/app/', plugins: stencilrs({ runtime, lazy, deferWatch: false }), server: { port: 0, host: '127.0.0.1' } });
   await server.listen();
   const { chromium } = createRequire(import.meta.url)('playwright');
   const browser = await chromium.launch({ executablePath, args: ['--no-sandbox'] });

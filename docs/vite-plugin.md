@@ -331,17 +331,36 @@ A class field's initial value and a constructor are those of the first class for
 
 ## Bundled dev mode (`experimental.bundledDev`)
 
-Vite 8 can serve the dev server from a Rolldown bundle instead of one request per module. It is experimental in Vite. The plugin supports it with
-both runtimes; nothing in `stencilrs()` changes.
+Vite 8 can serve the dev server from a Rolldown bundle instead of one request per module. It is experimental in Vite. The plugin **turns it on by
+default** for `vite` (serve), with both runtimes. Opt out with:
 
 ```ts
 export default defineConfig({
   plugins: [stencilrs()],
-  experimental: { bundledDev: true },
-  // index.html at the root is the input by default. Every other page you open in dev has to be listed, or it is not served with its scripts.
-  build: { rollupOptions: { input: { main: 'index.html', other: 'other.html' } } },
+  experimental: { bundledDev: false },
 });
 ```
+
+**Pages.** Under bundled dev a page is served with its scripts only if it is a build input. With no `build.rollupOptions.input` (or
+`rolldownOptions.input`), the plugin adds every `*.html` under the root, keyed by its path without `.html`. It does not look into `node_modules`,
+dot folders, the out dir, the public dir, `www`, `dist`, `loader`, `hydrate`, `coverage`, `test-results`, `playwright-report`, or a folder with its own
+`package.json`. With inputs of your own, they are used as they are: list every page you open in dev.
+
+A page with a module script that is not a file (Stencil's `src/index.html` asking for `/build/app.esm.js`, an alias in `src`) would stop the whole
+bundle, so it is left out, with a warning, and its scripts do not load.
+
+**The default is not applied** (and the dev server is as before) when:
+
+- Vite is older than 8, or `experimental.bundledDev` is set (by you or another plugin).
+- Vitest, `vite preview`, spec-page mode, `componentExport: 'ssr'`, `build.ssr`.
+- Another server renders the pages: `server.middlewareMode` (SSR servers, Storybook) or `appType: 'custom'`.
+- A build input is not an html page (backend integration).
+- `lazy.dev` is set.
+- There is no html page, `index.html` is one that cannot be bundled, or there are more than 50 pages (or 3000 folders). One line in the log says why.
+
+`experimental: { bundledDev: true }` turns it on in any of these cases where Vite can.
+
+With the default (2026-12, `examples/ionic`, a page with 7 tags added as `index.html`, no config change): first load 0.28 to 0.36 s and 7 or 8 requests, against 1.5 to 1.8 s and about 380 with `bundledDev: false` (three runs each, a 4-core machine under load).
 
 Measured on Ionic (`examples/ionic`: a page with 6 tags whose entry imports all 94 components; a shared 4-core machine under load, three runs each):
 
@@ -361,7 +380,7 @@ Hot updates keep state as they do without it:
 
 What is different, or does not work:
 
-- `lazy.dev` is ignored, with a warning: its loader imports source URLs, which the server does not serve. The bundle has every component the entry imports.
+- `lazy.dev` is ignored (when `bundledDev: true` is yours), with a warning: its loader imports source URLs, which the server does not serve. The bundle has every component the entry imports.
 - `components.d.ts` and the docs do not see a new file until something imports it, or a deleted file that nothing imported.
 - The first load compiles every component and stylesheet of the bundle, not only the ones on the page, so with an empty cache a large project waits longer for it.
 - Stylesheets that many components share are not compiled in on-screen-first order ("Hot reload").

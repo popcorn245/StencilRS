@@ -1774,8 +1774,32 @@ export function stencilrs(options = {}) {
       },
     },
   };
+  // Vite 8: the dev server is bundled unless the user says otherwise (vite-bundled-dev.js). `post`: what other plugins' `config` set
+  // (the inputs, `bundledDev` itself) is seen.
+  let bundledDevNote = null;
+  const bundledDevPlugin = {
+    name: 'stencilrs:bundled-dev-default',
+    config: {
+      order: 'post',
+      async handler(userConfig, env) {
+        bundledDevNote = null;
+        if (env?.command !== 'serve' || env.isPreview || env.isSsrBuild || ssr || specPage || process.env.VITEST) return null;
+        if (!(parseInt(this?.meta?.viteVersion, 10) >= 8) || userConfig.experimental?.bundledDev !== undefined) return null;
+        // A server of its own renders the pages (SSR, Storybook, a backend): they are no build input. `lazy.dev` loads source URLs.
+        if (userConfig.server?.middlewareMode || userConfig.appType === 'custom' || userConfig.build?.ssr || (lazy && lazy.dev)) return null;
+        const { bundledDevDefault } = await import('./vite-bundled-dev.js');
+        const found = bundledDevDefault(userConfig);
+        if (found.reason) bundledDevNote = { level: 'info', text: `[stencilrs] dev server not bundled (${found.reason}); set experimental.bundledDev to choose` };
+        else if (found.skipped.length) bundledDevNote = { level: 'warn', text: `[stencilrs] bundled dev: ${found.skipped.join(', ')} left out (a module script that is not a file); experimental.bundledDev: false serves every page unbundled` };
+        return found.config ?? null;
+      },
+    },
+    configResolved(config) {
+      if (bundledDevNote) config.logger[bundledDevNote.level](bundledDevNote.text);
+    },
+  };
   const plugins = intlCache ? [plugin, intlPlugin] : [plugin];
-  return [lazyRuntimePlugin, lazyPlugin, ...plugins].filter(Boolean);
+  return [lazyRuntimePlugin, lazyPlugin, ...plugins, bundledDevPlugin].filter(Boolean);
 }
 
 /** @stencil/unplugin's `stencilSpecPage`, compiled by stencilrs: for `newSpecPage` in Vitest. */
