@@ -4,7 +4,9 @@
 //   k: ["ion-app", ...]                  the core tags, loaded at boot in the first wave
 //   h: { "feed-page": ["ion-toast"] }    tags a page can render but does not at first: fetched (not run) when the browser is idle after the page is defined
 //   { x: "all.js" }                      most of the library is in use: one chunk with every component, no loader
-import { boot } from './lazy-client.js';
+//
+// And what a @Page shell writes on its elements (docs/pages.md, "Static parts"): `s-static` asks for nothing, `s-load="idle" | "visible"` asks later.
+import { boot, setGate } from './lazy-client.js';
 
 const urlOf = (file) => new URL(file, import.meta.url).href;
 const idle = (fn) => (globalThis.requestIdleCallback ? requestIdleCallback(fn, { timeout: 2000 }) : setTimeout(fn, 100));
@@ -28,10 +30,31 @@ export const bootAuto = (manifest) => {
   const { t: tags, k: core = [], h: hidden = {}, w: warm = {} } = manifest;
   // Taken before the loader makes `whenDefined` a request for the tag.
   const whenDefined = customElements.whenDefined.bind(customElements);
+  const later = new Set();
+  let visible;
+  setGate({
+    el: (el) => {
+      if (el.hasAttribute('s-static')) return true;
+      const when = el.getAttribute('s-load');
+      if (!when || !tags[el.localName]) return false;
+      later.add(el.localName);
+      const ask = (node) => globalThis.$rsLazy(node.localName);
+      if (when === 'idle' || !globalThis.IntersectionObserver) idle(() => ask(el));
+      else {
+        visible ??= new IntersectionObserver((entries) => {
+          for (const e of entries) if (e.isIntersecting) (visible.unobserve(e.target), ask(e.target));
+        });
+        visible.observe(el);
+      }
+      return true;
+    },
+    used: (tag) => later.has(tag),
+  });
   const api = boot(manifest);
   core.forEach(api);
   for (const [tag, list] of Object.entries(hidden)) {
-    whenDefined(tag).then(() =>
+    // A static page element is never defined: its own page fetches at once.
+    (document.querySelector(`${tag}[s-static]`) ? Promise.resolve() : whenDefined(tag)).then(() =>
       idle(() => {
         for (const file of new Set(list.filter((t) => tags[t] && !customElements.get(t)).map((t) => tags[t]))) {
           const link = document.createElement('link');

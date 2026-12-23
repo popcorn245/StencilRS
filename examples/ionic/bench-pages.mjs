@@ -49,15 +49,15 @@ const serve = async (mode) => {
 };
 
 // In the page: `__definedAt` is when the document last became complete, i.e. every custom element in it and in its shadow roots is defined (ion-*: and
-// hydrated). A component that renders more elements makes it incomplete again. The prerendered page host (`s-rs`) is left out: the runtime defines it only when
-// something wakes it (lazy define, docs/runtime.md), which on a static page is never.
+// hydrated). A component that renders more elements makes it incomplete again. The prerendered page host is left out: `s-static` is never taken over, and
+// an `s-rs` one is defined only when something wakes it (lazy define, docs/runtime.md), which on such a page is never.
 const watch = () => {
   const complete = () => {
     if (document.readyState === 'loading') return false;
     let count = 0;
     const walk = (root) => {
       for (const e of root.querySelectorAll('*')) {
-        if (e.localName.includes('-') && !e.hasAttribute('s-rs')) {
+        if (e.localName.includes('-') && !e.hasAttribute('s-rs') && !e.hasAttribute('s-static')) {
           count++;
           if (!e.matches(':defined') || (e.localName.startsWith('ion-') && !e.classList.contains('hydrated'))) return false;
         }
@@ -97,7 +97,7 @@ const visit = async (site, path, throttled) => {
   await page.goto(site.origin + path, { waitUntil: 'load', timeout: 60000 });
   await page.waitForLoadState('networkidle', { timeout: 60000 });
   await page.waitForFunction(() => window.__definedAt != null, null, { timeout: 60000 }).catch(async (e) => {
-    const missing = await page.evaluate(() => [...document.querySelectorAll('*')].filter((el) => el.localName.includes('-') && !el.hasAttribute('s-rs') && (!el.matches(':defined') || !el.classList.contains('hydrated'))).map((el) => el.localName));
+    const missing = await page.evaluate(() => [...document.querySelectorAll('*')].filter((el) => el.localName.includes('-') && !el.hasAttribute('s-rs') && !el.hasAttribute('s-static') && (!el.matches(':defined') || !el.classList.contains('hydrated'))).map((el) => el.localName));
     throw new Error(`${path}: never complete; not hydrated in the light DOM: ${[...new Set(missing)].join(', ')}; errors: ${errors.join(' | ')}`, { cause: e });
   });
   return { context, page, errors, requests };

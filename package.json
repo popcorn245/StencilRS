@@ -143,6 +143,7 @@
     "pages.d.ts",
     "pages-shared.js",
     "page-graph.js",
+    "static-marks.js",
     "page-graph-build.js",
     "pages-build.js",
     "pages-dev.js",

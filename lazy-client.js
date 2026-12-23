@@ -18,6 +18,11 @@
 // a parent that sets props on its children in `componentWillLoad` must find them defined (islands-client.js has the same rule). A tag is
 // requested once and defined once. `$rsLazy.load(...tags)` loads on purpose; it resolves when they are defined.
 
+// `lazy: 'auto'` only (lazy-client-auto.js, @Page's static parts): `el(element)` true leaves an element's tag unasked for, `used(tag)` a tag out of the
+// wave of one that uses it.
+let gate = null;
+export const setGate = (g) => (gate = g);
+
 export const boot = (manifest) => {
   if (globalThis.$rsLazy) return globalThis.$rsLazy;
   const { t: tags, u: uses = {}, c: chunks = [], i: needs = {}, w: warm = {}, p: parentsFirst } = manifest;
@@ -99,7 +104,7 @@ export const boot = (manifest) => {
 
   const run = (list) => {
     const need = new Set();
-    for (const tag of list) for (const t of [tag, ...(uses[tag] ?? [])]) if (tags[t] && !requested.has(t) && !registry.get(t)) need.add(t);
+    for (const tag of list) for (const t of [tag, ...(uses[tag] ?? [])]) if (tags[t] && !requested.has(t) && !registry.get(t) && !(gate && t !== tag && gate.used(t))) need.add(t);
     if (!need.size) return;
     inflight++;
     for (const t of need) {
@@ -138,9 +143,9 @@ export const boot = (manifest) => {
   };
   const scan = (node) => {
     if (node.nodeType !== 1) return;
-    add(node.localName);
+    if (!(gate && gate.el(node))) add(node.localName);
     // Not a selector of the tags left to load: every element the page adds would be compared with each of them.
-    if (node.firstElementChild) for (const el of node.querySelectorAll(':not(:defined)')) add(el.localName);
+    if (node.firstElementChild) for (const el of node.querySelectorAll(':not(:defined)')) if (!(gate && gate.el(el))) add(el.localName);
   };
 
   const api = (what) => {

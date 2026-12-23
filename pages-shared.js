@@ -174,3 +174,10 @@ export const stateScript = ({ state, appendix, types, seen, eager, ld, nonce = '
 /** The comments around a hole's content. */
 export const holeOpen = (k) => `<!--rs-h${k}-->`;
 export const holeClose = (k) => `<!--/rs-h${k}-->`;
+
+/** A route's record (the page graph's `noJs` and `client`) as what the string renderer takes: `render.page(..., { directives })`; undefined when there is nothing to do. */
+export const directivesOf = (record) => {
+  if (!record?.noJs) return undefined;
+  const later = Object.entries(record.client ?? {}).filter(([, mode]) => mode === 'idle' || mode === 'visible');
+  return record.noJs.length || later.length ? { noJs: new Set(record.noJs), later: new Map(later) } : undefined;
+};

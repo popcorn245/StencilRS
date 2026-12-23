@@ -43,6 +43,11 @@ export interface PageOptions<R extends string = string> {
   streaming?: 'in-order' | 'out-of-order';
   /** false: `data` and `params` stay out of the page's resumable state (smaller page; for a page whose own markup has no handler). */
   resumeData?: boolean;
+  /**
+   * When the client takes over a tag on this page, over what the build decides (`lazy: 'auto'`): `'load'` at once, `'idle'` when the browser is idle,
+   * `'visible'` when an element of it scrolls into view, `'static'` never (the server's elements stay as written). String literals: the compiler reads them.
+   */
+  client?: Record<string, 'load' | 'idle' | 'visible' | 'static'>;
 }
 
 /** `@Page({ route })` on a `@Component` class. */
