@@ -14,6 +14,10 @@ crate-type = ["rlib", "staticlib", "cdylib"]
 name = "driver"
 path = "src/bin/driver.rs"
 
+[features]
+# SSE2 byte search in the hot scans, as the Rattle port does (find_any3). Off by default.
+simd = []
+
 [dependencies]
 
 [dev-dependencies]

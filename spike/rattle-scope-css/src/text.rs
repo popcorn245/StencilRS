@@ -201,14 +201,46 @@ pub fn starts_at_ci(s: &[u8], i: usize, lit: &[u8]) -> bool {
 }
 
 pub fn find_byte(s: &[u8], from: usize, b: u8) -> Option<usize> {
+    let i = find_any3(s, from, b, b, b);
+    if i < s.len() { Some(i) } else { None }
+}
+
+/// The first index at or after `from` holding `a`, `b` or `c`, else `s.len()` (or `from` if past the
+/// end). With the `simd` feature on x86-64, 16 bytes at a time with SSE2, as the Rattle port's
+/// `find_any3_simd` does; otherwise a byte at a time. Both give the same answer.
+#[inline]
+pub fn find_any3(s: &[u8], from: usize, a: u8, b: u8, c: u8) -> usize {
     let mut i = from;
+    #[cfg(all(feature = "simd", target_arch = "x86_64"))]
+    {
+        use std::arch::x86_64::*;
+        // SAFETY: SSE2 is part of the x86-64 baseline, and each load reads s[i..i + 16], in bounds.
+        unsafe {
+            let va = _mm_set1_epi8(a as i8);
+            let vb = _mm_set1_epi8(b as i8);
+            let vc = _mm_set1_epi8(c as i8);
+            while i + 16 <= s.len() {
+                let v = _mm_loadu_si128(s.as_ptr().add(i) as *const __m128i);
+                let m = _mm_or_si128(
+                    _mm_or_si128(_mm_cmpeq_epi8(v, va), _mm_cmpeq_epi8(v, vb)),
+                    _mm_cmpeq_epi8(v, vc),
+                );
+                let bits = _mm_movemask_epi8(m) as u32;
+                if bits != 0 {
+                    return i + bits.trailing_zeros() as usize;
+                }
+                i += 16;
+            }
+        }
+    }
     while i < s.len() {
-        if s[i] == b {
-            return Some(i);
+        let x = s[i];
+        if x == a || x == b || x == c {
+            return i;
         }
         i += 1;
     }
-    None
+    if i > s.len() { i } else { s.len() }
 }
 
 /// The last `a` or `b` byte before `end`.
