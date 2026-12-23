@@ -176,6 +176,12 @@ stencilrs({ typecheck: { tsconfig: 'tsconfig.app.json', bin: 'tsc' } });
   up the overlap with the write step; type errors then leave the output on disk). Without `dts`, keep a
   checked-in `src/components.d.ts` as Stencil projects do.
 
+### Caches in CI
+
+Compiled stylesheets are kept in `node_modules/.cache/stencilrs`, which a fresh CI job does not have. Keeping it between runs
+halves a cold Ionic build (1.29 s to 0.63 s); [docs/vite-plugin.md](docs/vite-plugin.md#keeping-the-cache-in-ci) has a GitHub
+Actions example and what is safe to share.
+
 ### Smaller production bundles
 
 `stencil build` bundles Stencil's runtime with the feature flags (`BUILD.slotRelocation`, `BUILD.hostListener`, ...) computed from your components,
