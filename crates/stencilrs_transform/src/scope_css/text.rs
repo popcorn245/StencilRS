@@ -201,14 +201,20 @@ pub fn starts_at_ci(s: &[u8], i: usize, lit: &[u8]) -> bool {
 }
 
 pub fn find_byte(s: &[u8], from: usize, b: u8) -> Option<usize> {
-    let mut i = from;
-    while i < s.len() {
-        if s[i] == b {
-            return Some(i);
-        }
-        i += 1;
+    let rest = s.get(from..)?;
+    memchr::memchr(b, rest).map(|p| from + p)
+}
+
+/// The first index at or after `from` holding `a`, `b` or `c`, else `s.len()` (or `from` if past the
+/// end). `memchr3` searches many bytes at a time, picking SIMD per target (SSE2 or AVX2 on x86-64,
+/// NEON on aarch64). On the ui-kit stylesheets it timed the same as the Rattle port's hand-written
+/// SSE2 loop (#391), without the unsafe code or a separate arm64 path.
+#[inline]
+pub fn find_any3(s: &[u8], from: usize, a: u8, b: u8, c: u8) -> usize {
+    match s.get(from..) {
+        Some(rest) => memchr::memchr3(a, b, c, rest).map_or(s.len(), |p| from + p),
+        None => from,
     }
-    None
 }
 
 /// The last `a` or `b` byte before `end`.
