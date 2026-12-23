@@ -6,6 +6,7 @@
 
 use oxc::ast::ast::*;
 use oxc::ast_visit::Visit;
+use oxc::semantic::SemanticBuilder;
 use oxc::span::{GetSpan, Span};
 
 use crate::codegen::{
@@ -135,6 +136,7 @@ pub fn generate(
     let mut contexts: Vec<JsxContext> = Vec::new();
     let mut classes = Classes(Vec::new());
     classes.visit_program(program);
+    let module_scoping = std::cell::OnceCell::new();
     for (class, stmt_end) in classes.0 {
         let is_component = has_decorator(&class.decorators, &component_dec);
         let has_members = class.body.body.iter().any(|el| {
@@ -305,6 +307,12 @@ pub fn generate(
                 scope_cls.as_deref(),
                 &jsx.host_name,
                 &jsx.fragment_name,
+                &|name| {
+                    module_scoping
+                        .get_or_init(|| SemanticBuilder::new().build(program).semantic.into_scoping())
+                        .get_root_binding(name.into())
+                        .is_some()
+                },
             ) {
                 if opts.ssr_render {
                     ed.insert(class.body.span.end - 1, method);
