@@ -1,0 +1,30 @@
+[package]
+name = "scope_css_control"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+description = "Rust control for the Rattle port of StencilRS's scope_css: same output, fewer passes (C ABI PREFIX control)"
+
+[lib]
+# rlib for the driver and tests, staticlib + cdylib for the harness's C ABI.
+crate-type = ["rlib", "staticlib", "cdylib"]
+
+[[bin]]
+name = "driver"
+path = "src/bin/driver.rs"
+
+[dependencies]
+
+[dev-dependencies]
+# The original, for the differential test only.
+stencilrs_transform = { git = "https://github.com/popcorn245/StencilRS", rev = "4fc8dc8" }
+
+# Same as StencilRS's workspace release profile.
+[profile.release]
+lto = true
+codegen-units = 1
+strip = "symbols"
+
+# Standalone: not part of the StencilRS workspace.
+[workspace]
