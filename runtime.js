@@ -1713,7 +1713,8 @@ export class Base extends (F_LIGHT ? Light : HTMLElement) {
     this.__v = meta ? new Array(meta.slots) : [];
     if (SERVER) this.__seq = 0;
     let early = null;
-    if (meta && Object.getOwnPropertyNames(this).length) {
+    // Members set on the element before it upgraded. No `getOwnPropertyNames` gate: `__f` and `__v` are own already.
+    if (meta) {
       for (const name of meta.names) {
         if (hasOwn(this, name)) {
           (early ||= []).push([name, this[name]]);
