@@ -24,7 +24,9 @@
     "bench:ssr": "node bench-ssr.mjs",
     "bench:islands": "node bench-islands-all.mjs",
     "all": "npm run fetch && npm run migrate && npm run build:stencil && npm run smoke",
-    "bench:islands:apps": "node bench-islands-apps.mjs"
+    "bench:islands:apps": "node bench-islands-apps.mjs",
+    "build:pages": "node scripts/build-pages.mjs",
+    "bench:pages": "node scripts/build-pages.mjs && node bench-pages.mjs"
   },
   "devDependencies": {
     "@capacitor/core": "8.6.2",
