@@ -155,6 +155,7 @@ function flush() {
     // Not swapped: run the component's module again, which imports the new stylesheet and comes back here with a class.
     const url = moduleOf.get(data.tagName);
     if (url) import(/* @vite-ignore */ `${url}${url.includes('?') ? '&' : '?'}s-hmr=${Date.now().toString(36)}`);
+    else location.reload(); // under bundled dev a module cannot be run on its own
   }
 }
 

@@ -456,6 +456,10 @@ Eligible is a light or scoped component with no lifecycle hook, constructor, `@L
 `render()` that is variable declarations and one returned JSX tree of plain elements, text, static child components and `.map()` / `Array.from({ length })` lists of them.
 Other light and scoped components with no lifecycle hook, `@Listen`, reflected prop, style modes or async `render()` go through the single pass's own instance path.
 
+A compiled function that names nothing outside itself but plain built-ins (`Math`, `String`, `Intl`, ...), in a component whose children are all the same, is
+marked `__ssrSealed`: a single pass over such a tree installs none of the DOM-global traps, which cost little on Node but several microseconds a render on Bun.
+A module constant, an imported helper or a global in `render()` keeps the traps.
+
 Which pages it takes:
 
 - The first render of a page (by its markup) is the general renderer's. The single pass takes the page from the second render on, and only if that first render met

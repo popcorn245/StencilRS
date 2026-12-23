@@ -109,6 +109,7 @@ Rules, checked by the compiler (`RS_PAGE_*`) or at render:
 
 `pages: true` also serves pages in `vite dev`: nothing is prerendered; every route behaves as `fallback: 'blocking'`, a shell is built on the first request from the current modules, and a change to a file of the
 graph throws the shells away and reloads the browser. The dev entry is `/src/entry-server.ts` (`pages.entry`). See `examples/pages/dev.mjs`.
+Under Vite's `experimental.bundledDev` the template has to be a build input ([vite-plugin.md](vite-plugin.md#bundled-dev-mode-experimentalbundleddev)).
 
 ## Numbers (`examples/pages`, `node bench/bench.mjs`)
 
