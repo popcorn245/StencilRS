@@ -70,7 +70,9 @@ export async function buildShell(env, page, params) {
     }
   }
   const headStyles = shell.head + hoisted;
-  const pre = before.replace(HEAD_MARK, headHtml(head) + headStyles);
+  // `lazy: 'auto'`: what the page loads of the client, fetched with the document.
+  const preload = env.preload?.(options.route, `${before}${shell.segments.join('')}${after}`) ?? [];
+  const pre = before.replace(HEAD_MARK, headHtml(head) + preload.map((href) => `<link rel="modulepreload" crossorigin href="${href.replaceAll('"', '&quot;')}">`).join('') + headStyles);
   const defaultDefer = options.streaming === 'out-of-order';
   const holes = shell.holes.map((d, k) => {
     const idBase = shell.hosts + 1 + k * holeStride;
@@ -145,6 +147,7 @@ const hasRequiredParams = (route) => /\/[:*][^/?]*(?=\/|$)/.test(route);
  * @param {boolean} [o.compress] write `.html.br` and `.html.gz` (default true)
  * @param {number} [o.holeStride] ids reserved per hole (default 1000)
  * @param {(msg: string) => void} [o.warn]
+ * @param {(route: string, html: string) => string[]} [o.preload] the urls a route's shell preloads (`modulepreloadOf`)
  * @param {object} [o.graph] the per-tag tables of `componentGraph` (page-graph.js): each route of routes.json then has its page record as `graph`
  */
 export async function prerenderPages(o) {
@@ -152,7 +155,7 @@ export async function prerenderPages(o) {
   const render = await createStringRenderer(() => import(pathToFileURL(entry).href), { lazyDefine, hydrateChunk });
   const pages = render.pages();
   if (!pages.length) warn(`no @Page component in ${entry}: nothing to prerender`);
-  const env = { render, template, hydrateChunk, holeStride, lazyDefine, strict, warn };
+  const env = { render, template, hydrateChunk, holeStride, lazyDefine, strict, warn, preload: o.preload };
   rmSync(out, { recursive: true, force: true });
   mkdirSync(out, { recursive: true });
   const table = [];
@@ -218,6 +221,25 @@ export async function prerenderPages(o) {
   const routes = { v: SHELL_VERSION, holeStride, ld: lazyDefineOf(render, lazyDefine), entry: relative(out, entry), template: template ?? null, hydrateChunk: hydrateChunk ?? null, routes: table };
   writeFileSync(join(out, 'routes.json'), JSON.stringify(routes));
   return { ...stats, routes: table.length, out };
+}
+
+/**
+ * The urls a route's shell preloads in a `lazy: 'auto'` build: what the client's plan loads for the route (core and its page chunks) and the modules of the
+ * tags in `html`, with what they use. `manifest`: the client's components.json. Null for a build without a plan.
+ */
+export function modulepreloadOf(manifest, base = '/') {
+  if (!manifest?.plan) return null;
+  const { tags, uses = {}, imports, plan } = manifest;
+  const root = base === '' || base.endsWith('/') ? base : `${base}/`;
+  return (route, html) => {
+    if (plan.collapse) return [...new Set([...plan.core, ...Object.values(tags)])].map((f) => root + f);
+    const files = new Set(plan.routes[route] ?? plan.core);
+    for (const tag of htmlTags(html, Object.keys(tags))) {
+      // A route the client's plan does not know loads what each tag uses with it, as the loader does.
+      for (const t of plan.routes[route] ? [tag] : [tag, ...(uses[tag] ?? [])]) [tags[t], ...(imports[tags[t]] ?? [])].forEach((f) => f && files.add(f));
+    }
+    return [...files].map((f) => root + f);
+  };
 }
 
 /** The document template of a build: a path to read, or the html itself. */
