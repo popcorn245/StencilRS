@@ -172,7 +172,7 @@ function packageInfo(name, fromDir) {
  * The scanner of a plugin instance. Its cache (per source file: the file's and its dependencies' `<mtime ns>:<size>` stamps) lives as
  * long as the instance, so a watch rebuild reads again only what changed.
  */
-export function createFoldScanner({ resolveImports = true, compileOptions = null } = {}) {
+export function createFoldScanner({ resolveImports = true, compileOptions = null, compiler = { transpileAsync, transpileMany } } = {}) {
   const cache = new Map(); // file -> entry
   const packages = new Map(); // `${dir}|${name}` -> real folder | null
   const resolvedCache = new Map(); // `${dir}|${specifier}` -> the source file the bundler resolved it to (see `scan`)
@@ -191,7 +191,7 @@ export function createFoldScanner({ resolveImports = true, compileOptions = null
   const compile = (file, source, who) => {
     let c = compiled.get(file);
     if (!c || c.source !== source) {
-      c = { source, promise: transpileAsync(source, transpileOptions(file, source)), asked: new Set() };
+      c = { source, promise: compiler.transpileAsync(source, transpileOptions(file, source)), asked: new Set() };
       compiled.set(file, c);
     }
     c.asked.add(who);
@@ -399,7 +399,7 @@ export function createFoldScanner({ resolveImports = true, compileOptions = null
           }
         }
         if (batch.length) {
-          const batchPromise = transpileMany(batch.map(({ file, source }) => ({ source, options: transpileOptions(file, source) })));
+          const batchPromise = compiler.transpileMany(batch.map(({ file, source }) => ({ source, options: transpileOptions(file, source) })));
           for (let j = 0; j < batch.length; j++) {
             const { file, source } = batch[j];
             const itemPromise = batchPromise.then((all) => {
@@ -424,7 +424,7 @@ export function createFoldScanner({ resolveImports = true, compileOptions = null
         await Promise.all(already);
         pending.forEach(([file, entry], i) => fromTranspile(entry, results[i], file));
       } else {
-        const results = await transpileMany(pending.map(([file, e]) => ({ source: e.source, options: transpileOptions(file, e.source) })));
+        const results = await compiler.transpileMany(pending.map(([file, e]) => ({ source: e.source, options: transpileOptions(file, e.source) })));
         pending.forEach(([file, entry], i) => fromTranspile(entry, results[i], file));
       }
     }

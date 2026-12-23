@@ -221,10 +221,10 @@ export const readSource = (f) => {
   return text;
 };
 
-/** `node_modules/.cache/stencilrs/sass` of the nearest node_modules above the working directory, or null. */
-const diskCacheDir = () => {
+/** `node_modules/.cache/stencilrs/<kind>` of the nearest node_modules above the working directory, or null. */
+export const diskCacheDir = (kind = 'sass') => {
   for (let dir = process.cwd(); ; dir = dirname(dir)) {
-    if (existsSync(join(dir, 'node_modules'))) return join(dir, 'node_modules', '.cache', 'stencilrs', 'sass');
+    if (existsSync(join(dir, 'node_modules'))) return join(dir, 'node_modules', '.cache', 'stencilrs', kind);
     if (dirname(dir) === dir) return null;
   }
 };

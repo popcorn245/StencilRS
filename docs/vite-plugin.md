@@ -300,6 +300,20 @@ formatters (least recently used goes first), and a call that throws caches nothi
 What can be observed: two calls with equal arguments return the same object (`a === b`), and a formatter built without a `timeZone` keeps the time zone that was current when it was first built.
 Code that mutates a formatter or compares identities would see that; turn the option off for it.
 
+## Compiled components on disk (`compileCache`)
+
+A `vite build` keeps what each file compiled to in `node_modules/.cache/stencilrs/transform` (beside the stylesheet cache), and a build in a new
+process reuses it instead of compiling again. It is the rule a watch rebuild already follows, with content hashes for file stamps: a result is
+used while the source, the compile options, the working directory, the compiler (the native binary's `buildId` and the package version) and every
+file the compile read (imported modules, `tsconfig.json`s, base classes, and the files that must stay absent) are unchanged. Only results with no
+diagnostics are kept; a file left to Stencil's compiler is compiled each time. The output is byte for byte that of a build without the cache.
+
+`stencilrs({ compileCache: false })` turns it off; deleting the folder clears it. The dev server and Vitest do not use it (Vitest has its
+[own module cache](#component-tests-vitest)). Paths are absolute, so a cache restored to another checkout path misses.
+
+The compile is native and runs on every core, so the saving is small: on Ionic's 95 components it is about 80 ms of compile replaced by
+about 45 ms of checking and reading the cache.
+
 ## Hot reload
 
 What an edit does to an open page, for both runtimes (`hmr-client.js`, `runtime-hot.js`). The page is not reloaded and live elements keep their state.

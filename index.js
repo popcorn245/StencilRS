@@ -93,8 +93,8 @@ export const withSsrRender = async (enabled, fn) => {
   }
 };
 
-/** The options as the native binding names them (Stencil's `null` and `style: null` spellings). */
-function nativeOptions(options) {
+/** The options as the native binding names them (Stencil's `null` and `style: null` spellings). What `compileCache` keys a result on. */
+export function nativeOptions(options) {
   const { style, componentMetadata, ...rest } = options;
   const ssrRender = options.ssrRender ?? (options.componentExport === 'stencilrs' && options.pageServer && (globalThis[SSR_RENDER_KEY] | 0) > 0 ? true : false);
   return {

@@ -36,7 +36,7 @@ import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { buildId, foldBuildFlags, transpile, transpileAsync, transpileMany } from './index.js';
-import { STENCIL_CSS_PREFIX, createCssPipeline, parseStencilCssId, readSource, resolveStencilCss } from './vite-css.js';
+import { STENCIL_CSS_PREFIX, createCssPipeline, diskCacheDir, parseStencilCssId, readSource, resolveStencilCss } from './vite-css.js';
 import { createUnionOrderHint } from './vite-hint.js';
 import { intlCacheOption, rewriteIntl } from './vite-intl.js';
 import { applyClientRuntimePatches } from './client-patches.js';
@@ -346,7 +346,7 @@ const SPEC_PAGE_OPTIONS = {
 };
 
 /**
- * @param {import('@stencil/unplugin').StencilPluginOptions & { signals?: boolean, buildFlags?: Record<string, boolean>, fallback?: boolean, watchIgnore?: false | string[], deferWatch?: boolean | { idle?: number, cap?: number }, verbose?: boolean, css?: { targets?: string | string[] | Record<string, number> | false, minify?: boolean | 'whitespace' | 'stencil', transform?: (css: string, file: string) => string | undefined | Promise<string | undefined>, sass?: Record<string, unknown>, cache?: boolean | 'memory' }, dts?: boolean | { fileName?: string, standalone?: boolean }, typecheck?: boolean | { tsconfig?: string, bin?: 'tsgo' | 'tsc' | 'tsrs' | 'tsc-rs' }, resolveImports?: boolean, componentExport?: 'customelement' | 'ssr', hydrateClient?: boolean | { split?: boolean, manifest?: string | false, dir?: string, islands?: boolean }, foldRuntimeFlags?: boolean | { dirs?: string[] }, runtime?: 'stencil' | 'stencilrs', runtimeFeatures?: false | 'all' | 'auto' | 'client' | { server?: boolean, hydrate?: boolean, resume?: boolean, light?: boolean, signals?: boolean, vnode?: boolean, hot?: boolean }, stringRenderer?: boolean | { ssrRender?: boolean }, intlCache?: boolean, lazyHydration?: boolean }} [options]
+ * @param {import('@stencil/unplugin').StencilPluginOptions & { signals?: boolean, buildFlags?: Record<string, boolean>, fallback?: boolean, watchIgnore?: false | string[], deferWatch?: boolean | { idle?: number, cap?: number }, verbose?: boolean, css?: { targets?: string | string[] | Record<string, number> | false, minify?: boolean | 'whitespace' | 'stencil', transform?: (css: string, file: string) => string | undefined | Promise<string | undefined>, sass?: Record<string, unknown>, cache?: boolean | 'memory' }, dts?: boolean | { fileName?: string, standalone?: boolean }, typecheck?: boolean | { tsconfig?: string, bin?: 'tsgo' | 'tsc' | 'tsrs' | 'tsc-rs' }, resolveImports?: boolean, componentExport?: 'customelement' | 'ssr', hydrateClient?: boolean | { split?: boolean, manifest?: string | false, dir?: string, islands?: boolean }, foldRuntimeFlags?: boolean | { dirs?: string[] }, runtime?: 'stencil' | 'stencilrs', runtimeFeatures?: false | 'all' | 'auto' | 'client' | { server?: boolean, hydrate?: boolean, resume?: boolean, light?: boolean, signals?: boolean, vnode?: boolean, hot?: boolean }, stringRenderer?: boolean | { ssrRender?: boolean }, intlCache?: boolean, lazyHydration?: boolean, compileCache?: boolean }} [options]
  *   dts (default false): emit `components.d.ts` with the build output. `true`, or `{ fileName }`,
  *   a path inside the output directory (default `components.d.ts`). `standalone: true` writes declarations that need nothing
  *   from `@stencil/core` (for a consumer that is not a Stencil app): elements extend `HTMLElement`, no `declare module "@stencil/core"`.
@@ -356,6 +356,8 @@ const SPEC_PAGE_OPTIONS = {
  *   Vite build leaves at their defaults (all features on, `hydrateClientSide` too). A client-only library
  *   sets `{ hydrateClientSide: false }`, as `stencil build` does without a hydrate output target.
  *   `{ hydrateClientSide: 'auto' }` (folded builds): on only when the project shows it server-renders (docs/vite-plugin.md).
+ *   compileCache (default true): builds keep what each file compiled to in `node_modules/.cache/stencilrs/transform`, and a build in a new
+ *   process reuses it while the source, options, compiler and every file the compile read are unchanged. `false` turns it off.
  *   foldRuntimeFlags (default true: `FOLD_RUNTIME_FLAGS_DEFAULT` in vite-fold.js; production client builds, the default runtime; not dev, ssr or spec-page):
  *   compute the `BUILD` flags from the project's components, as `stencil build` does, and serve them as constants, so the bundle drops the runtime
  *   features no component uses (vite-fold.js, docs/vite-plugin.md). `false`: the unfolded output (every flag on, set by the components at run time).
@@ -393,7 +395,7 @@ const SPEC_PAGE_OPTIONS = {
  *   single-file transpileSync (and so @stencil/unplugin) produces.
  */
 export function stencilrs(options = {}) {
-  const { signals = false, fallback = true, watchIgnore = DEFAULT_WATCH_IGNORE, deferWatch = true, verbose = false, dts = false, resolveImports = true, componentExport = 'customelement', buildFlags = {}, foldRuntimeFlags: foldOption, hydrateClient: hydrateClientOption = false, lazy: lazyOption = false, css: cssOptions = {}, styleModes: styleModesOption, typecheck = false, runtime = 'stencil', runtimeFeatures: runtimeFeaturesOption, stringRenderer = false, intlCache: intlCacheOpt, lazyHydration = false, pages: pagesOption = false, ...stencilOptions } = options;
+  const { signals = false, fallback = true, watchIgnore = DEFAULT_WATCH_IGNORE, deferWatch = true, verbose = false, dts = false, resolveImports = true, componentExport = 'customelement', buildFlags = {}, foldRuntimeFlags: foldOption, hydrateClient: hydrateClientOption = false, lazy: lazyOption = false, css: cssOptions = {}, styleModes: styleModesOption, typecheck = false, runtime = 'stencil', runtimeFeatures: runtimeFeaturesOption, stringRenderer = false, intlCache: intlCacheOpt, lazyHydration = false, pages: pagesOption = false, compileCache: compileCacheOption = true, ...stencilOptions } = options;
   const intlCache = intlCacheOption(intlCacheOpt);
   if (componentExport !== 'customelement' && componentExport !== 'ssr') {
     throw new Error(`[stencilrs] componentExport must be 'customelement' or 'ssr', got ${JSON.stringify(componentExport)}`);
@@ -599,6 +601,10 @@ export function stencilrs(options = {}) {
   let useDefineForClassFields = true;
   let wantSourceMap = true;
   const fileToTag = new Map();
+  // `compileCache` (vite-transpile-cache.js): builds keep what each file compiled to on disk, for the next process. Not the dev server's or
+  // Vitest's (both `serve`): Vitest keeps its own cache (`configureVitest`). `compiler` is what a build compiles through.
+  let diskCompiles = null;
+  let compiler = { transpile, transpileAsync, transpileMany };
   // A watch rebuild runs `transform` for every module again, changed or not (Rolldown and Rollup both do).
   // What a component compiled to is kept, keyed by module id, and reused while the module's exact source and
   // every file the compile read (`resolveImports`: imported modules, tsconfigs) are unchanged. Only clean results
@@ -1015,6 +1021,11 @@ export function stencilrs(options = {}) {
     },
 
     async buildStart(options) {
+      if (isBuild && compileCacheOption !== false && !diskCompiles) {
+        const dir = diskCacheDir('transform');
+        if (dir) compiler = diskCompiles = (await import('./vite-transpile-cache.js')).createTranspileCache(dir);
+      }
+      diskCompiles?.newBuild();
       featuresChosen = null; // `runtimeFeatures` is decided again for every build, from the modules it transforms
       buildInput = options?.input;
       if (hasUserFilter && !userFilter) await ensureUserFilter();
@@ -1042,7 +1053,7 @@ export function stencilrs(options = {}) {
           // flags (the runtime's `app-data`, the runtime itself) waits for `foldPending`. A component's output does not depend on them.
           if (!foldScanner) {
             entryFiles = resolvedConfig ? foldMod.entryFilesOf(resolvedConfig) : [];
-            foldScanner = foldMod.createFoldScanner({ resolveImports, compileOptions: (source, file) => transpileOptionsOf(source, file) });
+            foldScanner = foldMod.createFoldScanner({ resolveImports, compileOptions: (source, file) => transpileOptionsOf(source, file), compiler });
           }
           foldScanner.newBuild();
           foldActive = true;
@@ -1186,7 +1197,7 @@ export function stencilrs(options = {}) {
           const kept = reuseFine(this, memoKey, code, file);
           if (kept) return kept;
           return (async () => {
-            const fine = await transpileAsync(code, { file, resolveImports: false, componentExport: 'stencilrs', useDefineForClassFields, pageServer: !!transformOpts?.ssr, ...jsxFor(code, tsconfigJsx) });
+            const fine = await compiler.transpileAsync(code, { file, resolveImports: false, componentExport: 'stencilrs', useDefineForClassFields, pageServer: !!transformOpts?.ssr, ...jsxFor(code, tsconfigJsx) });
             const errors = fine.diagnostics.filter((d) => d.level === 'error' && !d.message.startsWith('stencilrs:'));
             if (errors.length) this.error(`[stencilrs] ${file}:\n${errors.map((d) => d.message).join('\n')}`);
             const uses = featuresOn ? featureScan?.compiled(file, { components: [], code: fine.code, source: code }) : null;
@@ -1255,7 +1266,7 @@ export function stencilrs(options = {}) {
             const kept = reuseFine(this, memoKey, original, file);
             if (kept) return kept;
             const options = fineOptionsOf(src, file, !!transformOpts?.ssr);
-            const fine = await transpileAsync(src, options);
+            const fine = await compiler.transpileAsync(src, options);
             const errors = fine.diagnostics.filter((d) => d.level === 'error' && !d.message.startsWith('stencilrs:'));
             if (errors.length) this.error(`[stencilrs] ${file}:\n${errors.map((d) => d.message).join('\n')}`);
             if (featuresOn) {
@@ -1283,7 +1294,7 @@ export function stencilrs(options = {}) {
             if (fine.deps) fineMemo.set(memoKey, { source: original, deps: depsOf(fine), baseClasses: fine.baseClasses, tagName: fine.components[0].tagName, uses, tags, result });
             return result;
           }
-          const result = await (foldActive ? foldScanner.compile(file, src, 'build') : transpileAsync(src, transpileOptionsOf(src, file)));
+          const result = await (foldActive ? foldScanner.compile(file, src, 'build') : compiler.transpileAsync(src, transpileOptionsOf(src, file)));
 
           const unported = result.diagnostics.filter((d) => d.message.startsWith('stencilrs:'));
           if (unported.length) {
@@ -1484,7 +1495,7 @@ export function stencilrs(options = {}) {
       if (mod) this.environment.moduleGraph.createFileOnlyEntry(file).importers.add(mod);
       const code = readFileSync(file, 'utf8');
       const baseExport = runtime === 'stencilrs' && !ssr && !specPage ? 'stencilrs' : componentExport;
-      const result = transpile(code, { file, resolveImports, componentExport: baseExport, useDefineForClassFields, sourceMap: wantSourceMap, transformAsBaseClass: true, ...jsxFor(code, tsconfigJsx) });
+      const result = compiler.transpile(code, { file, resolveImports, componentExport: baseExport, useDefineForClassFields, sourceMap: wantSourceMap, transformAsBaseClass: true, ...jsxFor(code, tsconfigJsx) });
       if (result.diagnostics.some((d) => d.message.startsWith('stencilrs:'))) {
         if (!fallback || ssr) this.error(`[stencilrs] ${file}: ${result.diagnostics.map((d) => d.message).join(' ')}`);
         // As @stencil/unplugin's `transpileBaseClass`.
@@ -1568,6 +1579,8 @@ export function stencilrs(options = {}) {
       await foldPending; // a scan nobody waited for (no component, no runtime) is done before the build is
       unionHint.flush();
       loadCss?.flush(); // the stylesheet cache is written once, here, not once per stylesheet
+      diskCompiles?.flush();
+      if (verbose && diskCompiles) this.info?.(`[stencilrs] compile cache: ${diskCompiles.stats.hits} hit(s), ${diskCompiles.stats.misses} miss(es)`);
       if (error && !this.meta?.watchMode) await loadCss?.dispose();
       // 'auto' was decided from the modules loaded from the entries; every module is known now. One that needs a feature the choice left out
       // (something loaded another way) must not be built into a page that fails at run time.

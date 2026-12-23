@@ -95,6 +95,7 @@
     "vite.js",
     "vite-css.js",
     "vite-css-store.js",
+    "vite-transpile-cache.js",
     "vite-types.js",
     "vite-docs.js",
     "vite-meta.js",
