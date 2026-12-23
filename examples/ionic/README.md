@@ -327,4 +327,3 @@ The modes: `single` (one bundle), `lazy` (`lazy: true`) and `page-aware`, **a pl
 
 The client builds are `vite.config.ts` library builds, so a page has no `modulepreload` links: `lazy` finds its modules as elements appear.
 
-`overlays-page` has an empty `componentDidLoad()` so that it hydrates on load: without it, a click on a button slotted into `ion-content` does not wake the page.
