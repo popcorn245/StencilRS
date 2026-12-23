@@ -427,6 +427,49 @@ for the next rebuilds and stops it with the watcher.
 
 The plugin never calls Vite's `preprocessCSS`, so Vite's Sass worker pool is not started by component styles.
 
+### Keeping the cache in CI
+
+A CI job starts without `node_modules/.cache/stencilrs`, so every build compiles every stylesheet. On the Ionic example
+(`examples/ionic`, 95 components, `sass-embedded`) a cold `vite build` took 1.29 s, about 0.67 s of it Sass, and 0.63 s with the
+cache kept (4-core container, 2026-12-23). With GitHub Actions:
+
+```yaml
+- uses: actions/checkout@v4
+- uses: actions/setup-node@v4
+  with:
+    node-version: 22
+- run: npm ci # deletes node_modules, the cache with it: restore after this step
+- id: sass
+  run: echo "version=$(node -p "require('./node_modules/sass/package.json').version")" >> "$GITHUB_OUTPUT" # or sass-embedded
+- uses: actions/cache@v4
+  with:
+    path: |
+      node_modules/.cache/stencilrs/css
+      node_modules/.cache/stencilrs/sass
+      node_modules/.cache/stencilrs/targets
+    key: stencilrs-${{ runner.os }}-sass${{ steps.sass.outputs.version }}-${{ hashFiles('package-lock.json') }}-${{ hashFiles('src/**/*.scss', 'src/**/*.css') }}
+    restore-keys: |
+      stencilrs-${{ runner.os }}-sass${{ steps.sass.outputs.version }}-${{ hashFiles('package-lock.json') }}-
+      stencilrs-${{ runner.os }}-sass${{ steps.sass.outputs.version }}-
+- run: npm run build
+```
+
+`actions/cache` saves only when `key` itself missed, so the key ends with a hash of the stylesheets and `restore-keys` starts from
+the newest earlier cache. A restored entry that no longer matches is compiled again, not used. The cache folder is under the
+nearest `node_modules` at or above the working directory (in a monorepo, check which one that is).
+
+| Folder | What is in it | Share across machines and checkout paths? |
+|---|---|---|
+| `css/`, `sass/` | compiled CSS, keyed by the content, options and package versions above; file names relative to the Vite root | yes |
+| `targets/` | the resolved `browserslist` query, keyed by the query and the browser data's versions | yes |
+| `stamps/` | each dependency's `mtime` and size with its content hash, so an unchanged file is not read again | leave it out: a fresh checkout has new mtimes, so it saves nothing, and tools that set every mtime to a fixed time can make it trust a changed file of the same size |
+| `typecheck/` | `tsc` / `tsgo` `.tsbuildinfo` (`typecheck` option) | add it if you use `typecheck`; its file name is a hash that includes the project's absolute path, so it is reused only at the same path |
+
+Two limits. A new file that would shadow an import is not noticed until the stylesheet that imports it changes (see `cache`
+above). And the keys name stencilrs by its `package.json` version: if you run it from a git checkout or a local build, where the
+native module can change under the same version, do not carry the cache from one build of it to the next. What is in the cache
+is emitted as your CSS, so restore only caches your own jobs wrote.
+
 ## `docs`, `types`, `include`, `exclude`
 
 All four are done by stencilrs, from the metadata it computes (the `COMPILER_META` of `componentMetadata: 'compilerstatic'`, and
