@@ -358,3 +358,50 @@ export class ScDomRead {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('a compiled tree that can reach no global renders without installing the DOM-global traps', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rs-ssr-sealed-'));
+  try {
+    // One component per module, as the compiler requires.
+    const component = (tag, cls, body, before = '') => {
+      const res = transpile(`import { Component, Prop, h } from '@stencil/core';\n${before}\n@Component({ tag: '${tag}' })\nexport class ${cls} { ${body} }`, { file: `${tag}.tsx`, componentExport: 'stencilrs', jsx: 'classic', ssrRender: true });
+      assert.deepEqual(res.diagnostics, []);
+      const file = join(dir, `${tag}.mjs`);
+      writeFileSync(file, res.code.replaceAll('"@popcorn245/stencilrs/runtime"', JSON.stringify(STRING_URL)));
+      return { url: pathToFileURL(file).href, sealed: res.code.includes('static __ssrSealed =') };
+    };
+    const built = [
+      component('sl-item', 'SlItem', "@Prop() label = ''; render() { return <li onClick={() => this.label}>{String(this.label)}</li>; }"),
+      component('sl-list', 'SlList', '@Prop() rows = 2; render() { return <ul>{Array.from({ length: this.rows }, (_, i) => <sl-item label={`row ${i}`}></sl-item>)}</ul>; }'),
+      component('sl-open', 'SlOpen', 'render() { return <div>{title()}</div>; }', "const title = () => 'none';"),
+      component('sl-wrap', 'SlWrap', 'render() { return <section><sl-open></sl-open></section>; }'),
+    ];
+    assert.deepEqual(built.map((b) => b.sealed), [true, true, false, true]);
+    const load = () => Promise.all(built.map((b) => import(b.url)));
+    const render = await createStringRenderer(load, { singlePass: true, lazyDefine: null });
+    const general = await createStringRenderer(load, { singlePass: false, lazyDefine: null });
+    // The first render of a page is the general renderer's; the later ones take the single pass.
+    const swaps = async (html) => {
+      const want = await general(html);
+      await render(html);
+      const real = Reflect.setPrototypeOf;
+      let n = 0;
+      Reflect.setPrototypeOf = (o, p) => {
+        if (o === globalThis) n++;
+        return real(o, p);
+      };
+      try {
+        assert.equal(await render(html), want);
+      } finally {
+        Reflect.setPrototypeOf = real;
+      }
+      return n;
+    };
+    assert.equal(await swaps('<sl-list rows="3"></sl-list>'), 0);
+    assert.equal(await swaps('<sl-open></sl-open>'), 2);
+    assert.equal(await swaps('<sl-wrap></sl-wrap>'), 2, 'a child that is not sealed');
+    assert.equal(await swaps('<sl-list></sl-list><sl-open></sl-open>'), 2, 'one root that is not sealed');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -2450,6 +2450,27 @@ export const __rs_ssrTag = (tag, props) => {
   }
   return C;
 };
+/**
+ * True when `C.__ssr`, and that of every child it renders, can reach nothing outside itself (the compiler's
+ * `__ssrSealed`, a list of its child tags). Such a render cannot see a DOM global or start a timer, so it runs
+ * without the traps: swapping them in is slow on JavaScriptCore (`arm`).
+ */
+const ssrSealed = (C) => {
+  if (!hasOwnSsr(C)) return false;
+  if (C.__meta.$sealed) return true;
+  const queue = [C];
+  for (let i = 0; i < queue.length; i++) {
+    const c = queue[i];
+    if (!hasOwnSsr(c) || !Object.prototype.hasOwnProperty.call(c, '__ssrSealed')) return false;
+    for (const tag of c.__ssrSealed.split(',')) {
+      if (tag === '') continue;
+      const child = tags.get(tag);
+      if (child === undefined) return false;
+      if (!queue.includes(child)) queue.push(child);
+    }
+  }
+  return (C.__meta.$sealed = true);
+};
 const ssrChildAttr = (C, cls) => {
   const meta = C.__meta;
   let cache = meta.$ssrCa;
@@ -3285,7 +3306,7 @@ const spTryRun = (tmpl, resume, ld, cid, nonce, preload) => {
   let spPage = null;
   SP_BLAMED = false;
   SP_IN_USE = true;
-  const st = arm();
+  let st = null;
   if (SP_ROOT.styles.length) SP_ROOT.styles.length = 0;
   if (SP_ROOT.done.size) SP_ROOT.done.clear();
   CTX = null;
@@ -3297,13 +3318,16 @@ const spTryRun = (tmpl, resume, ld, cid, nonce, preload) => {
     spPage = s;
     const bare = cid === true || cid === 'ids';
     let allRootSsr = true;
+    let sealed = true;
     for (let i = 0; i < s.cmps.length; i++) {
       const C = tags.get(s.cmps[i].tag);
       if (!hasOwnSsr(C)) {
-        allRootSsr = false;
+        allRootSsr = sealed = false;
         break;
       }
+      sealed &&= ssrSealed(C);
     }
+    if (!sealed) st = arm();
     // Pure `__ssr` trees never construct `Base` instances, so `lateChange` can never fire and `SP_PAGE`
     // is safe to reuse; mixed trees allocate a per-render `page` so concurrent `await render()` calls
     // cannot share `ctx.late`.
@@ -3393,7 +3417,7 @@ const spTryRun = (tmpl, resume, ld, cid, nonce, preload) => {
     CTX = null;
     RENDERING = null;
     SP_IN_USE = false;
-    disarm(st);
+    if (st !== null) disarm(st);
   }
 };
 
