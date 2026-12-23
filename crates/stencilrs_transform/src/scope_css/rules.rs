@@ -59,6 +59,10 @@ fn block_spans(text: &[u8]) -> Vec<Span> {
     let mut open = 0;
     let mut i = 0;
     while i < text.len() {
+        i = super::text::find_any3(text, i, b'{', b'}', b'}');
+        if i >= text.len() {
+            break;
+        }
         let b = text[i];
         if b == b'{' {
             if depth == 0 {
@@ -84,15 +88,8 @@ fn block_spans(text: &[u8]) -> Vec<Span> {
 
 /// The first `;`, `{` or `}` at or after `from`.
 fn find_rule_end(s: &[u8], from: usize) -> Option<usize> {
-    let mut i = from;
-    while i < s.len() {
-        let b = s[i];
-        if b == b';' || b == b'{' || b == b'}' {
-            return Some(i);
-        }
-        i += 1;
-    }
-    None
+    let i = super::text::find_any3(s, from, b';', b'{', b'}');
+    if i < s.len() { Some(i) } else { None }
 }
 
 impl<'a> Walker<'a> {

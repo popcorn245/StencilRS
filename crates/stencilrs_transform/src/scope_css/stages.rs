@@ -53,6 +53,10 @@ fn flag_colon(s: &[u8], i: usize, f: &mut Flags) {
 pub fn scan_flags(s: &[u8], f: &mut Flags) {
     let mut i = 0;
     while i < s.len() {
+        i = super::text::find_any3(s, i, b'-', b':', b':');
+        if i >= s.len() {
+            break;
+        }
         let b = s[i];
         if b == b'-' {
             flag_dash(s, i, f);
@@ -187,7 +191,12 @@ fn subs_pass(css: &[u8], protect: bool, f: &mut Flags) -> Option<Vec<u8>> {
     let mut last_slot = 0;
     let len = css.len();
     let mut i = 0;
+    let at = if protect { b'@' } else { b':' };
     while i < len {
+        i = super::text::find_any3(css, i, b':', b'-', at);
+        if i >= len {
+            break;
+        }
         let b = css[i];
         if b == b':' {
             flag_colon(css, i, f);
@@ -572,7 +581,12 @@ fn star_pass(css: &[u8], host_class: &[u8], with_host: bool) -> Option<Vec<u8>> 
     let mut e = Edit::new();
     let len = css.len();
     let mut i = 0;
+    let dash = if with_host { b'-' } else { b'>' };
     while i < len {
+        i = super::text::find_any3(css, i, b'>', dash, b'>');
+        if i >= len {
+            break;
+        }
         let b = css[i];
         if b == b'-' && with_host && starts_at(css, i, HOST_NO_COMBINATOR) {
             e.replace(css, i, i + HOST_NO_COMBINATOR.len(), host_class);
