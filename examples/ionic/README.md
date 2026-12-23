@@ -305,3 +305,26 @@ the options used) is written to `../../site/data/benchmarks-ionic-ssr.json` (`--
 per row, so on a shared machine the numbers are noisy: the JSON records the load average at the start, and `--note` /
 `--machine` describe the run. `ion-range` is left out of the kitchen-sink page: it needs a shadow root and reports a
 render error in `scoped` mode on every row.
+
+## `@Page` app and page-aware builds
+
+`pages/` is an Ionic app of three `@Page` routes on `runtime: 'stencilrs'` ([docs/pages.md](../../docs/pages.md)), the yardstick for page-aware builds (#408, #409, #410):
+
+| route | what is on it |
+|---|---|
+| `/one` | a single `ion-button` |
+| `/feed` | `screens/feed`, prerendered, with form controls and a tab bar below: 47 Ionic tags in its markup |
+| `/overlays` | a sheet `ion-modal`, an `ion-select` popover and an alert from `alertController` |
+
+```
+npm run fetch && npm run migrate   # once
+npm run bench:pages                # builds the three modes, then measures
+npm run build:pages -- lazy        # one mode, into dist-pages/lazy/
+node bench-pages.mjs --runs 9 --kbps 400 --rtt 400 --shots
+```
+
+The modes: `single` (one bundle), `lazy` (`lazy: true`) and `page-aware`, **a placeholder that is built exactly as `lazy` until #408 fills it in**. The bench serves each build with gzip, loads every page cold in Chromium at 1.6 Mbps / 150 ms RTT (CDP), and reports JS bytes (raw and gzip), requests, and the time until every custom element (shadow roots included) is defined and hydrated; medians of 5 runs, in `bench-pages-out/results.md` and `results.json`. The prerendered page host is not waited for: the runtime defines it only when something wakes it. Afterwards it opens the select, the alert and the sheet in each mode and fails if one does not open.
+
+The client builds are `vite.config.ts` library builds, so a page has no `modulepreload` links: `lazy` finds its modules as elements appear.
+
+`overlays-page` has an empty `componentDidLoad()` so that it hydrates on load: without it, a click on a button slotted into `ion-content` does not wake the page.

@@ -45,6 +45,8 @@ const components = walk(join(src, 'components'))
   .filter((f) => !subset || subset.has(f.replaceAll('\\', '/').split('/components/')[1].split('/')[0]))
   .filter((f) => !exclude.has(f.replaceAll('\\', '/').split('/components/')[1].split('/')[0]))
   .sort();
+// IONIC_PAGES=1: the @Page app's components (pages/, scripts/build-pages.mjs) are part of the client too.
+if (process.env.IONIC_PAGES === '1') components.push(...walk(join(here, 'pages')).filter((f) => f.endsWith('.tsx')).sort());
 const libDir = join(here, '.lib');
 mkdirSync(libDir, { recursive: true });
 const entry = join(libDir, 'ionic.ts');
