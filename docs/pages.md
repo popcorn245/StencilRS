@@ -213,7 +213,30 @@ cannot go through JSON, computed in a helper and passed by a static parent to an
 do not run on a page that does not load the component.
 
 The Express islands engine (`stencilEngine`, [islands.md](islands.md)) renders with Stencil's hydrate app, which cannot compile `@Page` components (`RS_PAGE_RUNTIME`), so these directives do not
-apply to it: there, `<stencil-island client="...">` markers say the same thing.
+apply to it: there, `<stencil-island client="...">` markers say the same thing. See [With Express](#with-express).
+
+## With Express
+
+An Express app serves its `@Page` routes with the pages middleware, not with a view engine. The middleware is where the page graph pays off: page-aware chunks, the
+static parts above (islands without markers), early hints and `Link` headers. It reads only `dist/pages/routes.json`, so it sits beside any other routes, views or engines.
+
+```js
+import express from 'express';
+import { createPages } from '@popcorn245/stencilrs/pages';
+
+const app = express();
+app.use(express.static('dist/client'));                 // the browser build: chunks, styles
+app.use((await createPages({ dir: 'dist/pages' })).middleware()); // every @Page route; anything else falls through
+app.get('/legacy', (req, res) => res.render('legacy'));  // views, and stencilEngine islands, as before
+app.listen(3000);
+```
+
+| You have | Serve it with |
+|---|---|
+| `@Page` components (`runtime: 'stencilrs'`) | `createPages().middleware()`: islands, chunks and hints come from the page graph |
+| Express views over a Stencil hydrate app | `stencilEngine({ islands })` ([islands.md](islands.md)): `<stencil-island>` markers place the islands by hand |
+
+One view cannot mix the two: the engine's renderer cannot render a `@Page` component, and the middleware does not render views (#424).
 
 ## Limits
 
