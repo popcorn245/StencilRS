@@ -184,6 +184,26 @@ What it does not do: a tag that no template, markup or `whenDefined` mentions is
 does it to warm the tag) is a hint: the loader adds `modulepreload` links for the tag's module, its `uses` and their chunks, and defines nothing; the tag loads when
 an element connects, when something waits on `whenDefined` or when `componentOnReady` is called, as before. A source map of an entry does not know the loader's lines.
 
+### Page-aware chunks (`lazy: 'auto'`)
+
+`lazy: 'auto'` (or `lazy: { plan: 'auto', ... }`) plans the chunks from the [page graph](https://github.com/popcorn245/StencilRS/blob/main/docs/pages.md#page-graph): the `@Page` components, and/or `lazy.usage`
+and the html entries. Opt-in: with no page known it is `lazy: { group: true }`. Rolldown (Vite 8) only, and not with your own `output.codeSplitting` / `manualChunks`.
+
+| chunk | what is in it | loaded |
+|---|---|---|
+| `core` | what every page renders (80% of them, rounded up) | at boot, in one wave; preloaded by every shell and html entry |
+| `page-<route>`, `shared-<routes>` | what one page, or one set of pages, renders beyond the core | when its tags appear; preloaded by those pages' shells |
+| `hidden-<routes>` | what pages can render but did not (known only from `lazy.usage`) | fetched when idle (`@Page` routes), defined when a tag appears |
+| `demand-<routes>` | what pages only create (`document.createElement`, Ionic controllers) | once the creator is defined and the browser idle |
+| `-reused` | what one page renders and another needs later (an overlay built from form controls) | preloaded by the first, fetched later by the second |
+| `all` | everything, when the core is over 60% of the components' bytes | one chunk and no loader, as a single bundle |
+
+A page renders, at build time: with html to read (`lazy.usage`, an html entry) what that lists; for a `@Page` route without, everything its templates can reach.
+Groups under `lazy.group` bytes of source (16000; `false`: none) join a larger one every one of their pages loads. A tag no page mentions keeps its own module.
+`components.json` gets `plan: { collapse, core, routes, groups }` (file names relative to the output directory); the prerender of an SSR build reads it from
+`<outDir>/../client/components.json` (or next to `pages.template`) and writes the `modulepreload` links into each shell, so build the browser first.
+`verbose` prints the plan, a line per group. The dev server (`lazy.dev`) does not plan.
+
 ## Which parts of the stencilrs runtime ship (`runtimeFeatures`)
 
 With `runtime: 'stencilrs'`, a production browser build keeps only the optional parts of `runtime.js` the build's components use: light DOM

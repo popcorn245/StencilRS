@@ -323,7 +323,7 @@ npm run build:pages -- lazy        # one mode, into dist-pages/lazy/
 node bench-pages.mjs --runs 9 --kbps 400 --rtt 400 --shots
 ```
 
-The modes: `single` (one bundle), `lazy` (`lazy: true`) and `page-aware`, **a placeholder that is built exactly as `lazy` until #408 fills it in**. The bench serves each build with gzip, loads every page cold in Chromium at 1.6 Mbps / 150 ms RTT (CDP), and reports JS bytes (raw and gzip), requests, and the time until every custom element (shadow roots included) is defined and hydrated; medians of 5 runs, in `bench-pages-out/results.md` and `results.json`. The prerendered page host is not waited for: the runtime defines it only when something wakes it. Afterwards it opens the select, the alert and the sheet in each mode and fails if one does not open.
+The modes: `single` (one bundle), `lazy` (`lazy: true`) and `page-aware` (`lazy: 'auto'`: chunks planned from the page graph of the three `@Page` components, and `modulepreload` links in the shells). The bench serves each build with gzip, loads every page cold in Chromium at 1.6 Mbps / 150 ms RTT (CDP), and reports JS bytes (raw and gzip), requests, and the time until every custom element (shadow roots included) is defined and hydrated; medians of 5 runs, in `bench-pages-out/results.md` and `results.json`. The prerendered page host is not waited for: the runtime defines it only when something wakes it. Afterwards it opens the select, the alert and the sheet in each mode and fails if one does not open.
 
-The client builds are `vite.config.ts` library builds, so a page has no `modulepreload` links: `lazy` finds its modules as elements appear.
+The client builds are `vite.config.ts` library builds: `lazy` finds its modules as elements appear; only the shells of `page-aware` preload them.
 

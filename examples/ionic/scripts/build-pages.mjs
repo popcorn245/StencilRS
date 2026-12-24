@@ -2,7 +2,7 @@
 //   node scripts/build-pages.mjs [single] [lazy] [page-aware]     (default: all)
 //   single      one bundle: every component in ionic.js
 //   lazy        `lazy: true`: one module per tag and a loader as ionic.js
-//   page-aware  a placeholder, built exactly as `lazy` for now. #408 (per-page chunks from the page graph) fills it in.
+//   page-aware  `lazy: 'auto'`: chunks planned from the page graph of the @Page components (no usage file), modulepreload links in the shells
 import { execFileSync } from 'node:child_process';
 import { existsSync, rmSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -11,7 +11,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import stencilrs from '@popcorn245/stencilrs/vite';
 import { root } from './paths.mjs';
 
-export const MODES = { single: {}, lazy: { IONIC_LAZY: '1' }, 'page-aware': { IONIC_LAZY: '1' } };
+export const MODES = { single: {}, lazy: { IONIC_LAZY: '1' }, 'page-aware': { IONIC_LAZY: '1', IONIC_LAZY_AUTO: '1' } };
 
 // The server build runs a second Vite build from inside the plugin (the string variant), with the Vite the plugin resolves. With the plugin linked from
 // the repository root that can be another installed copy than this folder's, and plugins given to one copy fail in the other ("Cannot redefine property: order"):

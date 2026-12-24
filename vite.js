@@ -70,6 +70,7 @@ const SIGNALS_FILE = fileURLToPath(new URL('./signals.js', import.meta.url));
 const OWN_DIR = dirname(SIGNALS_FILE).replaceAll('\\', '/'); // this package's own runtime modules (signals.js, islands-client.js)
 const RUNTIME_FILE = fileURLToPath(new URL('./runtime.js', import.meta.url));
 const LAZY_CLIENT_FILE = fileURLToPath(new URL('./lazy-client.js', import.meta.url)).replaceAll('\\', '/');
+const LAZY_AUTO_FILE = fileURLToPath(new URL('./lazy-client-auto.js', import.meta.url)).replaceAll('\\', '/');
 const LAZY_DEV_FILE = fileURLToPath(new URL('./lazy-dev.js', import.meta.url)).replaceAll('\\', '/');
 const INTL_CACHE_FILE = fileURLToPath(new URL('./intl-cache.js', import.meta.url)).replaceAll('\\', '/');
 const SCRIPT_RE = /\.[cm]?[jt]sx?$/;
@@ -119,15 +120,16 @@ const parseFoldRuntimeFlagsOption = (option) => {
 };
 const parseLazyOption = (option) => {
   if (!option) return false;
-  const o = option === true ? {} : option;
+  const o = option === true ? {} : option === 'auto' ? { plan: 'auto' } : option;
   if (typeof o !== 'object') throw new Error(`[stencilrs] lazy must be a boolean or an object, got ${JSON.stringify(option)}`);
-  const { manifest = 'components.json', dir = 'components', preload = true, group = false, tags = {}, warm = {}, usage, dev = false, ...rest } = o;
+  const { manifest = 'components.json', dir = 'components', preload = true, group = o.plan === 'auto', tags = {}, warm = {}, usage, dev = false, plan, ...rest } = o;
   const unknown = Object.keys(rest);
-  if (unknown.length) throw new Error(`[stencilrs] lazy: unknown option ${unknown.map((k) => JSON.stringify(k)).join(', ')} (manifest, dir, preload, group, tags, warm, usage, dev)`);
+  if (unknown.length) throw new Error(`[stencilrs] lazy: unknown option ${unknown.map((k) => JSON.stringify(k)).join(', ')} (manifest, dir, preload, group, tags, warm, usage, dev, plan)`);
+  if (plan !== undefined && plan !== false && plan !== 'auto') throw new Error(`[stencilrs] lazy.plan must be 'auto', got ${JSON.stringify(plan)}`);
   if (!warm || typeof warm !== 'object' || Array.isArray(warm) || Object.values(warm).some((l) => !Array.isArray(l) || l.some((t) => typeof t !== 'string'))) throw new Error(`[stencilrs] lazy.warm must be { tag: [tag, ...] }, got ${JSON.stringify(warm)}`);
   if (usage !== undefined && usage !== false && usage !== true && typeof usage !== 'string' && (!usage || typeof usage !== 'object' || Array.isArray(usage))) throw new Error(`[stencilrs] lazy.usage must be true, a path to a json file or { route: [tag, ...] }, got ${JSON.stringify(usage)}`);
   if (typeof group !== 'boolean' && !(typeof group === 'number' && group >= 0)) throw new Error(`[stencilrs] lazy.group must be a boolean or a size in bytes, got ${JSON.stringify(group)}`);
-  return { manifest: manifest === false ? false : String(manifest), dir: String(dir).replace(/^\/+|\/+$/g, ''), preload: !!preload, group: group === true ? DEFAULT_GROUP_SIZE : group === false ? false : group, tags: { ...tags }, warm: Object.fromEntries(Object.entries(warm).map(([t, l]) => [t, [...l]])), ...(usage ? { usage } : {}), ...(dev ? { dev: true } : {}) };
+  return { manifest: manifest === false ? false : String(manifest), dir: String(dir).replace(/^\/+|\/+$/g, ''), preload: !!preload, group: group === true ? DEFAULT_GROUP_SIZE : group === false ? false : group, tags: { ...tags }, warm: Object.fromEntries(Object.entries(warm).map(([t, l]) => [t, [...l]])), ...(usage ? { usage } : {}), ...(dev ? { dev: true } : {}), ...(plan ? { plan } : {}) };
 };
 const TYPECHECK_BINS = ['tsgo', 'tsc', 'tsrs', 'tsc-rs'];
 const lazyTypecheck = (getRoot, option) => {
@@ -188,7 +190,7 @@ const lazyProject = (options) => {
   };
 };
 const slash = (p) => p.replaceAll('\\', '/');
-const OWN_RUNTIME_SET = new Set([RUNTIME_FILE, RUNTIME_HOT_FILE, HMR_CLIENT_FILE, HMR_LIVE_FILE, SIGNALS_FILE, ...['runtime-hydrate.js', 'runtime-server.js', 'islands-client.js', 'lazy-client.js', 'lazy-dev.js'].map((f) => fileURLToPath(new URL(`./${f}`, import.meta.url)))].map(slash));
+const OWN_RUNTIME_SET = new Set([RUNTIME_FILE, RUNTIME_HOT_FILE, HMR_CLIENT_FILE, HMR_LIVE_FILE, SIGNALS_FILE, ...['runtime-hydrate.js', 'runtime-server.js', 'islands-client.js', 'lazy-client.js', 'lazy-client-auto.js', 'lazy-dev.js'].map((f) => fileURLToPath(new URL(`./${f}`, import.meta.url)))].map(slash));
 const RUNTIME_HYDRATE_FILE = slash(fileURLToPath(new URL('./runtime-hydrate.js', import.meta.url)));
 const OWN_RUNTIME_FILES = { has: (file) => OWN_RUNTIME_SET.has(slash(file)) };
 const SIGNALS_FILE_SLASH = slash(SIGNALS_FILE);
@@ -489,6 +491,33 @@ export function stencilrs(options = {}) {
   const graphSources = new Map();
   const graphCapable = !!(pages || lazy);
   let lazyManifest = null;
+  // `lazy: 'auto'` (vite-lazy-plan.js): the page graph and the chunk plan made from it at `buildEnd`, before chunking.
+  let lazyGraph = null;
+  let chunkPlan = null;
+  const planLazy = async (ctx) => {
+    const { buildPageGraph } = await import('./page-graph-build.js');
+    lazyGraph = buildPageGraph(ctx, { sources: graphSources, files: splitFiles, usage: lazy.usage, root, html: true });
+    if (!lazyGraph || !Object.keys(lazyGraph.records).length) return;
+    const { planChunks, reach } = await import('./vite-lazy-plan.js');
+    const importsOf = (id) => ctx.getModuleInfo(id)?.importedIds ?? [];
+    // What the entry imports is loaded before any tag: it stays where it is.
+    const entries = [...ctx.getModuleIds()].filter((id) => ctx.getModuleInfo(id)?.isEntry && !splitFiles.has(id));
+    const skip = new Set(entries.flatMap((id) => [...reach(id, importsOf)]));
+    // Nor is the runtime a component's bytes: it is chunked as without a plan.
+    for (const id of ctx.getModuleIds()) if (OWN_RUNTIME_FILES.has(id.split('?')[0]) || id.includes('/node_modules/@stencil/core/')) skip.add(id);
+    chunkPlan = planChunks({
+      files: splitFiles,
+      records: lazyGraph.records,
+      seen: new Set(Object.keys(lazyGraph.usage)),
+      uses: lazyMod.tagUses(ctx, splitFiles, new Map(scannedTags), runtime === 'stencil'),
+      importsOf,
+      dynamicOf: (id) => ctx.getModuleInfo(id)?.dynamicallyImportedIds ?? [],
+      sizeOf: (id) => ctx.getModuleInfo(id)?.code?.length ?? 0,
+      skip,
+      minSize: lazy.group || 0,
+    });
+    chunkPlan.skip = skip;
+  };
   let lazyBase = '/';
   const htmlScripts = new Set();
   // `hydrateClient.collections`: a collection's components, as decorated source served at a virtual path (file -> code) and the file they came from.
@@ -1073,6 +1102,7 @@ export function stencilrs(options = {}) {
       splitFiles.clear(); // `emitFile` is per build: a watch rebuild emits every component's entry again
       scannedTags.clear();
       lazyManifest = null;
+      lazyGraph = chunkPlan = null;
       if ((hydrateClient || lazyActive()) && !isDev && !specPage) await emitExtraTags(this);
       foldedFlags = null;
       foldWarnHydration = false;
@@ -1574,12 +1604,13 @@ export function stencilrs(options = {}) {
       // The hydration chunk's file name (it has a hash): what a server preloads (`hydrateChunk` of the renderers, `hydrateChunkHref`).
       const hydrateFile = featuresOn && !ssr ? hydrateChunkOf(bundle) : null;
       if (hydrateFile) this.emitFile({ type: 'asset', fileName: 'stencilrs-hydrate.json', source: `${JSON.stringify({ file: hydrateFile })}\n` });
-      let pageGraph = null;
-      if (lazyActive() && splitFiles.size) {
+      let pageGraph = lazyGraph;
+      if (!pageGraph && lazyActive() && splitFiles.size) {
         const { buildPageGraph } = await import('./page-graph-build.js');
         pageGraph = buildPageGraph(this, { sources: graphSources, files: splitFiles, usage: lazy.usage, root, html: true });
       }
-      if (lazyActive() && splitFiles.size) lazyManifest = lazyMod.writeLazy(this, bundle, { files: splitFiles, scanned: scannedTags, options: lazy, componentManifest, scanRest: runtime === 'stencil', pageGraph });
+      if (lazyActive() && splitFiles.size) lazyManifest = lazyMod.writeLazy(this, bundle, { files: splitFiles, scanned: scannedTags, options: lazy, componentManifest, scanRest: runtime === 'stencil', pageGraph, plan: chunkPlan?.applied ? chunkPlan : null });
+      if (chunkPlan?.applied && verbose) logger?.info((await import('./vite-lazy-plan.js')).planLines(chunkPlan).join('\n'));
       if (hydrateClient?.split && hydrateClient.manifest && splitFiles.size) this.emitFile({ type: 'asset', fileName: hydrateClient.manifest, source: componentManifest(bundle, splitFiles) });
       // Before the bundle is written: a type error leaves no output. `dts` with a write waits for `writeBundle`.
       if (checker.enabled && !checkDev && !deferCheck) await awaitCheck(this);
@@ -1636,6 +1667,7 @@ export function stencilrs(options = {}) {
       await foldPending; // a scan nobody waited for (no component, no runtime) is done before the build is
       unionHint.flush();
       loadCss?.flush(); // the stylesheet cache is written once, here, not once per stylesheet
+      if (!error && lazy?.plan && lazyActive() && splitFiles.size) await planLazy(this);
       if (error && !this.meta?.watchMode) await loadCss?.dispose();
       // 'auto' was decided from the modules loaded from the entries; every module is known now. One that needs a feature the choice left out
       // (something loaded another way) must not be built into a page that fails at run time.
@@ -1724,9 +1756,17 @@ export function stencilrs(options = {}) {
     ? {
         name: 'stencilrs:lazy',
         enforce: 'pre', // before the main plugin, which resolves the imports the html entry's script makes
+        // A group of the plan takes the modules it names and not what they import, which Rolldown allows only with this.
+        options(o) {
+          return lazy.plan && this.meta.rolldownVersion ? { ...o, preserveEntrySignatures: 'allow-extension' } : null;
+        },
+        // `lazy: 'auto'`: Rolldown asks for the output options before `buildStart`, so the chunking is loaded here.
+        async configResolved() {
+          if (lazy.plan) lazyMod ??= await import('./vite-lazy.js');
+        },
         // Group the small chunks the tags share (`lazy.group`), unless the project chunks the output itself.
         outputOptions(o) {
-          const codeSplitting = lazyActive() && lazyMod ? lazyMod.lazyCodeSplitting(lazy, o, this.meta) : null;
+          const codeSplitting = lazyActive() && lazyMod ? lazyMod.lazyCodeSplitting(lazy, o, this.meta, () => chunkPlan && Object.assign(chunkPlan, { applied: true })) : null;
           return codeSplitting ? { ...o, codeSplitting } : null;
         },
         // The scripts an html entry imports: the entries of the page.
@@ -1759,7 +1799,8 @@ export function stencilrs(options = {}) {
               // The entry: a build input, or the script an html entry loads (the html module itself is the entry then).
               const info = this.getModuleInfo(id);
               if (!info?.isEntry && !htmlScripts.has(file)) return out === code ? null : { code: out, map: null };
-              return { code: `${out}\nimport { boot as __rsLazyBoot } from ${JSON.stringify(LAZY_CLIENT_FILE)};\n__rsLazyBoot(${JSON.stringify(MANIFEST_PLACEHOLDER)});\n`, map: null };
+              const [name, from] = lazy.plan ? ['bootAuto', LAZY_AUTO_FILE] : ['boot', LAZY_CLIENT_FILE];
+              return { code: `${out}\nimport { ${name} as __rsLazyBoot } from ${JSON.stringify(from)};\n__rsLazyBoot(${JSON.stringify(MANIFEST_PLACEHOLDER)});\n`, map: null };
             })();
           },
         },
