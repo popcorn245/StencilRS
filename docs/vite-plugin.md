@@ -140,12 +140,13 @@ The default stays off:
 - in the dev server, Vitest, `mode: 'spec-page'` and `dev: true`;
 - under Rollup (no Rolldown), with your own `output.codeSplitting`, `advancedChunks`, `manualChunks`, `preserveModules` or `inlineDynamicImports`, or an output format other than ES modules;
 - with no page information: an app whose markup is only `<div id="app">` and whose scripts create the elements. `lazy: true` or `'auto'` still turns it on there.
+- with a warning, when the app's code calls `setTagTransformer`, or (default runtime) when this project's `@stencil/core` does not take the loader's two runtime patches (a Stencil release changed those lines). A build that did not ask for `lazy` never fails because of it; an explicit `lazy: 'auto'` still fails, naming the patch. `lazy: false` silences the warning.
 
 What changes for an app it turns on for:
 
 - A component's module loads when its tag is needed. A property **read** before that is `undefined` (a property **set** is kept): wait with `customElements.whenDefined(tag)`
   or `el.componentOnReady()` ([above](#loading-components-per-tag-lazy), "Properties before the tag loads").
-- `setTagTransformer` is not supported: the loader knows the tags as written.
+- `setTagTransformer` is not supported: the loader knows the tags as written. A call the build can see in the app's modules keeps the single bundle (above); one it cannot see (in a package, or a computed import) is not detected.
 - The output has a module per tag or per page's chunk, `components.json` (with `pages` and `created`), and `modulepreload` links in the html. A server or script that
   serves or precaches a fixed list of files has to include them.
 - An event handler that creates a component on first use meets an `await` for its module; see "Warm tags" above (`lazy.warm`).

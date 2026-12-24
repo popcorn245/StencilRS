@@ -1771,8 +1771,13 @@ export function stencilrs(options = {}) {
             lazy = false;
             // `dev: true` (the plugin's option) is a development build. Rollup has no `codeSplitting`.
             if (!stencilOptions.dev && this.meta?.rolldownVersion) {
-              const { appBuild, hasPageInfo } = lazyDefaultMod ??= await import('./vite-lazy-default.js');
-              if (appBuild(config) && (await hasPageInfo(config))) {
+              const { appBuild, pageInfo, lazyPatchError } = lazyDefaultMod ??= await import('./vite-lazy-default.js');
+              const info = appBuild(config) ? await pageInfo(config) : null;
+              // A build that did not ask for lazy never fails because of it: what the loader cannot do keeps the single bundle, with a warning.
+              const patchError = info?.pages && runtime === 'stencil' ? lazyPatchError(config.root) : null;
+              if (info?.pages && patchError) config.logger.warn(`[stencilrs] single bundle: the page-aware default needs a patch of Stencil's runtime that does not apply (${patchError}). lazy: 'auto' makes this an error; lazy: false silences it`);
+              else if (info?.pages && info.tagTransformer) config.logger.warn("[stencilrs] single bundle: the app calls setTagTransformer, which the page-aware default does not support; lazy: false silences this");
+              else if (info?.pages) {
                 // `usage: true`: the html entries are pages too. Without it an app with no `@Page` has no page graph, and 'auto' is plain per-tag loading.
                 lazy = parseLazyOption({ plan: 'auto', usage: true });
                 config.logger.info("[stencilrs] page-aware build (lazy: 'auto', the default for an app with pages); lazy: false builds a single bundle");

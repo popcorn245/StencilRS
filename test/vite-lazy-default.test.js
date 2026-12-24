@@ -163,3 +163,29 @@ test('Chromium: an html entry with two module scripts, collapsed to one chunk: e
     await browser.close();
   }
 });
+
+test('off, with a warning: an app that calls setTagTransformer keeps the single bundle', async () => {
+  const root = app({ 'main.ts': `${readFileSync(join(here, 'fixtures/lazy/main.ts'), 'utf8')}\nimport { setTagTransformer } from '@stencil/core';\nsetTagTransformer((t: string) => t);\n` });
+  const warnings = [];
+  const logger = createLogger('info', { allowClearScreen: false });
+  logger.warn = (m) => warnings.push(m);
+  const result = await build({ root, configFile: false, customLogger: logger, plugins: [stencilrs()], build: { write: false, minify: false } });
+  const names = [result].flat().flatMap((r) => r.output.map((o) => o.fileName));
+  assert.ok(!names.includes('components.json'), names.join(' '));
+  assert.ok(warnings.some((w) => /setTagTransformer/.test(w) && /lazy: false/.test(w)), warnings.join('\n'));
+});
+
+test("lazyPatchError: null when this project's Stencil takes the patches, the patch's message when it does not", async () => {
+  const { lazyPatchError } = await import('../vite-lazy-default.js');
+  assert.equal(lazyPatchError(here), null);
+  const root = mkdtempSync(join(here, '.lazy-default-'));
+  made.push(root);
+  const real = dirname(createRequire(join(here, 'x.js')).resolve('@stencil/core/package.json'));
+  const fake = join(root, 'node_modules/@stencil/core');
+  cpSync(join(real, 'package.json'), join(fake, 'package.json'));
+  cpSync(join(real, 'dist/runtime/client/runtime.js'), join(fake, 'dist/runtime/client/runtime.js'));
+  writeFileSync(join(root, 'package.json'), '{}');
+  const runtime = join(fake, 'dist/runtime/client/runtime.js');
+  writeFileSync(runtime, readFileSync(runtime, 'utf8').replace('const H = win.HTMLElement || class {};', 'const H = win.HTMLElement ?? class {};'));
+  assert.match(lazyPatchError(root) ?? '', /stencilrs client patch/);
+});

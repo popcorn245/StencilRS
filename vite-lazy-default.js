@@ -2,7 +2,9 @@
 // transformed (that is when component imports are dropped), so this reads the sources itself: the inputs, and what they import inside the project.
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { createRequire } from 'node:module';
 
+import { applyLazyRuntimePatch } from './client-patches.js';
 import { htmlTags } from './page-graph.js';
 import { tagOf } from './vite-lazy.js';
 
@@ -43,6 +45,11 @@ const inputsOf = (config) => {
  * loading, or changes nothing but the loader, which the default does not turn on.
  */
 export async function hasPageInfo(config) {
+  return (await pageInfo(config)).pages;
+}
+
+/** `{ pages, tagTransformer }`: `pages` as `hasPageInfo`; `tagTransformer` when a module the build reaches calls `setTagTransformer(` (the lazy loader knows tags as written). */
+export async function pageInfo(config) {
   const resolver = config.createResolver();
   const root = config.root;
   const queue = [];
@@ -83,11 +90,13 @@ export async function hasPageInfo(config) {
       }
     } else await add(input, undefined);
   }
+  let tagTransformer = false;
   const components = new Map(); // file -> { tag, page }
   const bound = new Set(); // files a module that is not a component takes a binding from
   for (let i = 0; i < queue.length; i++) {
     const code = read(queue[i]);
     if (code === null) continue;
+    if (/\bsetTagTransformer\s*\(/.test(code)) tagTransformer = true;
     const tag = tagOf(code);
     if (tag) components.set(queue[i], { tag, page: code.includes('@popcorn245/stencilrs/page') && PAGE_RE.test(code) });
     for (const imported of importsOf(code)) {
@@ -97,5 +106,26 @@ export async function hasPageInfo(config) {
   }
   const own = [...components].filter(([file]) => !bound.has(file)).map(([, c]) => c);
   const tags = own.map((c) => c.tag);
-  return own.some((c) => c.page) || html.some((markup) => htmlTags(markup, tags).length > 0);
+  return { pages: own.some((c) => c.page) || html.some((markup) => htmlTags(markup, tags).length > 0), tagTransformer };
+}
+
+/**
+ * The default runtime: can this project's `@stencil/core` take the lazy patches (client-patches.js)? An explicit `lazy` fails the build when it cannot;
+ * the default falls back to a single bundle instead. Returns the error message, or null when the patches apply.
+ */
+export function lazyPatchError(root) {
+  let file;
+  try {
+    file = join(dirname(createRequire(join(root, 'package.json')).resolve('@stencil/core/package.json')), 'dist/runtime/client/runtime.js');
+  } catch {
+    return null; // no @stencil/core to read here: the transform decides, as for an explicit lazy
+  }
+  const code = read(file);
+  if (code === null) return null;
+  try {
+    applyLazyRuntimePatch(code, file);
+    return null;
+  } catch (error) {
+    return error.message;
+  }
 }
