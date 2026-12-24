@@ -109,6 +109,7 @@
     "vite-bundled-dev.js",
     "vite-hot.js",
     "vite-lazy.js",
+    "vite-lazy-default.js",
     "vite-lazy-plan.js",
     "vite-typecheck.js",
     "ssr.js",
