@@ -41,9 +41,9 @@ export const boot = (manifest) => {
   // The manifest's order (the tags sorted, which is the order a single bundle defines them in), not the order the network delivered the modules in:
   // defining a tag upgrades its elements, so which tag is defined first decides what an event emitted at connect time finds listening.
   const order = new Map(names.map((tag, i) => [tag, i]));
-  // Default runtime (`p`), after the first pass: content added to a page that is running. A single bundle has every tag defined by then, so a parent upgrades
-  // before its children, and hears what they emit as they connect (`ion-title`'s `ionStyle`, which `ion-toolbar` listens for). Define ancestors first.
-  let late = false;
+  // Default runtime (`p`): define a wave's ancestors before its descendants, in every pass. Stencil's runtime makes a child wait for the parent it finds
+  // registered when it connects: a parent defined first runs its componentWillLoad (props it sets on its children, issue #419) before they render, and hears
+  // what they emit as they connect (`ion-title`'s `ionStyle`, which `ion-toolbar` listens for). Defined child first, the child renders with its defaults.
   const byAncestry = (list) => {
     const byTag = new Map(list.map((args) => [args[0], args]));
     const seen = new Set();
@@ -59,8 +59,7 @@ export const boot = (manifest) => {
   };
   const pass = () => {
     let list = held.sort((a, b) => (order.get(a[0]) ?? names.length) - (order.get(b[0]) ?? names.length));
-    if (parentsFirst && late) list = byAncestry(list);
-    late = true;
+    if (parentsFirst) list = byAncestry(list);
     held = [];
     for (const args of list) registry.get(args[0]) || define(...args);
   };
@@ -184,7 +183,6 @@ export const boot = (manifest) => {
   });
 
   if (document.documentElement) scan(document.documentElement);
-  late = !scheduled; // a page whose markup has no tag has no first pass: what comes is content added later
   syncObserver();
   return api;
 };
