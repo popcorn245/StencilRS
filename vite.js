@@ -1760,9 +1760,9 @@ export function stencilrs(options = {}) {
         options(o) {
           return lazy.plan && this.meta.rolldownVersion ? { ...o, preserveEntrySignatures: 'allow-extension' } : null;
         },
-        // `lazy: 'auto'`: Rolldown asks for the output options before `buildStart`, so the chunking is loaded here.
+        // `lazy: 'auto'` and `lazy.group`: Rolldown asks for the output options before `buildStart`, so the chunking is loaded here (#418).
         async configResolved() {
-          if (lazy.plan) lazyMod ??= await import('./vite-lazy.js');
+          if (lazy.plan || lazy.group) lazyMod ??= await import('./vite-lazy.js');
         },
         // Group the small chunks the tags share (`lazy.group`), unless the project chunks the output itself.
         outputOptions(o) {

@@ -137,6 +137,13 @@ for (const runtime of ['stencil', 'stencilrs']) {
     assert.match(plain.get('out.js'), /customElements\.define|x-app/);
   });
 
+  test(`${runtime} lazy.group reaches Rolldown in a real build (#418: it asks for the output options before buildStart)`, async () => {
+    const chunks = (out) => [...out.keys()].filter((f) => f.endsWith('.js') && !f.startsWith('components/') && f !== 'out.js');
+    assert.ok(!chunks(await lib(options)).some((f) => f.startsWith('shared')), 'no group without the option');
+    const grouped = chunks(await lib(options, { lazy: { group: true } }));
+    assert.ok(grouped.some((f) => f.startsWith('shared')), `the shared group names the chunks the tags share: ${grouped.join(', ')}`);
+  });
+
   test(`${runtime} lazy: an html entry preloads the tags its markup uses, with what they use and their chunks`, async () => {
     const out = await site(options);
     const html = out.get('index.html');
