@@ -16,8 +16,11 @@ dist-hydrate-onebundle/
 dist-hydrate-client-dev/
 dist-client/
 dist-spike/
+dist-stencilrs-lazy/
 dist-stencilrs-rt/
 dist-stencilrs-rt-lazy/
+dist-pages/
+bench-pages-out/
 check/out/
 screens/out/
 screens/out-*/

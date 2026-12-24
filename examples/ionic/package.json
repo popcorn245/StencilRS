@@ -9,6 +9,7 @@
     "migrate": "node scripts/migrate.mjs",
     "build:stencil": "node scripts/build.mjs stencil",
     "build:stencilrs": "node scripts/build.mjs stencilrs",
+    "build:stencilrs-lazy": "node scripts/build.mjs stencilrs-lazy",
     "build:stencilrs-rt": "node scripts/build.mjs stencilrs-rt",
     "build:stencilrs-rt-lazy": "node scripts/build.mjs stencilrs-rt-lazy",
     "check:rt-parity": "node check/rt-parity.mjs",
@@ -23,7 +24,9 @@
     "bench:ssr": "node bench-ssr.mjs",
     "bench:islands": "node bench-islands-all.mjs",
     "all": "npm run fetch && npm run migrate && npm run build:stencil && npm run smoke",
-    "bench:islands:apps": "node bench-islands-apps.mjs"
+    "bench:islands:apps": "node bench-islands-apps.mjs",
+    "build:pages": "node scripts/build-pages.mjs",
+    "bench:pages": "node scripts/build-pages.mjs && node bench-pages.mjs"
   },
   "devDependencies": {
     "@capacitor/core": "8.6.2",

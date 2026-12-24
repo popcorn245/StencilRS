@@ -131,8 +131,9 @@ const parseMark = (d) => {
  * Reads the hydration marks the server left for host `id` (see runtime-server.js): the claimed
  * nodes by number, and the host's logical children, in document order. A `<!--^t...-->` comment
  * stands for the text node after it (an empty one is made when the text was empty) and is
- * removed, whichever host gets to it first. Another component's element is not entered unless
- * it holds slotted content (`r:s`), since none of this host's nodes can be inside otherwise.
+ * removed, whichever host gets to it first. Another server-rendered component's element is not
+ * entered unless it holds slotted content (`r:s`, or a shadow host's own children), since none of
+ * this host's nodes can be inside otherwise. A component the server didn't render is like any element.
  */
 const scan = (root, id, first = null, stop = null) => {
   const map = new Map();
@@ -160,8 +161,10 @@ const scan = (root, id, first = null, stop = null) => {
   };
   const visitEl = (el) => {
     const sr = sid(el);
-    if ((sr === null || sr === id) && !(el instanceof __H.B)) visit(el);
-    else if (el.hasAttribute('r:s') || el.__rss) {
+    // No `s-rs` and never hydrated: the server didn't render it (only the client knows it), so its nodes were written around it.
+    if ((sr === null || sr === id) && el.__rsid === undefined) visit(el);
+    // A shadow host's own children are always someone else's.
+    else if (el.hasAttribute('r:s') || el.__rss || el.shadowRoot) {
       // Another component holding slotted content: only marks with this one's id count.
       const was = mine;
       mine = false;
@@ -417,10 +420,11 @@ const wakeFor = (type, path) => {
     let host;
     if (i >= 0) host = waiting.get(a.slice(0, i));
     else {
-      // Bare: the nearest component around the element.
+      // Bare: the nearest server-rendered component around the element (the one whose render wrote it). A component the
+      // server didn't render, such as one the element is slotted into, wrote none of its handlers.
       for (let k = j + 1; k < path.length; k++) {
         const p = path[k];
-        if (p instanceof __H.B) {
+        if (p.nodeType === 1 && p.hasAttribute('s-rs')) {
           host = p.__lazy ? p : undefined;
           break;
         }

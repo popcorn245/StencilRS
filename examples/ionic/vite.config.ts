@@ -8,13 +8,13 @@
 //                              palettes), from src/css/**/*.scss, as `stencil build` writes them to css/
 //
 // The compiler runs from this folder (process.cwd()) so that Sass is found in this node_modules.
-import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import stencilrs from '@popcorn245/stencilrs/vite';
+import { cachedCompiler } from './scripts/global-css-cache.mjs';
 import { ionicHydrateOptions } from './scripts/hydrate-options.mjs';
 import { defineConfig, type Plugin } from 'vite';
 
@@ -35,7 +35,7 @@ const subset = process.env.IONIC_SUBSET === 'tabs' ? new Set(TABS_SUBSET) : null
 const exclude = new Set((process.env.IONIC_EXCLUDE ?? '').split(',').map((s) => s.trim()).filter(Boolean));
 // IONIC_RUNTIME=stencilrs: the plugin's own runtime (`stencilrs({ runtime: 'stencilrs' })`), not the default Stencil one.
 const runtime = process.env.IONIC_RUNTIME === 'stencilrs' ? ({ runtime: 'stencilrs' } as const) : {};
-// IONIC_LAZY=1 (with IONIC_RUNTIME=stencilrs): `lazy: true`, each tag a module of its own that the loader imports when the tag appears (docs/vite-plugin.md).
+// IONIC_LAZY=1 (either runtime): `lazy: true`, each tag a module of its own that the loader imports when the tag appears (docs/vite-plugin.md).
 // ionic.js is then the loader entry, so pages and the harness load it as before. ion-icon (ionicons ships it compiled) is a tag of its own through `lazy.tags`.
 // `lazy.warm`: ion-select builds its popover in the click handler; loaded only then, the handler stops at the import and the click's label focus lands mid-presentation (issue #285).
 const lazy = process.env.IONIC_LAZY === '1';
@@ -45,6 +45,8 @@ const components = walk(join(src, 'components'))
   .filter((f) => !subset || subset.has(f.replaceAll('\\', '/').split('/components/')[1].split('/')[0]))
   .filter((f) => !exclude.has(f.replaceAll('\\', '/').split('/components/')[1].split('/')[0]))
   .sort();
+// IONIC_PAGES=1: the @Page app's components (pages/, scripts/build-pages.mjs) are part of the client too.
+if (process.env.IONIC_PAGES === '1') components.push(...walk(join(here, 'pages')).filter((f) => f.endsWith('.tsx')).sort());
 const libDir = join(here, '.lib');
 mkdirSync(libDir, { recursive: true });
 const entry = join(libDir, 'ionic.ts');
@@ -72,17 +74,6 @@ writeFileSync(
 // the build ends), else with `sass`, one after another. Cached as the plugin caches component styles (vite-css.js): in
 // memory across rebuilds of `vite build --watch`, and on disk (node_modules/.cache/stencilrs/ionic-global-css); a file is
 // recompiled only when it or a file Sass loaded for it (`loadedUrls`) changed, by content hash.
-const sha = (...parts: string[]) => parts.reduce((h, p) => h.update(p).update('\0'), createHash('sha1')).digest('hex');
-const hashOf = (f: string) => {
-  try {
-    return createHash('sha1').update(readFileSync(f)).digest('hex');
-  } catch {
-    return 'missing';
-  }
-};
-type GlobalEntry = { code: string; deps: [string, string][] };
-const globalCssCache = new Map<string, GlobalEntry>();
-const globalCssDisk = join(here, 'node_modules/.cache/stencilrs/ionic-global-css');
 const sassOptions = { style: 'compressed' as const, silenceDeprecations: [...silenceDeprecations] };
 type AsyncCompiler = { compileAsync(path: string, options: typeof sassOptions): Promise<{ css: string; loadedUrls: URL[] }>; dispose(): Promise<void> };
 let embedded: Promise<AsyncCompiler | null> | undefined;
@@ -114,34 +105,17 @@ const hasEmbedded = (() => {
     return false;
   }
 })();
-const compileGlobal = async (file: string): Promise<string> => {
-  const content = hashOf(file);
-  // Which package compiles is known from node_modules, without importing it: a build whose sheets all hit loads no Sass.
-  const key = sha('global', sassVersion(hasEmbedded ? 'sass-embedded' : 'sass'), JSON.stringify(sassOptions), file, content);
-  const current = (e: GlobalEntry) => e.deps.every(([f, h]) => hashOf(f) === h);
-  let hit = globalCssCache.get(key);
-  if (!hit) {
-    try {
-      hit = JSON.parse(readFileSync(join(globalCssDisk, `${key}.json`), 'utf8')) as GlobalEntry;
-    } catch {}
-  }
-  if (hit && current(hit)) {
-    globalCssCache.set(key, hit);
-    return hit.code;
-  }
-  const compiler = await embeddedCompiler();
-  const result = compiler ? await compiler.compileAsync(file, sassOptions) : (await import('sass')).compile(file, sassOptions);
-  const deps = result.loadedUrls.filter((u) => u.protocol === 'file:').map((u) => fileURLToPath(u)).filter((f) => f !== file);
-  const entry: GlobalEntry = { code: result.css, deps: deps.map((f) => [f, hashOf(f)]) };
-  globalCssCache.set(key, entry);
-  try {
-    mkdirSync(globalCssDisk, { recursive: true });
-    const tmp = join(globalCssDisk, `${key}.${process.pid}.tmp`);
-    writeFileSync(tmp, JSON.stringify(entry));
-    renameSync(tmp, join(globalCssDisk, `${key}.json`));
-  } catch {}
-  return result.css;
-};
+// Which package compiles is known from node_modules, without importing it: a build whose sheets all hit loads no Sass.
+const compileGlobal = cachedCompiler({
+  root: here,
+  dir: join(here, 'node_modules/.cache/stencilrs/ionic-global-css'),
+  salt: () => `${sassVersion(hasEmbedded ? 'sass-embedded' : 'sass')} ${JSON.stringify(sassOptions)}`,
+  compile: async (file: string) => {
+    const compiler = await embeddedCompiler();
+    const result = compiler ? await compiler.compileAsync(file, sassOptions) : (await import('sass')).compile(file, sassOptions);
+    return { css: result.css, deps: result.loadedUrls.filter((u) => u.protocol === 'file:').map((u) => fileURLToPath(u)) };
+  },
+});
 const globalCss = (): Plugin => {
   // Started at buildStart, so Sass runs beside the bundle rather than after it; awaited where css/ is emitted.
   let pending: Promise<{ files: string[]; codes: string[] }> | undefined;
@@ -190,7 +164,7 @@ export default defineConfig({
   // The dev server's watcher opens an fs.watch per file under migrated/ (slow on Windows). `stencil build` (npm run
   // build:stencil, in this folder) writes dist/ (types, collection) and .stencil/ there; the plugin's default also
   // skips www/, loader/ and hydrate/. `components/` is Stencil's standalone output folder (never source: that is src/).
-  plugins: [stencilrs({ ...runtime, ...(lazy ? { lazy: { group: true, tags: { 'ion-icon': join(libDir, 'ion-icon.ts') }, warm: { 'ion-select': ['ion-popover', 'ion-select-popover'] } } } : {}), dts: process.env.IONIC_DTS === '1', watchIgnore: ['.stencil', '.stencil-standalone', 'www', 'dist', 'loader', 'hydrate', 'components'], css: { sass: { silenceDeprecations: [...silenceDeprecations] } }, verbose: true, ...(process.env.IONIC_MODES ? { styleModes: process.env.IONIC_MODES.split(',') } : {}), ...(process.env.IONIC_FOLD === '0' ? { foldRuntimeFlags: false } : subset ? { foldRuntimeFlags: { dirs: [...subset].map((c) => join(src, 'components', c)) } } : {}), ...(hydrateClient ? { hydrateClient: { collections: ['ionicons'], islands: true, split: process.env.IONIC_HYDRATE_SPLIT !== '0' }, css: hydrateCss } : { buildFlags: { hydrateClientSide: false } }) }), globalCss()],
+  plugins: [stencilrs({ ...runtime, ...(lazy ? { lazy: { group: true, ...(process.env.IONIC_LAZY_AUTO === '1' ? { plan: 'auto' as const } : {}), tags: { 'ion-icon': join(libDir, 'ion-icon.ts') }, warm: { 'ion-select': ['ion-popover', 'ion-select-popover'] } } } : {}), dts: process.env.IONIC_DTS === '1', watchIgnore: ['.stencil', '.stencil-standalone', 'www', 'dist', 'loader', 'hydrate', 'components'], css: { sass: { silenceDeprecations: [...silenceDeprecations] } }, verbose: true, ...(process.env.IONIC_MODES ? { styleModes: process.env.IONIC_MODES.split(',') } : {}), ...(process.env.IONIC_FOLD === '0' ? { foldRuntimeFlags: false } : subset ? { foldRuntimeFlags: { dirs: [...subset].map((c) => join(src, 'components', c)) } } : {}), ...(hydrateClient ? { hydrateClient: { collections: ['ionicons'], islands: true, split: process.env.IONIC_HYDRATE_SPLIT !== '0' }, css: hydrateCss } : { buildFlags: { hydrateClientSide: false } }) }), globalCss()],
   build: {
     outDir: process.env.IONIC_OUT_DIR ?? join(here, 'dist-stencilrs'),
     emptyOutDir: true,

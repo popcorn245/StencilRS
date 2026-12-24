@@ -105,18 +105,29 @@ runtime throws `Cannot read properties of undefined (reading 'length')` (and onc
 
 ## Loading components per tag (`lazy`)
 
-A client-rendered app of the stencilrs runtime (`runtime: 'stencilrs'`) normally ships one bundle that defines every component. With `lazy` a production
-build writes one module per tag and a loader of about 1 KB gzipped, and a page downloads, parses and defines only the tags it uses. Measured on Ionic
-(95 tags; `examples/ionic`, `npm run build:stencilrs-rt-lazy`): see "Measured" below.
+A client-rendered app normally ships one bundle that defines every component. With `lazy` a production build writes one module per tag and a loader of about
+1 KB gzipped, and a page downloads, parses and defines only the tags it uses. It works with the default runtime (Stencil's `@stencil/core`) and with
+`runtime: 'stencilrs'`. Measured on Ionic (95 tags; `examples/ionic`): on the stencilrs runtime (`npm run build:stencilrs-rt-lazy`) see "Measured" in
+[runtime.md](https://github.com/popcorn245/StencilRS/blob/main/docs/runtime.md); on the default runtime (`npm run build:stencilrs-lazy`) a page with one tag
+downloads 28.6 KB gzip of JS, not 228.8 KB (34 tags: 135.9 KB).
 
 ```ts
+stencilrs({ lazy: true }); // the default runtime
 stencilrs({ runtime: 'stencilrs', lazy: true });
 stencilrs({ runtime: 'stencilrs', lazy: { manifest: 'components.json', dir: 'components', preload: true, group: 16000, tags: { 'ion-icon': './src/ion-icon.ts' }, warm: { 'ion-select': ['ion-popover'] } } });
 ```
 
 It is its own option, not `hydrateClient.split`: that one emits the same per-tag modules for pages a Stencil hydrate app rendered, and leaves loading them to
-you (`islands-client.js`, or your own script). `lazy` also loads them, and it is for the stencilrs runtime only (`lazy` with the default runtime, with
-`componentExport: 'ssr'` or with `hydrateClient` is an error). `vite build --ssr` is unchanged (every component is imported, as before), and so is the dev server without `dev: true`.
+you (`islands-client.js`, or your own script). `lazy` also loads them (`lazy` with `componentExport: 'ssr'` or with `hydrateClient` is an error).
+`vite build --ssr` is unchanged (every component is imported, as before), and so is the dev server without `dev: true`.
+
+**On the default runtime.** Each tag's module is the component's usual compiled code, which calls Stencil's `defineCustomElement` when it is evaluated; the runtime,
+Ionic-style global scripts and `setMode` / `setAssetPath` calls are shared with the entry. Lazy builds (and `lazy.dev`) patch two lines of Stencil's
+`dist/runtime/client/runtime.js` (`client-patches.js`; a build fails, naming the patch, if a Stencil release changes them): the virtual DOM tells the loader each
+custom element it creates, so a tag no template names still loads in a shadow root; and a property set on an element before its upgrade is kept, which Stencil's
+standalone components otherwise overwrite with the field's default. And after the first wave, a wave defines a tag before the tags nested in it, not in the manifest's order:
+content added to a running page then upgrades parents first, as in a single bundle, and a parent hears what a child emits as it connects (`ion-title`'s `ionStyle`, which `ion-toolbar` listens for). Two limits: a tag transformer (`setTagTransformer`) is not supported, since the loader knows the
+tags as written; and a component file left to Stencil's compiler (`fallback`) is not split, it loads with the module that imports it.
 
 | Option | Default | Meaning |
 |---|---|---|
@@ -126,7 +137,8 @@ you (`islands-client.js`, or your own script). `lazy` also loads them, and it is
 | `group` | `false` | group the small chunks that tags share (Rolldown, Vite 8): a size in bytes of source under which a chunk is merged into its closest neighbour (`true` is 16000); `false`: the chunks as split (fewest bytes). Not applied when the project sets `output.codeSplitting`, `advancedChunks`, `manualChunks` or `preserveModules` itself |
 | `tags` | `{}` | `{ tag: file }`: a custom element the project does not compile (`ion-icon`, which `ionicons` ships compiled), whose module is emitted and listed. The file has to define the tag when it is evaluated |
 | `warm` | `{}` | `{ tag: [tags] }`: the tags a tag creates at runtime, which no template writes (an overlay a controller builds in a click handler). They load, with their `uses`, when the browser is idle after the tag is defined. See "Warm tags" below |
-| `dev` | `false` | load per tag in the dev server too. A page then requests the components it shows, not all of the project's: on a generated project of 1,600 components with 60 on the page, the first load made 204 requests, not 4,810 (1.5 s, not 11 s), and a reload took 0.22 s, not 3.1 s. The tags are read from the source of the files the entry imports (`tag: 'x-foo'`, a literal; any other file is imported as written). Hot reload works as without it; a tag is in the page once something shows it, as in the build |
+| `usage` | | `true`, a JSON file or `{ route: [tags] }`: writes the page graph (`pages`, `created`) into `components.json` for an app without `@Page`, and warms the `created` tags ([pages.md](pages.md#page-graph)) |
+| `dev` | `false` | load per tag in the dev server too (not under [bundled dev](#bundled-dev-mode-experimentalbundleddev), where it is ignored). A page then requests the components it shows, not all of the project's: on a generated project of 1,600 components with 60 on the page, the first load made 204 requests, not 4,810 (1.5 s, not 11 s), and a reload took 0.22 s, not 3.1 s. The tags are read from the source of the files the entry imports (`tag: 'x-foo'`, a literal; any other file is imported as written). Hot reload works as without it; a tag is in the page once something shows it, as in the build |
 
 What the build does:
 
@@ -142,7 +154,7 @@ What the build does:
   (`ion-tabs` on `ion-tab`) finds them defined (`islands-client.js` does the same). A tag is requested once, and defined once.
 - **Where a tag is noticed.** In the document at boot (the entry runs when the page has been parsed); in a node added later (one `MutationObserver` on the
   document; what is added is searched with `:not(:defined)`, so its cost does not grow with the number of tags in the build); in a template or a tag the runtime renders (`runtime.js` calls `$rsLazy` once per template, with its html, and when it creates an element for a dynamic tag), which
-  covers shadow roots without observing them; in `customElements.whenDefined(tag)` (Ionic's overlay controllers wait for it before `document.createElement('ion-alert')`, so
+  covers shadow roots without observing them (on the default runtime the virtual DOM calls it for each custom element it creates); in `customElements.whenDefined(tag)` (Ionic's overlay controllers wait for it before `document.createElement('ion-alert')`, so
   `alertController.create()` loads the alert); and in `el.componentOnReady()` on an element whose tag is not defined yet (the loader answers it, then asks the element).
   `customElements.whenDefined` and `componentOnReady` mean what they did: they resolve when the tag is defined and the element is ready.
 - **An html entry.** `index.html` gets `<link rel="modulepreload">` for the tags its markup uses, with their `uses` and shared chunks, so a page's first tags start
@@ -171,6 +183,28 @@ What it does not do: a tag that no template, markup or `whenDefined` mentions is
 `innerHTML` inside a shadow root that no template writes: load it with `$rsLazy.load`). `document.createElement('ion-alert')` before it is connected (`ion-select`
 does it to warm the tag) is a hint: the loader adds `modulepreload` links for the tag's module, its `uses` and their chunks, and defines nothing; the tag loads when
 an element connects, when something waits on `whenDefined` or when `componentOnReady` is called, as before. A source map of an entry does not know the loader's lines.
+
+### Page-aware chunks (`lazy: 'auto'`)
+
+`lazy: 'auto'` (or `lazy: { plan: 'auto', ... }`) plans the chunks from the [page graph](https://github.com/popcorn245/StencilRS/blob/main/docs/pages.md#page-graph): the `@Page` components, and/or `lazy.usage`
+and the html entries. Opt-in: with no page known it is `lazy: { group: true }`. Rolldown (Vite 8) only, and not with your own `output.codeSplitting` / `manualChunks`.
+
+| chunk | what is in it | loaded |
+|---|---|---|
+| `core` | what every page renders (80% of them, rounded up) | at boot, in one wave; preloaded by every shell and html entry |
+| `page-<route>`, `shared-<routes>` | what one page, or one set of pages, renders beyond the core | when its tags appear; preloaded by those pages' shells |
+| `hidden-<routes>` | what pages can render but did not (known only from `lazy.usage`) | fetched when idle (`@Page` routes), defined when a tag appears |
+| `demand-<routes>` | what pages only create (`document.createElement`, Ionic controllers) | once the creator is defined and the browser idle |
+| `visible-<routes>` | `@Page({ client: { tag: 'visible' } })` | when an element of the tag scrolls into view |
+| `static-<routes>` | static parts of `@Page` routes ([pages.md](https://github.com/popcorn245/StencilRS/blob/main/docs/pages.md#static-parts)) | not loaded, unless the page turns out to have an element the server did not render |
+| `-reused` | what one page renders and another needs later (an overlay built from form controls) | preloaded by the first, fetched later by the second |
+| `all` | everything, when the core is over 60% of the components' bytes | one chunk and no loader, as a single bundle |
+
+A page renders, at build time: with html to read (`lazy.usage`, an html entry) what that lists; for a `@Page` route without, everything its templates can reach.
+Groups under `lazy.group` bytes of source (16000; `false`: none) join a larger one every one of their pages loads. A tag no page mentions keeps its own module.
+`components.json` gets `plan: { collapse, core, routes, groups }` (file names relative to the output directory); the prerender of an SSR build reads it from
+`<outDir>/../client/components.json` (or next to `pages.template`) and writes the `modulepreload` links into each shell, so build the browser first.
+`verbose` prints the plan, a line per group. The dev server (`lazy.dev`) does not plan.
 
 ## Which parts of the stencilrs runtime ship (`runtimeFeatures`)
 
@@ -318,6 +352,64 @@ page load, before the first edit needs it.
 
 A class field's initial value and a constructor are those of the first class for elements that exist and for new ones, until the next page load: a custom element cannot be defined twice.
 
+## Bundled dev mode (`experimental.bundledDev`)
+
+Vite 8 can serve the dev server from a Rolldown bundle instead of one request per module. It is experimental in Vite. The plugin **turns it on by
+default** for `vite` (serve), with both runtimes. Opt out with:
+
+```ts
+export default defineConfig({
+  plugins: [stencilrs()],
+  experimental: { bundledDev: false },
+});
+```
+
+**Pages.** Under bundled dev a page is served with its scripts only if it is a build input. With no `build.rollupOptions.input` (or
+`rolldownOptions.input`), the plugin adds every `*.html` under the root, keyed by its path without `.html`. It does not look into `node_modules`,
+dot folders, the out dir, the public dir, `www`, `dist`, `loader`, `hydrate`, `coverage`, `test-results`, `playwright-report`, or a folder with its own
+`package.json`. With inputs of your own, they are used as they are: list every page you open in dev.
+
+A page with a module script that is not a file (Stencil's `src/index.html` asking for `/build/app.esm.js`, an alias in `src`) would stop the whole
+bundle, so it is left out, with a warning, and its scripts do not load.
+
+**The default is not applied** (and the dev server is as before) when:
+
+- Vite is older than 8, or `experimental.bundledDev` is set (by you or another plugin).
+- Vitest, `vite preview`, spec-page mode, `componentExport: 'ssr'`, `build.ssr`.
+- Another server renders the pages: `server.middlewareMode` (SSR servers, Storybook) or `appType: 'custom'`.
+- A build input is not an html page (backend integration).
+- `lazy.dev` is set.
+- There is no html page, `index.html` is one that cannot be bundled, or there are more than 50 pages (or 3000 folders). One line in the log says why.
+
+`experimental: { bundledDev: true }` turns it on in any of these cases where Vite can.
+
+With the default (2026-12, `examples/ionic`, a page with 7 tags added as `index.html`, no config change): first load 0.28 to 0.36 s and 7 or 8 requests, against 1.5 to 1.8 s and about 380 with `bundledDev: false` (three runs each, a 4-core machine under load).
+
+Measured on Ionic (`examples/ionic`: a page with 6 tags whose entry imports all 94 components; a shared 4-core machine under load, three runs each):
+
+| | Unbundled | Bundled dev |
+|---|---|---|
+| First load, warm Sass cache | 1.7 to 2.0 s, 378 requests | 0.70 to 0.81 s, 7 or 8 requests |
+| Reload | 0.57 to 0.76 s | 0.32 to 0.45 s |
+
+Hot updates keep state as they do without it:
+
+- A component edit, or an edit of a util, base class or type file it reads, updates the component on the page. `stencil:hmr` is sent.
+- A stylesheet or partial edit sends `stencil:hmr-style` and swaps the style in place. The component module does not run again.
+- `docs`, `types` and `typecheck` follow edits of files in the bundle.
+- The Sass disk cache is used as without it.
+- `pages`: the dev server serves `pages.template` as the bundle has it, so it must be a build input (index.html is one by default); otherwise a warning
+  says so and its scripts do not load. The root is watched, for the modules only the server renders.
+
+What is different, or does not work:
+
+- `lazy.dev` is ignored (when `bundledDev: true` is yours), with a warning: its loader imports source URLs, which the server does not serve. The bundle has every component the entry imports.
+- `components.d.ts` and the docs do not see a new file until something imports it, or a deleted file that nothing imported.
+- The first load compiles every component and stylesheet of the bundle, not only the ones on the page, so with an empty cache a large project waits longer for it.
+- Stylesheets that many components share are not compiled in on-screen-first order ("Hot reload").
+- `deferWatch` does nothing: Vite does not crawl the root here.
+- Not tested: files compiled by Stencil's own compiler through `@stencil/unplugin`, and the virtual global stylesheets.
+
 ## Folders the dev server does not watch (`watchIgnore`)
 
 Vite's file watcher (chokidar) opens one `fs.watch` per file under the project root, about 0.9 ms
@@ -426,6 +518,49 @@ The compiler process is stopped when a build ends (`closeBundle`) and when the d
 for the next rebuilds and stops it with the watcher.
 
 The plugin never calls Vite's `preprocessCSS`, so Vite's Sass worker pool is not started by component styles.
+
+### Keeping the cache in CI
+
+A CI job starts without `node_modules/.cache/stencilrs`, so every build compiles every stylesheet. On the Ionic example
+(`examples/ionic`, 95 components, `sass-embedded`) a cold `vite build` took 1.29 s, about 0.67 s of it Sass, and 0.63 s with the
+cache kept (4-core container, 2026-12-23). With GitHub Actions:
+
+```yaml
+- uses: actions/checkout@v4
+- uses: actions/setup-node@v4
+  with:
+    node-version: 22
+- run: npm ci # deletes node_modules, the cache with it: restore after this step
+- id: sass
+  run: echo "version=$(node -p "require('./node_modules/sass/package.json').version")" >> "$GITHUB_OUTPUT" # or sass-embedded
+- uses: actions/cache@v4
+  with:
+    path: |
+      node_modules/.cache/stencilrs/css
+      node_modules/.cache/stencilrs/sass
+      node_modules/.cache/stencilrs/targets
+    key: stencilrs-${{ runner.os }}-sass${{ steps.sass.outputs.version }}-${{ hashFiles('package-lock.json') }}-${{ hashFiles('src/**/*.scss', 'src/**/*.css') }}
+    restore-keys: |
+      stencilrs-${{ runner.os }}-sass${{ steps.sass.outputs.version }}-${{ hashFiles('package-lock.json') }}-
+      stencilrs-${{ runner.os }}-sass${{ steps.sass.outputs.version }}-
+- run: npm run build
+```
+
+`actions/cache` saves only when `key` itself missed, so the key ends with a hash of the stylesheets and `restore-keys` starts from
+the newest earlier cache. A restored entry that no longer matches is compiled again, not used. The cache folder is under the
+nearest `node_modules` at or above the working directory (in a monorepo, check which one that is).
+
+| Folder | What is in it | Share across machines and checkout paths? |
+|---|---|---|
+| `css/`, `sass/` | compiled CSS, keyed by the content, options and package versions above; file names relative to the Vite root | yes |
+| `targets/` | the resolved `browserslist` query, keyed by the query and the browser data's versions | yes |
+| `stamps/` | each dependency's `mtime` and size with its content hash, so an unchanged file is not read again | leave it out: a fresh checkout has new mtimes, so it saves nothing, and tools that set every mtime to a fixed time can make it trust a changed file of the same size |
+| `typecheck/` | `tsc` / `tsgo` `.tsbuildinfo` (`typecheck` option) | add it if you use `typecheck`; its file name is a hash that includes the project's absolute path, so it is reused only at the same path |
+
+Two limits. A new file that would shadow an import is not noticed until the stylesheet that imports it changes (see `cache`
+above). And the keys name stencilrs by its `package.json` version: if you run it from a git checkout or a local build, where the
+native module can change under the same version, do not carry the cache from one build of it to the next. What is in the cache
+is emitted as your CSS, so restore only caches your own jobs wrote.
 
 ## `docs`, `types`, `include`, `exclude`
 

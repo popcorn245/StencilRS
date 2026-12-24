@@ -15,9 +15,12 @@
 
 use std::collections::HashMap;
 
+use oxc::allocator::Allocator;
 use oxc::ast::ast::*;
 use oxc::ast_visit::{Visit, walk};
-use oxc::span::{GetSpan, Span};
+use oxc::parser::Parser;
+use oxc::semantic::SemanticBuilder;
+use oxc::span::{GetSpan, SourceType, Span};
 
 use crate::codegen::{json, styles_of};
 use crate::edits::Edits;
@@ -182,6 +185,7 @@ pub fn compile_component(
     scope_class: Option<&str>,
     host_name: &str,
     fragment_name: &str,
+    module_bindings: &dyn Fn(&str) -> bool,
 ) -> Option<String> {
     // 1. Static component-level eligibility.
     if cmp.encapsulation == Encapsulation::Shadow
@@ -348,7 +352,7 @@ pub fn compile_component(
         " class=\"hydrated\"".to_owned()
     };
 
-    let code = emit_method(
+    let mut code = emit_method(
         class_name,
         &cmp.tag_name,
         &host_class,
@@ -360,7 +364,83 @@ pub fn compile_component(
         claims_after_static,
         is_parent,
     );
+    // A method that can only reach its own bindings and plain built-ins cannot observe a DOM global, so the
+    // runtime need not install its traps to run it. The value lists the child tags, which must be sealed too.
+    if let Some(children) = sealed_children(&code, class_name, module_bindings) {
+        code.push_str(&format!(" static __ssrSealed = {}; ", json(&children.join(","))));
+    }
     Some(code)
+}
+
+/// Built-ins that lead to no DOM global, timer or microtask.
+const PURE_GLOBALS: [&str; 18] = [
+    "Array", "Boolean", "Date", "Infinity", "Intl", "JSON", "Math", "NaN", "Number", "Object",
+    "String", "encodeURI", "encodeURIComponent", "isFinite", "isNaN", "parseFloat", "parseInt",
+    "undefined",
+];
+
+/// The child tags `method` renders, or `None` when it could reach anything outside itself: a free
+/// identifier other than a built-in (or one the module rebinds), `this`, `import()`, or a property
+/// that leads to `Function`.
+fn sealed_children(method: &str, class_name: &str, module_bindings: &dyn Fn(&str) -> bool) -> Option<Vec<String>> {
+    #[derive(Default)]
+    struct Scan {
+        open: bool,
+        children: Vec<String>,
+    }
+    impl<'a> Visit<'a> for Scan {
+        fn visit_this_expression(&mut self, _: &ThisExpression) {
+            self.open = true;
+        }
+        fn visit_import_expression(&mut self, _: &ImportExpression<'a>) {
+            self.open = true;
+        }
+        fn visit_identifier_name(&mut self, it: &IdentifierName<'a>) {
+            self.open |= matches!(it.name.as_str(), "constructor" | "__proto__");
+        }
+        fn visit_computed_member_expression(&mut self, it: &ComputedMemberExpression<'a>) {
+            // A number, a plain literal name (an event type), or an index the generated code made itself.
+            self.open |= !match &it.expression {
+                Expression::NumericLiteral(_) => true,
+                Expression::StringLiteral(key) => !matches!(key.value.as_str(), "constructor" | "__proto__"),
+                Expression::Identifier(id) => id.name.starts_with("__"),
+                _ => false,
+            };
+            walk::walk_computed_member_expression(self, it);
+        }
+        fn visit_binding_property(&mut self, it: &BindingProperty<'a>) {
+            self.open |= it.computed;
+            walk::walk_binding_property(self, it);
+        }
+        fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
+            if let Expression::StaticMemberExpression(m) = &it.callee
+                && m.property.name == "tag"
+                && matches!(&m.object, Expression::Identifier(o) if o.name == "__sp")
+                && let Some(Argument::StringLiteral(tag)) = it.arguments.first()
+            {
+                let tag = tag.value.to_string();
+                if !self.children.contains(&tag) {
+                    self.children.push(tag);
+                }
+            }
+            walk::walk_call_expression(self, it);
+        }
+    }
+
+    let allocator = Allocator::default();
+    let wrapped = format!("class {class_name} {{{method}}}");
+    let parsed = Parser::new(&allocator, &wrapped, SourceType::ts()).parse();
+    if !parsed.diagnostics.is_empty() {
+        return None;
+    }
+    let scoping = SemanticBuilder::new().build(&parsed.program).semantic.into_scoping();
+    let pure = scoping.root_unresolved_references().keys().all(|name| {
+        let name: &str = name.as_ref();
+        PURE_GLOBALS.contains(&name) && !module_bindings(name)
+    });
+    let mut scan = Scan::default();
+    scan.visit_program(&parsed.program);
+    (pure && !scan.open).then_some(scan.children)
 }
 
 #[derive(Default)]
@@ -2476,6 +2556,26 @@ mod tests {
         assert!(list.contains("static __ssr("), "{list}");
         assert!(list.contains("__sp.tag(\"bxs-item\", \"label,count,checked\")"), "{list}");
         assert!(list.contains("__sp.ca(__c, \"sc-bxs-list\")"), "{list}");
+    }
+
+    #[test]
+    fn seals_only_components_that_reach_nothing_outside_themselves() {
+        let sealed = |module: &str, body: &str| {
+            compile(&format!(
+                "import {{ Component, Prop, h }} from '@stencil/core';\n{module}\n@Component({{ tag: 'x-s' }}) export class XS {{ @Prop() n = 1; render() {{ {body} }} }}"
+            ))
+            .contains("static __ssrSealed = ")
+        };
+        assert!(sealed("", "return <div>{Math.max(this.n, 2).toFixed(1)}</div>;"));
+        assert!(sealed("", "return <button onClick={() => window.alert(1)}>{this.n}</button>;"), "handlers are not run");
+        assert!(!sealed("", "return <div>{String([]['constructor'])}</div>;"));
+        assert!(sealed("", "const a = [this.n]; return <div>{a.map((x) => String(x))}</div>;"));
+        assert!(!sealed("", "return <div>{typeof window}</div>;"));
+        assert!(!sealed("", "return <div>{(globalThis as any).document?.title}</div>;"));
+        assert!(!sealed("const f = () => 1;", "return <div>{f()}</div>;"));
+        assert!(!sealed("import { Math } from './m';", "return <div>{Math.max(1, 2)}</div>;"));
+        assert!(!sealed("", "return <div>{(1).constructor.constructor('return 1')()}</div>;"));
+        assert!(!sealed("", "const k = 'con' + 'structor'; return <div>{String([][k])}</div>;"));
     }
 
     #[test]

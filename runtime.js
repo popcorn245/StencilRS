@@ -36,6 +36,7 @@ const F_RESUME = F_HYDRATE && (typeof __RS_FEAT_RESUME__ === 'undefined' || !!__
 const F_LIGHT = typeof __RS_FEAT_LIGHT__ === 'undefined' || !!__RS_FEAT_LIGHT__;
 // Fine-grained internal build-scan capabilities (all on unless folded out by `runtime-features.js`).
 const F_SCOPED = F_LIGHT && (typeof __RS_OPT_SCOPED__ === 'undefined' || !!__RS_OPT_SCOPED__);
+const O_PAGE = F_HYDRATE && (typeof __RS_OPT_PAGE__ === 'undefined' || !!__RS_OPT_PAGE__);
 const O_ATTR = typeof __RS_OPT_ATTR__ === 'undefined' || !!__RS_OPT_ATTR__;
 const O_EVENT = typeof __RS_OPT_EVENT__ === 'undefined' || !!__RS_OPT_EVENT__;
 const O_CLS = typeof __RS_OPT_CLS__ === 'undefined' || !!__RS_OPT_CLS__;
@@ -1713,7 +1714,8 @@ export class Base extends (F_LIGHT ? Light : HTMLElement) {
     this.__v = meta ? new Array(meta.slots) : [];
     if (SERVER) this.__seq = 0;
     let early = null;
-    if (meta && Object.getOwnPropertyNames(this).length) {
+    // Members set on the element before it upgraded. No `getOwnPropertyNames` gate: `__f` and `__v` are own already.
+    if (meta) {
       for (const name of meta.names) {
         if (hasOwn(this, name)) {
           (early ||= []).push([name, this[name]]);
@@ -1735,6 +1737,12 @@ export class Base extends (F_LIGHT ? Light : HTMLElement) {
     return (this._p ||= this.__f & READY ? Promise.resolve(this) : new Promise((r) => (this._r = r)));
   }
   connectedCallback() {
+    // A static element of a @Page (`s-static`): the server's markup is what it is. Never rendered, ready as it stands.
+    if (O_PAGE && !SERVER && this.hasAttribute('s-static')) {
+      this.__f |= READY;
+      this._r?.(this);
+      return;
+    }
     const meta = this.constructor.__meta;
     if (!(this.__f & CONNECTED_ONCE)) {
       const server = F_HYDRATE && !SERVER && this.hasAttribute('s-rs');

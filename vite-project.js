@@ -361,6 +361,10 @@ export function createProject({ stencil, root = process.cwd(), resolveImports, g
     docsComponents() {
       return [...docsRegistry.values()];
     },
+    /** The component files the registries were read from. */
+    files() {
+      return [...tagsByFile.keys()];
+    },
     /** `@stencil/unplugin/docs`: the manifest, as JSON. */
     manifestJson() {
       return JSON.stringify(generateManifest([...docsRegistry.values()]));

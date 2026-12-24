@@ -4,7 +4,8 @@
 //   { t: { "ion-button": "components/ion-button.js" },      the module that defines each tag (paths relative to the entry)
 //     u: { "ion-select": ["ion-icon", ...] },              the tags a tag's templates use, transitively: they load with it, in one wave
 //     c: ["chunk-a1b2.js", ...], i: { "ion-select": [0] },  the shared chunks a tag's module imports, to preload (not the entry's own)
-//     w: { "ion-select": ["ion-popover"] } }                the tags a tag creates at runtime (`lazy.warm`): loaded when the browser is idle after it is defined
+//     w: { "ion-select": ["ion-popover"] },                 the tags a tag creates at runtime (`lazy.warm`): loaded when the browser is idle after it is defined
+//     p: 1 }                                                default runtime: after the first pass, define a tag before the tags nested in it
 //
 // A tag loads the first time it shows up: in the document at boot, in a node added later (one MutationObserver on the document), in a template or
 // element the runtime renders (`$rsLazy`, called by runtime.js with the template's html or the tag), in `customElements.whenDefined(tag)` (Ionic's
@@ -17,9 +18,14 @@
 // a parent that sets props on its children in `componentWillLoad` must find them defined (islands-client.js has the same rule). A tag is
 // requested once and defined once. `$rsLazy.load(...tags)` loads on purpose; it resolves when they are defined.
 
+// `lazy: 'auto'` only (lazy-client-auto.js, @Page's static parts): `el(element)` true leaves an element's tag unasked for, `used(tag)` a tag out of the
+// wave of one that uses it.
+let gate = null;
+export const setGate = (g) => (gate = g);
+
 export const boot = (manifest) => {
   if (globalThis.$rsLazy) return globalThis.$rsLazy;
-  const { t: tags, u: uses = {}, c: chunks = [], i: needs = {}, w: warm = {} } = manifest;
+  const { t: tags, u: uses = {}, c: chunks = [], i: needs = {}, w: warm = {}, p: parentsFirst } = manifest;
   const names = Object.keys(tags);
   let observer = null;
   const registry = customElements;
@@ -35,8 +41,25 @@ export const boot = (manifest) => {
   // The manifest's order (the tags sorted, which is the order a single bundle defines them in), not the order the network delivered the modules in:
   // defining a tag upgrades its elements, so which tag is defined first decides what an event emitted at connect time finds listening.
   const order = new Map(names.map((tag, i) => [tag, i]));
+  // Default runtime (`p`): define a wave's ancestors before its descendants, in every pass. Stencil's runtime makes a child wait for the parent it finds
+  // registered when it connects: a parent defined first runs its componentWillLoad (props it sets on its children, issue #419) before they render, and hears
+  // what they emit as they connect (`ion-title`'s `ionStyle`, which `ion-toolbar` listens for). Defined child first, the child renders with its defaults.
+  const byAncestry = (list) => {
+    const byTag = new Map(list.map((args) => [args[0], args]));
+    const seen = new Set();
+    const out = [];
+    const visit = (tag) => {
+      if (seen.has(tag)) return;
+      seen.add(tag);
+      for (const el of document.getElementsByTagName(tag)) for (let p = el.parentElement; p; p = p.parentElement) if (byTag.has(p.localName)) visit(p.localName);
+      out.push(byTag.get(tag));
+    };
+    for (const tag of byTag.keys()) visit(tag);
+    return out;
+  };
   const pass = () => {
-    const list = held.sort((a, b) => (order.get(a[0]) ?? names.length) - (order.get(b[0]) ?? names.length));
+    let list = held.sort((a, b) => (order.get(a[0]) ?? names.length) - (order.get(b[0]) ?? names.length));
+    if (parentsFirst) list = byAncestry(list);
     held = [];
     for (const args of list) registry.get(args[0]) || define(...args);
   };
@@ -80,7 +103,7 @@ export const boot = (manifest) => {
 
   const run = (list) => {
     const need = new Set();
-    for (const tag of list) for (const t of [tag, ...(uses[tag] ?? [])]) if (tags[t] && !requested.has(t) && !registry.get(t)) need.add(t);
+    for (const tag of list) for (const t of [tag, ...(uses[tag] ?? [])]) if (tags[t] && !requested.has(t) && !registry.get(t) && !(gate && t !== tag && gate.used(t))) need.add(t);
     if (!need.size) return;
     inflight++;
     for (const t of need) {
@@ -119,9 +142,9 @@ export const boot = (manifest) => {
   };
   const scan = (node) => {
     if (node.nodeType !== 1) return;
-    add(node.localName);
+    if (!(gate && gate.el(node))) add(node.localName);
     // Not a selector of the tags left to load: every element the page adds would be compared with each of them.
-    if (node.firstElementChild) for (const el of node.querySelectorAll(':not(:defined)')) add(el.localName);
+    if (node.firstElementChild) for (const el of node.querySelectorAll(':not(:defined)')) if (!(gate && gate.el(el))) add(el.localName);
   };
 
   const api = (what) => {

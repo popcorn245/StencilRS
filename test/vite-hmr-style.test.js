@@ -59,7 +59,7 @@ for (const c of cases) {
     writeFileSync(css, color(10));
     writeFileSync(tsx, component(c.tag, c.enc));
     writeFileSync(join(root, 'index.html'), `<!doctype html><title>t</title><${c.tag}></${c.tag}><script type="module" src="/${c.tag}.tsx"></script>`);
-    const server = await createServer({ root, configFile: false, logLevel: 'silent', plugins: stencilrs({ runtime: c.runtime, deferWatch: false }), server: { port: 0, host: '127.0.0.1' }, appType: 'spa' });
+    const server = await createServer({ root, experimental: { bundledDev: false }, configFile: false, logLevel: 'silent', plugins: stencilrs({ runtime: c.runtime, deferWatch: false }), server: { port: 0, host: '127.0.0.1' }, appType: 'spa' });
     await server.listen();
     const url = server.resolvedUrls.local[0];
     const browser = await chromium.launch();

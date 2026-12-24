@@ -63,3 +63,16 @@ fn scope_ids() {
     assert_eq!(scope_id("my-cmp", Some("$")), "sc-my-cmp");
     assert_eq!(scope_id("my-cmp", Some("ios")), "sc-my-cmp-ios");
 }
+
+#[test]
+fn stray_block_in_a_scopable_at_rule_errors() {
+    assert!(scope_css("}@media x{%BLOCK%", "sc-a", false).is_err());
+}
+
+#[test]
+fn source_map_comment_moves_to_the_end() {
+    assert_eq!(
+        scope("/*# sourceMappingURL=x.css.map */ a {}", "sc-a"),
+        "a.sc-a {}\n/*# sourceMappingURL=x.css.map */"
+    );
+}

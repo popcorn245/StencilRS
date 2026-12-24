@@ -266,8 +266,9 @@ elements, and a `<!--^3-->` comment for a marker, or before a text node (`<!--^t
 number belongs to the component the node is written in (its element or shadow root); a claim of
 another component carries its id (`r:n="1.5"`, a parent's node slotted into a child). A child that
 a light-DOM host moved into one of its slots also carries `r:l="<host>"`, and a host holding such
-children carries `r:s`. A component's client scan only enters other components that hold slotted
-content, and there reads only marks with its id.
+children carries `r:s`. A component's client scan only enters other server-rendered components that hold slotted
+content (`r:s`, or a shadow host's children), and there reads only marks with its id. A component the server didn't
+render is scanned like any element.
 
 On the client, a host with `s-rs` renders once with a map of those numbers. Instead of cloning a
 template it looks up the nodes the server made, binds its parts to them (event listeners,
@@ -393,8 +394,9 @@ each (nested shadow components with slots), and the same list as scoped componen
 By default (`createRenderer(load, { resumable: true })`) the page also carries each component's
 state, in one `<script type="rs/state" e="click">`: per component id, the members that differ
 from a fresh instance; `e` lists the events the page delegates. Each element with a handler
-carries `r:e="click"` (bare when the handler is the nearest component's, `r:e="1:click"`
-otherwise). A component whose state can't go through JSON, or that listens to a DOM event the
+carries `r:e="click"` (bare when the handler is the nearest server-rendered component's, `r:e="1:click"`
+otherwise). So a handler on a node slotted into another component, rendered by the server or only by
+the client (an element library's, say), wakes the component that wrote it. A component whose state can't go through JSON, or that listens to a DOM event the
 document doesn't delegate, carries `s-rh`: it hydrates on load.
 
 On the client, a component that can wait doesn't render on load, and its element stays as the
@@ -455,6 +457,10 @@ component a compiled `static __ssr`: a function that writes the component's HTML
 Eligible is a light or scoped component with no lifecycle hook, constructor, `@Listen`, `@Watch`, `@Event`, reflected prop or base class, literal member defaults, and a
 `render()` that is variable declarations and one returned JSX tree of plain elements, text, static child components and `.map()` / `Array.from({ length })` lists of them.
 Other light and scoped components with no lifecycle hook, `@Listen`, reflected prop, style modes or async `render()` go through the single pass's own instance path.
+
+A compiled function that names nothing outside itself but plain built-ins (`Math`, `String`, `Intl`, ...), in a component whose children are all the same, is
+marked `__ssrSealed`: a single pass over such a tree installs none of the DOM-global traps, which cost little on Node but several microseconds a render on Bun.
+A module constant, an imported helper or a global in `render()` keeps the traps.
 
 Which pages it takes:
 

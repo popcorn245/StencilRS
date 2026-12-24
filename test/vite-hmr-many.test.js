@@ -37,7 +37,7 @@ for (const runtime of ['stencil', 'stencilrs']) {
   test(`components on screen are updated first: ${runtime} runtime`, { skip: skipReason || !chromium ? 'no chromium' : false }, async () => {
     const root = join(tmp, runtime);
     const put = project(root);
-    const server = await createServer({ root, configFile: false, logLevel: 'silent', plugins: stencilrs({ runtime, deferWatch: false }), server: { port: 0, host: '127.0.0.1' }, appType: 'spa' });
+    const server = await createServer({ root, experimental: { bundledDev: false }, configFile: false, logLevel: 'silent', plugins: stencilrs({ runtime, deferWatch: false }), server: { port: 0, host: '127.0.0.1' }, appType: 'spa' });
     await server.listen();
     const sent = [];
     const send = server.ws.send.bind(server.ws);
@@ -126,7 +126,7 @@ test('what a dev server compiled is on disk although Ctrl-C ends it', { skip: pr
   const script = `
     import { createServer } from ${JSON.stringify(import.meta.resolve('vite'))};
     import stencilrs from ${JSON.stringify(new URL('../vite.js', import.meta.url).href)};
-    const server = await createServer({ root: process.cwd(), configFile: false, logLevel: 'silent', plugins: stencilrs({ deferWatch: false }), server: { port: 0 }, optimizeDeps: { noDiscovery: true, include: [] } });
+    const server = await createServer({ root: process.cwd(), experimental: { bundledDev: false }, configFile: false, logLevel: 'silent', plugins: stencilrs({ deferWatch: false }), server: { port: 0 }, optimizeDeps: { noDiscovery: true, include: [] } });
     await server.listen();
     await server.transformRequest('/c1.tsx');
     await server.transformRequest('\\0stencil-css:' + process.cwd() + '/c1?tag=hm-c1&encapsulation=shadow&__ext=scss');

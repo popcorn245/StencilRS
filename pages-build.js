@@ -8,9 +8,10 @@ import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { brotliCompress, constants, gzip } from 'node:zlib';
 
+import { htmlTags, pageRecord } from './page-graph.js';
 import { createStringRenderer } from './runtime-string.js';
 import { NOT_FOUND } from './page.js';
-import { SHELL_VERSION, headHtml, holeClose, holeOpen, linksOf, paramsHash, pathOf, routeKey, stateScript } from './pages-shared.js';
+import { SHELL_VERSION, directivesOf, headHtml, holeClose, holeOpen, linksOf, modulesOf, paramsHash, pathOf, routeKey, stateScript } from './pages-shared.js';
 
 const brotli = promisify(brotliCompress);
 const gzipAsync = promisify(gzip);
@@ -40,7 +41,8 @@ export async function buildShell(env, page, params) {
     if (data === NOT_FOUND) return null;
     if (data !== null && typeof data === 'object' && '$redirect' in data) throw new Error(`stencilrs: ${options.route}: load() redirected at build time; redirect from guard() instead`);
   }
-  const once = async () => render.page(tag, { data, params }, { compactIds: true, hydrateChunk, ...(lazyDefine === undefined ? {} : { lazyDefine }) });
+  const directives = directivesOf(env.graphs?.get(options.route));
+  const once = async () => render.page(tag, { data, params }, { compactIds: true, hydrateChunk, directives, ...(lazyDefine === undefined ? {} : { lazyDefine }) });
   const shell = await once();
   if (env.checkDeterminism !== false) {
     const again = await once();
@@ -50,7 +52,8 @@ export async function buildShell(env, page, params) {
       env.warn?.(msg);
     }
   }
-  if (options.resumeData === false && Array.isArray(shell.state) && shell.state[1]) {
+  // (A static page element has no entry: the second one is then another component's.)
+  if (options.resumeData === false && !directives?.noJs.has(tag) && Array.isArray(shell.state) && shell.state[1]) {
     // The page never wakes on the client (nothing in its own markup listens): its data stays in the markup only.
     const { data: _d, params: _p, ...rest } = shell.state[1];
     shell.state[1] = Object.keys(rest).length ? rest : 0;
@@ -69,18 +72,23 @@ export async function buildShell(env, page, params) {
     }
   }
   const headStyles = shell.head + hoisted;
-  const pre = before.replace(HEAD_MARK, headHtml(head) + headStyles);
+  // `lazy: 'auto'`: what the page loads of the client, fetched with the document.
+  const preload = env.preload?.(options.route, `${before}${shell.segments.join('')}${after}`) ?? [];
+  const preloaded = new Set([...preload, ...modulesOf(linksOf(before + after))]);
+  const pre = before.replace(HEAD_MARK, headHtml(head) + preload.map((href) => `<link rel="modulepreload" crossorigin href="${href.replaceAll('"', '&quot;')}">`).join('') + headStyles);
   const defaultDefer = options.streaming === 'out-of-order';
   const holes = shell.holes.map((d, k) => {
     const idBase = shell.hosts + 1 + k * holeStride;
     let fallback = null;
     if (d.p.fallback !== undefined && d.p.fallback !== null) {
-      const f = render.part(d.p.fallback, { idBase });
+      const f = render.part(d.p.fallback, { idBase, directives });
       if (f.hosts > holeStride) throw new Error(`stencilrs: ${options.route}: the fallback of <Dynamic> ${k} has ${f.hosts} components; a part may have ${holeStride} (holeStride)`);
       fallback = { html: f.html, styles: f.styles, state: f.state, types: f.types, seen: f.seen, eager: f.eager };
     }
     const defer = d.p.defer === undefined ? defaultDefer : !!d.p.defer;
-    return { k, idBase, defer, fallback };
+    // What the hole can render (the tags of its markup, and its fallback's) that the shell does not preload: the server writes it with the hole (pages.js).
+    const own = env.preload?.tags?.([...(d.p.$tags ?? []), ...(fallback?.seen ?? [])]).filter((u) => !preloaded.has(u)) ?? [];
+    return { k, idBase, defer, fallback, ...(own.length ? { preload: own } : {}) };
   });
   return {
     v: SHELL_VERSION,
@@ -144,13 +152,18 @@ const hasRequiredParams = (route) => /\/[:*][^/?]*(?=\/|$)/.test(route);
  * @param {boolean} [o.compress] write `.html.br` and `.html.gz` (default true)
  * @param {number} [o.holeStride] ids reserved per hole (default 1000)
  * @param {(msg: string) => void} [o.warn]
+ * @param {(route: string, html: string) => string[]} [o.preload] the urls a route's shell preloads (`modulepreloadOf`)
+ * @param {object} [o.client] `{ route: record }` of a `lazy: 'auto'` client build (`clientRecords`): its `noJs` and `client` are how the shells are written
+ * @param {object} [o.graph] the per-tag tables of `componentGraph` (page-graph.js): each route of routes.json then has its page record as `graph`
  */
 export async function prerenderPages(o) {
   const { entry, out, template, hydrateChunk, strict = false, onError = 'fail', concurrency = 8, compress = true, holeStride = 1000, lazyDefine, warn = (m) => console.warn(`[stencilrs] ${m}`) } = o;
   const render = await createStringRenderer(() => import(pathToFileURL(entry).href), { lazyDefine, hydrateChunk });
   const pages = render.pages();
   if (!pages.length) warn(`no @Page component in ${entry}: nothing to prerender`);
-  const env = { render, template, hydrateChunk, holeStride, lazyDefine, strict, warn };
+  // Each route's record; what the client leaves static is what the client's build says (`o.client`), or nothing.
+  const graphs = new Map();
+  const env = { render, template, hydrateChunk, holeStride, lazyDefine, strict, warn, preload: o.preload, graphs };
   rmSync(out, { recursive: true, force: true });
   mkdirSync(out, { recursive: true });
   const table = [];
@@ -179,8 +192,12 @@ export async function prerenderPages(o) {
     else sets = [];
     const entryOut = { route: options.route, key, tag, fallback: options.fallback ?? '404', streaming: options.streaming ?? 'in-order', hasGuard: typeof cls.guard === 'function', hasLoad: typeof cls.load === 'function', hasDynamicHead: typeof cls.dynamicHead === 'function', shells: {} };
     table.push(entryOut);
+    const directivesFrom = o.client?.[options.route];
+    if (directivesFrom) graphs.set(options.route, directivesFrom);
     if (!sets.length && entryOut.fallback !== 'blocking' && hasRequiredParams(options.route)) warn(`${options.route}: no prerender() and fallback is '404': no path of it will be served`);
     const todo = sets.map((p) => ({ ...p }));
+    let links = null; // what every path of the route loads: the early hints the server sends before it has the shell
+    let rendered = null; // the tags in the html of the route's shells
     for (let i = 0; i < todo.length; i += concurrency) {
       await Promise.all(
         todo.slice(i, i + concurrency).map(async (params) => {
@@ -193,6 +210,7 @@ export async function prerenderPages(o) {
             throw e;
           }
           if (shell === null) return;
+          links = links === null ? shell.links : links.filter((l) => shell.links.includes(l));
           const hash = paramsHash(params);
           const dir = join(out, key);
           mkdirSync(dir, { recursive: true });
@@ -200,6 +218,7 @@ export async function prerenderPages(o) {
           writeFileSync(join(dir, `${hash}.json`), json);
           const html = staticHtml(shell);
           writeFileSync(join(dir, `${hash}.html`), html);
+          if (o.graph) htmlTags(html, o.graph.tags).forEach((t) => (rendered ??= new Set()).add(t));
           entryOut.shells[hash] = { params, path: pathOf(options.route, params) };
           stats.shells++;
           stats.bytes += Buffer.byteLength(json);
@@ -208,11 +227,55 @@ export async function prerenderPages(o) {
         }),
       );
     }
+    // A route with no shell on disk (`fallback: 'blocking'`): the template and the client plan's chunks of the route.
+    if (links === null) {
+      const { before, after } = splitTemplate(template);
+      const urls = o.preload?.(options.route, before + after) ?? [];
+      links = linksOf(before.replace(HEAD_MARK, urls.map((u) => `<link rel="modulepreload" href="${u.replaceAll('"', '&quot;')}">`).join('')) + after);
+    }
+    entryOut.links = links;
+    if (o.graph) {
+      const { noJs: _, client: __, ...graph } = pageRecord(o.graph, { tag, rendered: rendered && [...rendered] });
+      entryOut.graph = { ...graph, ...(directivesFrom ? { noJs: directivesFrom.noJs, ...(directivesFrom.client ? { client: directivesFrom.client } : {}) } : {}) };
+    }
   }
   await Promise.all(compressing);
   const routes = { v: SHELL_VERSION, holeStride, ld: lazyDefineOf(render, lazyDefine), entry: relative(out, entry), template: template ?? null, hydrateChunk: hydrateChunk ?? null, routes: table };
   writeFileSync(join(out, 'routes.json'), JSON.stringify(routes));
   return { ...stats, routes: table.length, out };
+}
+
+const LATER_RE = /<[a-z][a-z0-9-]*(?:\s+[^\s=/>]+(?:="[^"]*")?)*?\s+s-(?:static|load)(?=[\s=/>])/g;
+
+/** The records of a client build the server writes static elements for: a `lazy: 'auto'` build (its manifest has the plan and each @Page route's record). */
+export const clientRecords = (manifest) => (manifest?.plan ? Object.fromEntries(Object.entries(manifest.pages ?? {}).filter(([, r]) => r.noJs)) : {});
+
+/**
+ * The urls a route's shell preloads in a `lazy: 'auto'` build: what the client's plan loads for the route (core and its page chunks) and the modules of the
+ * tags in `html`, with what they use. `manifest`: the client's components.json. Null for a build without a plan.
+ * The function's `tags(list)` is the urls of the modules of these tags and of what they use (a `<Dynamic>`'s).
+ */
+export function modulepreloadOf(manifest, base = '/') {
+  if (!manifest?.plan) return null;
+  const { tags, uses = {}, imports, plan } = manifest;
+  const root = base === '' || base.endsWith('/') ? base : `${base}/`;
+  const add = (files, list) => list.forEach((t) => tags[t] && [tags[t], ...(imports[tags[t]] ?? [])].forEach((f) => files.add(f)));
+  const preload = (route, html) => {
+    if (plan.collapse) return [...new Set([...plan.core, ...Object.values(tags)])].map((f) => root + f);
+    const files = new Set(plan.routes[route] ?? plan.core);
+    // Elements the client leaves alone, or takes over later, ask for nothing now.
+    for (const tag of htmlTags(html.replace(LATER_RE, ''), Object.keys(tags))) {
+      // A route the client's plan does not know loads what each tag uses with it, as the loader does.
+      add(files, plan.routes[route] ? [tag] : [tag, ...(uses[tag] ?? [])]);
+    }
+    return [...files].map((f) => root + f);
+  };
+  preload.tags = (list) => {
+    const files = new Set();
+    add(files, list.flatMap((t) => [t, ...(uses[t] ?? [])]));
+    return [...files].map((f) => root + f);
+  };
+  return preload;
 }
 
 /** The document template of a build: a path to read, or the html itself. */

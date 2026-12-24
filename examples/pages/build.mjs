@@ -14,7 +14,7 @@ export const buildAll = async (outDir = join(root, 'dist')) => {
     root,
     configFile: false,
     logLevel: 'warn',
-    plugins: [stencilrs({ runtime: 'stencilrs', lazyHydration: true })],
+    plugins: [stencilrs({ runtime: 'stencilrs', lazyHydration: true, lazy: 'auto' })],
     build: { outDir: join(outDir, 'client'), emptyOutDir: true },
   });
   await build({
