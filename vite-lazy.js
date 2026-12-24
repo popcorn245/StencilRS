@@ -6,6 +6,8 @@ import { posix } from 'node:path';
 /** The placeholder `boot(...)` is called with in the entry; replaced by the manifest when the bundle is written. */
 export const MANIFEST_PLACEHOLDER = '__STENCILRS_LAZY_MANIFEST__';
 const PLACEHOLDER_RE = new RegExp(`(["'\`])${MANIFEST_PLACEHOLDER}\\1`);
+// An html entry with two module scripts has the loader in each, in one chunk: every call gets the manifest.
+const EVERY_PLACEHOLDER_RE = new RegExp(PLACEHOLDER_RE, 'g');
 
 /** The default `lazy.group` threshold: bytes of source (before minification) under which a chunk shared by a few tags is merged into the closest chunk. */
 export const DEFAULT_GROUP_SIZE = 16000;
@@ -162,7 +164,7 @@ export function writeLazy(ctx, bundle, { files, scanned, options, componentManif
       if (full.tags[tag] && known.length) warm[tag] = known;
     }
     if (plan?.collapse) {
-      chunk.code = chunk.code.replace(PLACEHOLDER_RE, () => JSON.stringify({ x: rel(fileOf.get('all')) }));
+      chunk.code = chunk.code.replace(EVERY_PLACEHOLDER_RE, () => JSON.stringify({ x: rel(fileOf.get('all')) }));
       continue;
     }
     // The page's own tag does not pull in what it hides (the loader fetches that when idle).
@@ -170,7 +172,7 @@ export function writeLazy(ctx, bundle, { files, scanned, options, componentManif
     for (const [tag, list] of Object.entries(plan?.hidden ?? {})) if (loads[tag]) loads[tag] = loads[tag].filter((t) => !list.includes(t));
     const core = plan?.groups.find((g) => g.kind === 'core')?.tags.filter((t) => full.tags[t]) ?? [];
     const manifest = { ...(core.length ? { k: core } : {}), ...(plan && Object.keys(plan.hidden).length ? { h: plan.hidden } : {}), t: Object.fromEntries(Object.entries(full.tags).map(([t, f]) => [t, rel(f)])), ...(scanRest ? { p: 1 } : {}), ...(Object.keys(loads).length ? { u: loads } : {}), ...(Object.keys(warm).length ? { w: warm } : {}), ...(options.preload && chunks.length ? { c: chunks, i: needs } : {}) };
-    chunk.code = chunk.code.replace(PLACEHOLDER_RE, () => JSON.stringify(manifest));
+    chunk.code = chunk.code.replace(EVERY_PLACEHOLDER_RE, () => JSON.stringify(manifest));
   }
   return full;
 }
@@ -204,8 +206,9 @@ export function lazyCodeSplitting(options, outputOptions, meta, getPlan) {
   // known), the shared group, as with `group: true`.
   return {
     groups: [
-      { name: (id) => getPlan()?.groupOf.get(id) ?? getPlan()?.restOf.get(id) ?? null, priority: 1, includeDependenciesRecursively: false },
-      { ...shared, name: () => (getPlan() ? null : 'shared'), includeDependenciesRecursively: false, ...(options.group ? {} : { entriesAwareMergeThreshold: 0 }) },
+      // `debugName`: without it Rolldown warns about a group named by a function.
+      { debugName: 'stencilrs-pages', name: (id) => getPlan()?.groupOf.get(id) ?? getPlan()?.restOf.get(id) ?? null, priority: 1, includeDependenciesRecursively: false },
+      { ...shared, debugName: 'stencilrs-shared', name: () => (getPlan() ? null : 'shared'), includeDependenciesRecursively: false, ...(options.group ? {} : { entriesAwareMergeThreshold: 0 }) },
     ],
   };
 }

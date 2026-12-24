@@ -12,7 +12,10 @@ const urlOf = (file) => new URL(file, import.meta.url).href;
 const idle = (fn) => (globalThis.requestIdleCallback ? requestIdleCallback(fn, { timeout: 2000 }) : setTimeout(fn, 100));
 
 // One chunk: its components are defined by tag, the order of the loader's first wave, and nothing else is patched.
-const bundle = (file) => {
+// Once: a page with two module scripts boots twice, and a second holding of `define` would swallow the first one's.
+let loading;
+const bundle = (file) => (loading ??= load(file));
+const load = (file) => {
   const registry = customElements;
   const define = registry.define;
   const held = [];

@@ -36,6 +36,9 @@ A complete app is in `examples/pages` (a product page, a stock badge, a delivery
 
 ## Setup
 
+The browser build (`vite build`) of an app with `@Page` components is page-aware [by default](vite-plugin.md#the-default): chunks per page, preloaded by each shell, and no JavaScript for static parts. `lazy: false`
+gives one bundle. With it on, a property read before its tag has loaded is `undefined`, and `setTagTransformer` is not supported. Build the browser before the server: the prerender reads its `components.json`.
+
 ```js
 // vite.config.js (a server build: `vite build --ssr`)
 stencilrs({ runtime: 'stencilrs', stringRenderer: true, pages: true })
@@ -191,7 +194,8 @@ The set logic is `page-graph.js` (pure functions).
 
 ## Static parts
 
-With a browser build of `lazy: 'auto'`, a `@Page` route ships no JavaScript for its static parts. Nothing to set up; without `@Page` or without `auto`, output is as before.
+With a browser build of `lazy: 'auto'`, a `@Page` route ships no JavaScript for its static parts. Nothing to set up: an app with `@Page` components gets `auto` [by default](vite-plugin.md#the-default). `lazy: false` in the
+browser build turns both off.
 
 A component is **static** when nothing in it can do anything on the client. It is **interactive** with any of: a decorator other than `@Component`, `@Prop` or `@Page`; a lifecycle
 method (`componentWillLoad`, `componentDidLoad`, `connectedCallback`, ...) or a constructor; a base class; `formAssociated`; a `ref`, an `on*` handler, a spread, a function, a method or a `new`

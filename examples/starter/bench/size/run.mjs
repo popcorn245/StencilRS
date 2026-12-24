@@ -13,7 +13,8 @@ import { build } from 'vite';
 const here = import.meta.dirname;
 const need = async (name) => (await import(name)).default;
 
-const stencilrsPlugin = async (options) => (await need('@popcorn245/stencilrs/vite'))(options);
+// `lazy: false`: the sizes compared are of one bundle each (the plugin's default for an app like this one is page-aware chunks).
+const stencilrsPlugin = async (options) => (await need('@popcorn245/stencilrs/vite'))({ lazy: false, ...options });
 
 const variants = {
   stencil: { dir: 'stencil', plugins: async () => [await stencilrsPlugin({ runtime: 'stencil' })] },

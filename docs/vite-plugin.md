@@ -105,7 +105,7 @@ runtime throws `Cannot read properties of undefined (reading 'length')` (and onc
 
 ## Loading components per tag (`lazy`)
 
-A client-rendered app normally ships one bundle that defines every component. With `lazy` a production build writes one module per tag and a loader of about
+A library, or an app with no page information, ships one bundle that defines every component ([the default](#the-default) for an app with pages is page-aware chunks). With `lazy` a production build writes one module per tag and a loader of about
 1 KB gzipped, and a page downloads, parses and defines only the tags it uses. It works with the default runtime (Stencil's `@stencil/core`) and with
 `runtime: 'stencilrs'`. Measured on Ionic (95 tags; `examples/ionic`): on the stencilrs runtime (`npm run build:stencilrs-rt-lazy`) see "Measured" in
 [runtime.md](https://github.com/popcorn245/StencilRS/blob/main/docs/runtime.md); on the default runtime (`npm run build:stencilrs-lazy`) a page with one tag
@@ -120,6 +120,36 @@ stencilrs({ runtime: 'stencilrs', lazy: { manifest: 'components.json', dir: 'com
 It is its own option, not `hydrateClient.split`: that one emits the same per-tag modules for pages a Stencil hydrate app rendered, and leaves loading them to
 you (`islands-client.js`, or your own script). `lazy` also loads them (`lazy` with `componentExport: 'ssr'` or with `hydrateClient` is an error).
 `vite build --ssr` is unchanged (every component is imported, as before), and so is the dev server without `dev: true`.
+
+### The default
+
+With `lazy` left unset, a production browser build of an **app with pages** is built as `lazy: { plan: 'auto', usage: true }` ([Page-aware chunks](#page-aware-chunks-lazy-auto)), and
+logs one line saying so. `lazy: false` opts out: one bundle, as before.
+
+```ts
+stencilrs({ lazy: false });
+```
+
+An app has pages when the entry's imports reach a `@Page` component, or when the markup of an html input writes the tag of a component they reach. The component has to get a
+module of its own: one that a module which is not a component imports a binding from, or re-exports (`export { XApp } from './x-app'`), stays in that module and does not count.
+
+The default stays off:
+
+- in a library build (`build.lib`), whose output is byte for byte what it was;
+- with `componentExport: 'ssr'`, `vite build --ssr`, a server environment, or `hydrateClient`;
+- in the dev server, Vitest, `mode: 'spec-page'` and `dev: true`;
+- under Rollup (no Rolldown), with your own `output.codeSplitting`, `advancedChunks`, `manualChunks`, `preserveModules` or `inlineDynamicImports`, or an output format other than ES modules;
+- with no page information: an app whose markup is only `<div id="app">` and whose scripts create the elements. `lazy: true` or `'auto'` still turns it on there.
+
+What changes for an app it turns on for:
+
+- A component's module loads when its tag is needed. A property **read** before that is `undefined` (a property **set** is kept): wait with `customElements.whenDefined(tag)`
+  or `el.componentOnReady()` ([above](#loading-components-per-tag-lazy), "Properties before the tag loads").
+- `setTagTransformer` is not supported: the loader knows the tags as written.
+- The output has a module per tag or per page's chunk, `components.json` (with `pages` and `created`), and `modulepreload` links in the html. A server or script that
+  serves or precaches a fixed list of files has to include them.
+- An event handler that creates a component on first use meets an `await` for its module; see "Warm tags" above (`lazy.warm`).
+- A `@Page` route ships no JavaScript for its static parts ([pages.md](pages.md#static-parts)).
 
 **On the default runtime.** Each tag's module is the component's usual compiled code, which calls Stencil's `defineCustomElement` when it is evaluated; the runtime,
 Ionic-style global scripts and `setMode` / `setAssetPath` calls are shared with the entry. Lazy builds (and `lazy.dev`) patch two lines of Stencil's
@@ -187,7 +217,8 @@ an element connects, when something waits on `whenDefined` or when `componentOnR
 ### Page-aware chunks (`lazy: 'auto'`)
 
 `lazy: 'auto'` (or `lazy: { plan: 'auto', ... }`) plans the chunks from the [page graph](https://github.com/popcorn245/StencilRS/blob/main/docs/pages.md#page-graph): the `@Page` components, and/or `lazy.usage`
-and the html entries. Opt-in: with no page known it is `lazy: { group: true }`. Rolldown (Vite 8) only, and not with your own `output.codeSplitting` / `manualChunks`.
+and the html entries. The default for an app with pages ([above](#the-default)). The html entries are read when there is a `@Page` component or `lazy.usage` (`true` is enough, and is
+what the default sets); with no page known it is `lazy: { group: true }`. Rolldown (Vite 8) only, and not with your own `output.codeSplitting` / `manualChunks`.
 
 | chunk | what is in it | loaded |
 |---|---|---|

@@ -400,7 +400,7 @@ const SPEC_PAGE_OPTIONS = {
  *   single-file transpileSync (and so @stencil/unplugin) produces.
  */
 export function stencilrs(options = {}) {
-  const { signals = false, fallback = true, watchIgnore = DEFAULT_WATCH_IGNORE, deferWatch = true, verbose = false, dts = false, resolveImports = true, componentExport = 'customelement', buildFlags = {}, foldRuntimeFlags: foldOption, hydrateClient: hydrateClientOption = false, lazy: lazyOption = false, css: cssOptions = {}, styleModes: styleModesOption, typecheck = false, runtime = 'stencil', runtimeFeatures: runtimeFeaturesOption, stringRenderer = false, intlCache: intlCacheOpt, lazyHydration = false, pages: pagesOption = false, ...stencilOptions } = options;
+  const { signals = false, fallback = true, watchIgnore = DEFAULT_WATCH_IGNORE, deferWatch = true, verbose = false, dts = false, resolveImports = true, componentExport = 'customelement', buildFlags = {}, foldRuntimeFlags: foldOption, hydrateClient: hydrateClientOption = false, lazy: lazyOption, css: cssOptions = {}, styleModes: styleModesOption, typecheck = false, runtime = 'stencil', runtimeFeatures: runtimeFeaturesOption, stringRenderer = false, intlCache: intlCacheOpt, lazyHydration = false, pages: pagesOption = false, ...stencilOptions } = options;
   const intlCache = intlCacheOption(intlCacheOpt);
   if (componentExport !== 'customelement' && componentExport !== 'ssr') {
     throw new Error(`[stencilrs] componentExport must be 'customelement' or 'ssr', got ${JSON.stringify(componentExport)}`);
@@ -472,15 +472,18 @@ export function stencilrs(options = {}) {
   const hydrateClient = hydrateClientOptions(hydrateClientOption);
   if (hydrateClient && ssr) throw new Error(`[stencilrs] hydrateClient is the browser build: it cannot be combined with componentExport: 'ssr'`);
   // `lazy` (vite-lazy.js, lazy-client.js): a client build (of either runtime) that loads each tag's module when the tag appears.
-  const lazy = parseLazyOption(lazyOption);
+  // Left undefined, it is decided per build (`stencilrs:lazy`'s `configResolved`, vite-lazy-default.js): `'auto'` for an app build with pages.
+  let lazy = parseLazyOption(lazyOption);
+  const lazyByDefault = lazyOption === undefined && !ssr && !hydrateClient && stencilOptions.mode !== 'spec-page';
+  let serverEnvironment = false; // the default is the browser's: a server environment of `vite build --app` takes no part
   let lazyMod = null;
   if (lazy && ssr) throw new Error(`[stencilrs] lazy needs the browser build (not componentExport: 'ssr')`);
   if (lazy && hydrateClient) throw new Error(`[stencilrs] lazy and hydrateClient are two ways to split the client: use one (hydrateClient.split is the one for server-rendered html)`);
-  const lazyActive = () => !!lazy && isBuild && !isDev && !specPage && !viteSsrBuild;
+  const lazyActive = () => !!lazy && isBuild && !isDev && !specPage && !viteSsrBuild && !(lazyByDefault && serverEnvironment);
   // `hydrateClient.split` / `lazy`: the component files of this build (file -> tag), each emitted as an entry chunk of its own.
   const splitFiles = new Map();
-  const perTag = hydrateClient?.split ? hydrateClient : lazy;
   const emitSplit = (ctx, file, tag) => {
+    const perTag = hydrateClient?.split ? hydrateClient : lazy;
     if (!perTag || (perTag === lazy && !lazyActive()) || isDev || specPage || splitFiles.get(file) === tag) return;
     splitFiles.set(file, tag);
     ctx.emitFile({ type: 'chunk', id: file, fileName: `${perTag.dir ? perTag.dir + '/' : ''}${tag}.js`, preserveSignature: 'strict' });
@@ -489,7 +492,6 @@ export function stencilrs(options = {}) {
   const scannedTags = new Map();
   // The page graph (page-graph.js): the source of each TypeScript module, kept (a watch rebuild may not transform it again), read only if the build has @Page or `lazy.usage`.
   const graphSources = new Map();
-  const graphCapable = !!(pages || lazy);
   let lazyManifest = null;
   // `lazy: 'auto'` (vite-lazy-plan.js): the page graph and the chunk plan made from it at `buildEnd`, before chunking.
   let lazyGraph = null;
@@ -1098,6 +1100,7 @@ export function stencilrs(options = {}) {
         featuresMod = await import('./runtime-features.js');
         featureScan = new featuresMod.FeatureScan();
       }
+      serverEnvironment = this.environment?.config.consumer === 'server';
       if (lazyActive() && !lazyMod) lazyMod = await import('./vite-lazy.js');
       splitFiles.clear(); // `emitFile` is per build: a watch rebuild emits every component's entry again
       scannedTags.clear();
@@ -1244,7 +1247,7 @@ export function stencilrs(options = {}) {
       }
       if (!/\.tsx?$/.test(file) || file.endsWith('.d.ts')) return null;
       if (file.includes('/node_modules/')) return null;
-      if (graphCapable) graphSources.set(file, code);
+      if (pages || lazy) graphSources.set(file, code);
       const runTransform = () => {
         // @stencil/unplugin's `transformInclude`.
         if (userFilter && !userFilter(file)) return null;
@@ -1609,7 +1612,8 @@ export function stencilrs(options = {}) {
         const { buildPageGraph } = await import('./page-graph-build.js');
         pageGraph = buildPageGraph(this, { sources: graphSources, files: splitFiles, usage: lazy.usage, root, html: true });
       }
-      if (lazyActive() && splitFiles.size) lazyManifest = lazyMod.writeLazy(this, bundle, { files: splitFiles, scanned: scannedTags, options: lazy, componentManifest, scanRest: runtime === 'stencil', pageGraph, plan: chunkPlan?.applied ? chunkPlan : null });
+      // With no file split (all left to Stencil's compiler), the default still has to write the loader's manifest into the entry.
+      if (lazyActive() && (splitFiles.size || lazyByDefault)) lazyManifest = lazyMod.writeLazy(this, bundle, { files: splitFiles, scanned: scannedTags, options: lazy, componentManifest, scanRest: runtime === 'stencil', pageGraph, plan: chunkPlan?.applied ? chunkPlan : null });
       if (chunkPlan?.applied && verbose) logger?.info((await import('./vite-lazy-plan.js')).planLines(chunkPlan).join('\n'));
       if (hydrateClient?.split && hydrateClient.manifest && splitFiles.size) this.emitFile({ type: 'asset', fileName: hydrateClient.manifest, source: componentManifest(bundle, splitFiles) });
       // Before the bundle is written: a type error leaves no output. `dts` with a write waits for `writeBundle`.
@@ -1738,31 +1742,44 @@ export function stencilrs(options = {}) {
   // `lazy`: the loader goes into each entry module (after its own imports, so Ionic-style global init modules run first), and an html entry
   // preloads the tags its markup uses. The component imports of the entry are cut where the bundle is written (`writeLazy`).
   // The default runtime tells the loader what it renders (client-patches.js). `pre`: before the main plugin patches and folds the runtime.
-  const lazyRuntimePlugin = lazy && runtime === 'stencil'
+  let lazyDefaultMod = null;
+  const lazyRuntimePlugin = (lazy || lazyByDefault) && runtime === 'stencil'
     ? {
         name: 'stencilrs:lazy-runtime',
         enforce: 'pre',
         transform: {
           filter: { id: STENCIL_DIST_RE },
           handler(code, id, options) {
-            if (options?.ssr || !(lazyActive() || (lazy.dev && isServe && !specPage))) return null;
+            if (options?.ssr || !(lazyActive() || (lazy?.dev && isServe && !specPage))) return null;
             const out = applyLazyRuntimePatch(code, id);
             return out === code ? null : { code: out, map: null };
           },
         },
       }
     : null;
-  const lazyPlugin = lazy
+  const lazyPlugin = lazy || lazyByDefault
     ? {
         name: 'stencilrs:lazy',
         enforce: 'pre', // before the main plugin, which resolves the imports the html entry's script makes
         // A group of the plan takes the modules it names and not what they import, which Rolldown allows only with this.
         options(o) {
-          return lazy.plan && this.meta.rolldownVersion ? { ...o, preserveEntrySignatures: 'allow-extension' } : null;
+          return lazy?.plan && this.meta.rolldownVersion ? { ...o, preserveEntrySignatures: 'allow-extension' } : null;
         },
         // `lazy: 'auto'` and `lazy.group`: Rolldown asks for the output options before `buildStart`, so the chunking is loaded here (#418).
-        async configResolved() {
-          if (lazy.plan || lazy.group) lazyMod ??= await import('./vite-lazy.js');
+        async configResolved(config) {
+          if (lazyByDefault) {
+            lazy = false;
+            // `dev: true` (the plugin's option) is a development build. Rollup has no `codeSplitting`.
+            if (!stencilOptions.dev && this.meta?.rolldownVersion) {
+              const { appBuild, hasPageInfo } = lazyDefaultMod ??= await import('./vite-lazy-default.js');
+              if (appBuild(config) && (await hasPageInfo(config))) {
+                // `usage: true`: the html entries are pages too. Without it an app with no `@Page` has no page graph, and 'auto' is plain per-tag loading.
+                lazy = parseLazyOption({ plan: 'auto', usage: true });
+                config.logger.info("[stencilrs] page-aware build (lazy: 'auto', the default for an app with pages); lazy: false builds a single bundle");
+              }
+            }
+          }
+          if (lazy?.plan || lazy?.group) lazyMod ??= await import('./vite-lazy.js');
         },
         // Group the small chunks the tags share (`lazy.group`), unless the project chunks the output itself.
         outputOptions(o) {
@@ -1780,7 +1797,7 @@ export function stencilrs(options = {}) {
         transform: {
           filter: { id: { include: /\.[cm]?[jt]sx?(?:\?|$)/, exclude: [/\/node_modules\//, /^\0/] } },
           handler(code, id, options) {
-            if (lazy.dev && isServe && !bundledDev && !specPage && !options?.ssr) return lazyInDev(this, code, id);
+            if (lazy?.dev && isServe && !bundledDev && !specPage && !options?.ssr) return lazyInDev(this, code, id);
             if (!lazyActive() || id.startsWith('\0') || id.includes('/node_modules/') || !SCRIPT_RE.test(id.split('?')[0]) || code.includes(MANIFEST_PLACEHOLDER)) return null;
             const file = id.split('?')[0].replaceAll('\\', '/');
             if (splitFiles.has(file) || fileToTag.has(file) || OWN_RUNTIME_FILES.has(file)) return null;
@@ -1852,7 +1869,8 @@ export function stencilrs(options = {}) {
     },
   };
   const plugins = intlCache ? [plugin, intlPlugin] : [plugin];
-  return [lazyRuntimePlugin, lazyPlugin, ...plugins, bundledDevPlugin].filter(Boolean);
+    // With `lazy` undefined these two go last: `enforce: 'pre'` orders them as before, and `stencilrs()[0]` stays the compiler.
+  return (lazy ? [lazyRuntimePlugin, lazyPlugin, ...plugins, bundledDevPlugin] : [...plugins, bundledDevPlugin, lazyRuntimePlugin, lazyPlugin]).filter(Boolean);
 }
 
 /** @stencil/unplugin's `stencilSpecPage`, compiled by stencilrs: for `newSpecPage` in Vitest. */
