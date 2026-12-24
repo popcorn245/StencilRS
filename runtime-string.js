@@ -27,6 +27,7 @@
 //
 // The data this file needs about the DOM (event names, which attributes are properties) is generated from
 // happy-dom: `node scripts/gen-string-dom.mjs`.
+import { stripStatic } from './static-marks.js';
 import { hydrateChunkTag } from './hydrate-chunk.js';
 import { nonceAttr } from './nonce.js';
 import { resolveCompactIds } from './compact-ids.js';
@@ -2257,7 +2258,7 @@ export async function createStringRenderer(load, { resumable = true, url = 'http
       const f = build(tmpl, [], null, 0);
       const w = [];
       emitFrame(f, w);
-      const out = number(w, page, resume, ld, cid, nonce, preload, o && o.holes ? { pieces: true } : null);
+      const out = number(w, page, resume, ld, cid, nonce, preload, o && o.holes ? { pieces: true, directives: o.directives } : null);
       if (typeof out === 'string' && ld && resume && MAYBE_DEFINED) warnDefined(out);
       if (FELL !== null) throw new Fallback(FELL);
       // What a component's `disconnectedCallback` does when the page is thrown away.
@@ -2299,6 +2300,7 @@ export async function createStringRenderer(load, { resumable = true, url = 'http
     if (C === undefined) throw new Error(`stencilrs: render.page: no component <${tag}>`);
     const { html: r, ctx } = run(`<${tag}></${tag}>`, opts.resumable ?? resumable, lazyMode(opts.lazyDefine === undefined ? lazyDefine : opts.lazyDefine), opts.compactIds ?? true, nonceAttr(opts.nonce), hydrateChunkTag(opts.hydrateChunk === undefined ? hydrateChunk : opts.hydrateChunk), {
       holes: true,
+      directives: opts.directives,
       init: (t, inst) => {
         if (t !== tag) return false;
         for (const k in props) inst[k] = props[k];
@@ -2381,7 +2383,7 @@ export async function createStringRenderer(load, { resumable = true, url = 'http
       const piece = buildValue(value, null);
       const w = [];
       emitValue(piece, w);
-      const r = number(w, page, resume, null, 'lists', '', '', { idBase, pieces: true });
+      const r = number(w, page, resume, null, 'lists', '', '', { idBase, pieces: true, directives: opts.directives });
       if (FELL !== null) throw new Fallback(FELL);
       for (const host of page.hosts) if (host.__disconnected !== undefined) hook(host, '__disconnected', 'disconnectedCallback');
       if (FELL !== null) throw new Fallback(FELL);
@@ -3459,6 +3461,8 @@ const number = (w, page, resume, ld, cid, nonce = '', preload = '', o = null) =>
   const startCount = [];
   const elAt = [];
   const OUT = [page.root.styles.join('')];
+  const dir = (o !== null && o.directives) || null;
+  let statics = false;
   let next = 0;
   let stateless = 0;
   let lastTag = null;
@@ -3482,6 +3486,15 @@ const number = (w, page, resume, ld, cid, nonce = '', preload = '', o = null) =>
       switch (kind) {
         case M_HOST: {
           const host = page.hosts[val];
+          const tag = host.constructor.__meta.tag;
+          // A static element (`directives.noJs`, docs/pages.md "Static parts"): no number, no state; `stripStatic` takes its marks out.
+          if (dir !== null && dir.noJs.has(tag)) {
+            ids[val] = 'x';
+            statics = true;
+            OUT.push(' s-static');
+            break;
+          }
+          const later = dir !== null ? dir.later.get(tag) : undefined;
           const id = explicit ? o.idBase + next++ : ++next;
           ids[val] = id;
           let now = false;
@@ -3509,13 +3522,12 @@ const number = (w, page, resume, ld, cid, nonce = '', preload = '', o = null) =>
               stateless++;
             } else if (entry) state[id] = entry;
           }
-          const tag = host.constructor.__meta.tag;
           if (tag !== lastTag) {
             seen.add(tag);
             lastTag = tag;
           }
           if (now) eager.add(tag);
-          OUT.push(` s-rs${bare ? '' : `="${id}"`}${now ? ' s-rh' : ''}`);
+          OUT.push(` s-rs${bare ? '' : `="${id}"`}${now ? ' s-rh' : ''}${later === undefined ? '' : ` s-load="${later}"`}`);
           break;
         }
         case M_LISTSTART:
@@ -3555,6 +3567,12 @@ const number = (w, page, resume, ld, cid, nonce = '', preload = '', o = null) =>
   walk(w);
   // What a list that is not kept as the server left it (or not regular) writes in full; kept lists were blanked above (-1).
   for (let e = 0; e < elAt.length; e++) if (elAt[e] >= 0) OUT[elAt[e]] = elvText(page.elv[e]);
+  if (statics) {
+    // (The first piece is the head's styles, apart from the markup.)
+    const head = OUT.shift();
+    stripStatic(OUT);
+    OUT.unshift(head);
+  }
   // A page with hosts is hydrated by the client's hydration chunk: fetched alongside the runtime.
   if (next && preload) OUT[0] = preload + OUT[0];
   if (o !== null && o.pieces) {

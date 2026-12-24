@@ -48,7 +48,7 @@ export function runtimeFeatureDefines(features) {
 
 const FEAT_RE = /__RS_FEAT_([A-Z]+)__/g;
 /** Internal fine-grained runtime capabilities scanned from the build's modules (not public `runtimeFeatures` keys). */
-export const RUNTIME_OPTS = ['scoped', 'attr', 'event', 'cls', 'style', 'ref', 'text', 'svg', 'host', 'mode', 'reflect', 'listen', 'watch', 'hooks', 'extend'];
+export const RUNTIME_OPTS = ['scoped', 'attr', 'event', 'cls', 'style', 'ref', 'text', 'svg', 'host', 'mode', 'reflect', 'listen', 'watch', 'hooks', 'extend', 'page'];
 const OPT_RE = /__RS_OPT_([A-Z]+)__/g;
 /** `lazyHydration` (Vite plugin option) as the runtime's constant: not a feature (nothing is left out), a choice of how the hydration code is loaded. Off unless set. */
 const LAZY_HYDRATION_RE = /__RS_LAZY_HYDRATION__/g;
@@ -120,8 +120,9 @@ const PART_KEYS = { 1: 'attr', 2: 'event', 3: 'cls', 4: 'style', 5: 'ref', 8: 't
 const HOOKS_RE = /\b(?:connectedCallback|disconnectedCallback|component(?:Will|Did)(?:Load|Render|Update)|createEvent)\b/;
 
 /** Fine-grained runtime capabilities used by a compiled component/TSX module. */
-const compiledOpts = ({ components = [], code = '', baseClasses = [] }) => {
+const compiledOpts = ({ components = [], code = '', source = '', baseClasses = [] }) => {
   const o = allOptsFalse();
+  if (source.includes('@popcorn245/stencilrs/page')) o.page = true;
   const names = importedNames(code);
   const setAllParts = () => { o.attr = o.event = o.cls = o.style = o.ref = o.text = true; };
   for (let at = code.indexOf('template('); at >= 0; at = code.indexOf('template(', at + 1)) {

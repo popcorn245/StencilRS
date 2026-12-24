@@ -98,16 +98,17 @@ after(() => made.forEach((d) => rmSync(d, { recursive: true, force: true })));
 const component = (tag, render, extra = '') => `import { Component, h } from '@stencil/core';
 ${extra.startsWith('@Page') ? `import { Page } from '@popcorn245/stencilrs/page';\n` : ''}${extra}
 @Component({ tag: '${tag}' }) export class ${tag.replaceAll('-', '_')} { ${render} }`;
-const page = (tag, route, markup) => component(tag, `render() { return <main>${markup}</main>; }`, `@Page({ route: '${route}' })`);
+// (`componentWillLoad`: interactive, so that these tests are about the chunks; static parts are pages-static.test.js.)
+const page = (tag, route, markup) => component(tag, `componentWillLoad() {} render() { return <main>${markup}</main>; }`, `@Page({ route: '${route}' })`);
 const APP = {
   'main.ts': ['x-home', 'x-about', 'x-nav', 'x-a', 'x-b', 'x-pop', 'x-big'].map((t) => `import './src/${t}';`).join('\n'),
   'entry-server.ts': `import './src/x-home';\nimport './src/x-about';`,
   'src/x-home.tsx': page('x-home', '/', '<x-nav></x-nav><x-a></x-a>'),
   'src/x-about.tsx': page('x-about', '/about', '<x-nav></x-nav><x-b></x-b>'),
-  'src/x-nav.tsx': component('x-nav', `render() { return <nav>nav</nav>; }`),
+  'src/x-nav.tsx': component('x-nav', `componentWillLoad() {} render() { return <nav>nav</nav>; }`),
   'src/x-a.tsx': component('x-a', `componentDidLoad() { document.createElement('x-pop'); } render() { return <p>a</p>; }`),
-  'src/x-b.tsx': component('x-b', `render() { return <p>b</p>; }`),
-  'src/x-pop.tsx': component('x-pop', `render() { return <p>pop</p>; }`),
+  'src/x-b.tsx': component('x-b', `componentWillLoad() {} render() { return <p>b</p>; }`),
+  'src/x-pop.tsx': component('x-pop', `componentWillLoad() {} render() { return <p>pop</p>; }`),
   'src/x-big.tsx': component('x-big', `render() { return <p>{'${'big '.repeat(4000)}'}</p>; }`),
 };
 

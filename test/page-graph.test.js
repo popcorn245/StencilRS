@@ -38,7 +38,7 @@ test('analyzeModule: literal createElement, whenDefined and controllers are crea
 test('analyzeModule: interactive is a reactive decorator or a handler in the markup', () => {
   const cmp = (members, jsx = '<p/>') => facts(`@Component({ tag: 'x-a' }) class A { ${members} render() { return ${jsx}; } }`);
   assert.equal(cmp('@Prop() v;').interactive, false);
-  assert.equal(cmp('@Element() el; componentWillLoad() {}').interactive, false);
+  assert.equal(cmp('@Element() el; componentWillLoad() {}').interactive, true);
   for (const d of ['@State() s;', '@Listen("click") c() {}', '@Event() e;', '@Method() async m() {}', '@Watch("v") w() {}']) assert.equal(cmp(d).interactive, true, d);
   assert.equal(cmp('', '<button onClick={() => 1}/>').interactive, true);
   assert.equal(cmp('', '<button {...this.attrs}/>').interactive, true, 'a spread may carry a handler');
@@ -88,6 +88,7 @@ test('componentGraph and pageRecord: possible, unconditional, rendered, hidden, 
     created: ['ion-alert', 'x-row'],
     static: ['x-list', 'x-page', 'x-row'],
     interactive: ['x-modal-ish'],
+    noJs: ['x-list', 'x-page'],
   });
   const seen = pageRecord(g, { tag: 'x-page', rendered: ['x-page', 'x-modal-ish', 'not-a-component'] });
   assert.deepEqual([seen.rendered, seen.hidden], [['x-modal-ish', 'x-page'], ['x-list', 'x-row']]);

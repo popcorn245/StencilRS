@@ -14,7 +14,7 @@ import { constants, createBrotliCompress, createGzip } from 'node:zlib';
 
 import { nonceAttr } from './nonce.js';
 import { buildShell, readTemplate } from './pages-build.js';
-import { SHELL_VERSION, createMatcher, headHtml, holeClose, holeOpen, paramsHash, stateScript } from './pages-shared.js';
+import { SHELL_VERSION, createMatcher, headHtml, holeClose, holeOpen, paramsHash, stateScript, directivesOf } from './pages-shared.js';
 import { createStringRenderer } from './runtime-string.js';
 
 const defaultOnError = (err, { route, hole, phase }) => console.error(`[stencilrs] ${route}${hole !== undefined ? ` <Dynamic> ${hole}` : ''} (${phase}): ${err?.stack ?? err}`);
@@ -119,7 +119,8 @@ export async function createPages(o = {}) {
   });
   const matcher = createMatcher(routes);
   const template = readTemplate(o.template) ?? table.template;
-  const env = { render, template, hydrateChunk: o.hydrateChunk ?? table.hydrateChunk ?? undefined, holeStride, lazyDefine: table.ld === null ? null : table.ld, checkDeterminism: false, warn: (m) => console.warn(`[stencilrs] ${m}`) };
+  const graphs = new Map(table.routes.map((r) => [r.route, r.graph]));
+  const env = { graphs, render, template, hydrateChunk: o.hydrateChunk ?? table.hydrateChunk ?? undefined, holeStride, lazyDefine: table.ld === null ? null : table.ld, checkDeterminism: false, warn: (m) => console.warn(`[stencilrs] ${m}`) };
   const shells = lru(o.shells ?? 1000);
   const building = new Map();
   const holeTables = lru(o.shells ?? 1000);
@@ -192,7 +193,7 @@ export async function createPages(o = {}) {
         }
       }
       const out = hole.body ? hole.body(value) : null;
-      const r = render.part(out, { idBase: hole.info.idBase });
+      const r = render.part(out, { idBase: hole.info.idBase, directives: directivesOf(shell.$route.graph) });
       if (r.hosts > holeStride) throw new Error(`<Dynamic> ${hole.k} has ${r.hosts} components; a part may have ${holeStride} (holeStride)`);
       return { html: r.html, styles: r.styles, state: r.state, types: r.types, seen: r.seen, eager: r.eager };
     };
@@ -203,7 +204,7 @@ export async function createPages(o = {}) {
         onError(err, { route: shell.route, hole: hole.k, phase: 'hole' });
         if (hole.error) {
           try {
-            const r = render.part(hole.error(err), { idBase: hole.info.idBase });
+            const r = render.part(hole.error(err), { idBase: hole.info.idBase, directives: directivesOf(shell.$route.graph) });
             return { html: r.html, styles: r.styles, state: r.state, types: r.types, seen: r.seen, eager: r.eager };
           } catch (err2) {
             onError(err2, { route: shell.route, hole: hole.k, phase: 'error' });

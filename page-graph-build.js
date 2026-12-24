@@ -1,9 +1,13 @@
 // The build side of the page graph (page-graph.js): reads what the bundle's modules say (the sources `transform` saw, else the module's code), the usage file
 // and the html entries. `ctx` is the plugin context of `generateBundle` / `writeBundle`.
 import { readFileSync } from 'node:fs';
-import { relative, resolve } from 'node:path';
+import { dirname, relative, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import { analyzeModule, checkUsage, componentGraph, htmlTags, pageRecords } from './page-graph.js';
+
+// This package's own modules (the runtime, `page.js`), when it is linked from a checkout: not an app's helpers, and nothing to read about a component.
+const OWN_DIR = dirname(fileURLToPath(import.meta.url)).replaceAll('\\', '/');
 
 /**
  * `{ graph, pages, records }`, or null when the build has no @Page component and no `usage` (its output is then left as it was).
@@ -33,10 +37,11 @@ export function buildPageGraph(ctx, { sources, files = new Map(), usage, root = 
     const facts = factsOf(file);
     if (!facts?.tag) continue;
     all.set(file, facts.tag);
-    if (facts.route !== null) pages.push({ route: facts.route, tag: facts.tag });
+    if (facts.clientError) ctx.error(`[stencilrs] ${file}: ${facts.clientError}`);
+    if (facts.route !== null) pages.push({ route: facts.route, tag: facts.tag, ...(facts.client ? { client: facts.client } : {}) });
   }
   if (!usage && !pages.length) return null;
-  const importsOf = (id) => (ctx.getModuleInfo(id)?.importedIds ?? []).filter((next) => !next.includes('/node_modules/') && !next.startsWith('\0'));
+  const importsOf = (id) => (ctx.getModuleInfo(id)?.importedIds ?? []).filter((next) => !next.includes('/node_modules/') && !next.startsWith('\0') && dirname(next).replaceAll('\\', '/') !== OWN_DIR);
   const graph = componentGraph({ files: all, factsOf, importsOf });
 
   const listed = {};

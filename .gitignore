@@ -7,3 +7,4 @@ dist/
 /test-results
 # test/page-graph.test.js builds its fixtures inside the package (removed after the run)
 test/.page-graph-*
+test/.pages-static-*

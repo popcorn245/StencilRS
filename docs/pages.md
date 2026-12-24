@@ -64,6 +64,7 @@ const r = await pages.stream(requestContext({ url, headers }));  // the core all
 | `fallback` | `'404'` (default: `next()`), or `'blocking'`: the shell of an unlisted path is built on its first request and kept in memory. |
 | `streaming` | `'in-order'` (default) or `'out-of-order'` for every hole (`<Dynamic defer>` chooses per hole). |
 | `resumeData` | `false` keeps `data` and `params` out of the resumable state: a smaller page, for a page whose own markup has no handler. |
+| `client` | `{ 'x-tag': 'load' \| 'idle' \| 'visible' \| 'static' }`, string literals: when the client takes over a tag on this page ([Static parts](#static-parts)). |
 
 Static methods of the class: `load({ params })` (build time; `notFound()` skips a path; a throw fails the build naming the route and params, or is skipped with `onError: 'skip'`),
 `head({ data, params })` (title, `meta`, `link`), `guard(rq, { params })` (per request, before the first byte: `redirect('/login')`, or `{ status, body }`), and `dynamicHead(rq, { data })` for a
@@ -141,7 +142,8 @@ for a build with no `@Page` component and no `lazy.usage`: its output is the sam
   "hidden": ["stock-badge"],
   "created": [],
   "static": ["product-page", "review-card"],
-  "interactive": ["add-to-cart", "stock-badge"]
+  "interactive": ["add-to-cart", "stock-badge"],
+  "noJs": ["product-page", "review-card"]
 }
 ```
 
@@ -153,7 +155,8 @@ for a build with no `@Page` component and no `lazy.usage`: its output is the sam
 | `rendered` | the tags in the route's prerendered html (all its paths), plus its `lazy.usage` entry. Where there is no html (`components.json`, a route with no shell) it is the usage entry plus `unconditional`, or `unconditional`. |
 | `hidden` | `possible` less `rendered`. |
 | `created` | tags created on demand by the modules of the `possible` components, with what those use and create: `document.createElement('x-a')`, `customElements.whenDefined('x-a')` with a literal name, and `alertController.create()` and the other Ionic controllers. It can overlap `possible`. |
-| `static`, `interactive` | `possible` split: interactive has `@State`, `@Listen`, `@Event`, `@Method`, `@Watch`, or an `on*` handler or a spread on an element in its modules, or was compiled elsewhere (nothing is known of it). |
+| `static`, `interactive` | `possible` split ([Static parts](#static-parts) has the rule). |
+| `noJs`, `client` | `@Page` routes: what the client leaves as the server wrote it, and the page's `client` option. In `routes.json` only when the browser build is `lazy: 'auto'`. |
 
 Where it is written:
 
@@ -165,10 +168,35 @@ Where it is written:
 elements in the markup of each html entry are a route of their own (`/index.html`).
 
 **What is approximate.** `unconditional` reads the JSX of each component's `render()`: tags written as markup, in every `return`. Anything inside a condition, `&&`, a loop, `<Dynamic>`, `<slot>` fallback or a
-functional component is left out, as is markup held in a variable or built with `h()`, so it under-reports and never guesses upwards. `static` / `interactive` does not look at lifecycle methods, `ref`
-or `addEventListener`. A literal `createElement` in a helper module counts for every component that imports it, and a computed tag name is not seen.
+functional component is left out, as is markup held in a variable or built with `h()`, so it under-reports and never guesses upwards. A literal `createElement` in a helper module counts for every component that imports it, and a computed tag name is not seen.
 
 The set logic is `page-graph.js` (pure functions).
+
+## Static parts
+
+With a browser build of `lazy: 'auto'`, a `@Page` route ships no JavaScript for its static parts. Nothing to set up; without `@Page` or without `auto`, output is as before.
+
+A component is **static** when nothing in it can do anything on the client. It is **interactive** with any of: a decorator other than `@Component`, `@Prop` or `@Page`; a lifecycle
+method (`componentWillLoad`, `componentDidLoad`, `connectedCallback`, ...) or a constructor; a base class; `formAssociated`; a `ref`, an `on*` handler, a spread, a function, a method or a `new`
+object given to an element; a browser global (`window`, `document`, `setTimeout`, ...) in its own code; `addEventListener`; an import of signals, `@stencil/store` or anything from `@stencil/core`
+beyond markup and decorators; or no source to read (compiled elsewhere). Server code (`static` members, the loader, fallback and body of a `<Dynamic>`) does not count.
+
+A tag is left to the server (`noJs`) on a route when it is static **and** nothing interactive on that page renders it, creates it or queries it by name: a static `<x-row>` inside a list with
+`@State` is hydrated, since the list renders rows again. For such a tag:
+
+- the server writes its elements with `s-static` and without hydration marks or resumable state;
+- the loader does not ask for its module, the shell does not preload it, and the chunk plan keeps it out of the page's chunks (`static-<routes>`, loaded only if something asks);
+- if it is defined anyway (one-bundle builds, app code), the runtime leaves the element as written and it counts as ready. An element the client creates renders as usual.
+
+`client` overrides the decision per route: `'load'` hydrates a tag the build would leave; `'idle'` asks for it when the browser is idle; `'visible'` when one of its elements scrolls into view
+(its own chunk, not fetched ahead); `'static'` leaves the server's elements alone even where an interactive component uses the tag (the parent's updates do not reach them).
+
+**What the build cannot see.** Code outside components (an app script) that sets a property on a static element or expects it to update: use `client: { 'x-tag': 'load' }`. An object that
+cannot go through JSON, computed in a helper and passed by a static parent to an interactive child, is lost on the client: the same override on the parent. A helper module's side effects on import
+do not run on a page that does not load the component.
+
+The Express islands engine (`stencilEngine`, [islands.md](islands.md)) renders with Stencil's hydrate app, which cannot compile `@Page` components (`RS_PAGE_RUNTIME`), so these directives do not
+apply to it: there, `<stencil-island client="...">` markers say the same thing.
 
 ## Limits
 

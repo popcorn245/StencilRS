@@ -151,7 +151,7 @@ describe('in Chromium', async () => {
 });
 
 test('the baseline and the page agree on the markup of what they share', async () => {
-  const strip = (h) => h.replace(/<!--[\s\S]*?-->/g, '').replace(/ (r:n|r:e|s-rs|class)="[^"]*"/g, '').replace(/ s-rs/g, '').replace(/<script[\s\S]*?<\/script>/g, '').replace(/<style[\s\S]*?<\/style>/g, '');
+  const strip = (h) => h.replace(/<!--[\s\S]*?-->/g, '').replace(/ (r:n|r:e|s-rs|class)="[^"]*"/g, '').replace(/ s-rs| s-static/g, '').replace(/<script[\s\S]*?<\/script>/g, '').replace(/<style[\s\S]*?<\/style>/g, '');
   const body = (h) => strip(/<main[\s\S]*<\/main>/.exec(h)[0]).replace(/<p>(Estimating delivery|Delivery in \d+ days)<\/p>/, ''); // the deferred hole is swapped in by the browser
   const a = body((await get('/products/1')).text);
   const b = body((await get('/baseline/1')).text);

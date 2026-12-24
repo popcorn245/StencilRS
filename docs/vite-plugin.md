@@ -195,6 +195,8 @@ and the html entries. Opt-in: with no page known it is `lazy: { group: true }`. 
 | `page-<route>`, `shared-<routes>` | what one page, or one set of pages, renders beyond the core | when its tags appear; preloaded by those pages' shells |
 | `hidden-<routes>` | what pages can render but did not (known only from `lazy.usage`) | fetched when idle (`@Page` routes), defined when a tag appears |
 | `demand-<routes>` | what pages only create (`document.createElement`, Ionic controllers) | once the creator is defined and the browser idle |
+| `visible-<routes>` | `@Page({ client: { tag: 'visible' } })` | when an element of the tag scrolls into view |
+| `static-<routes>` | static parts of `@Page` routes ([pages.md](https://github.com/popcorn245/StencilRS/blob/main/docs/pages.md#static-parts)) | not loaded, unless the page turns out to have an element the server did not render |
 | `-reused` | what one page renders and another needs later (an overlay built from form controls) | preloaded by the first, fetched later by the second |
 | `all` | everything, when the core is over 60% of the components' bytes | one chunk and no loader, as a single bundle |
 

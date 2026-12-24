@@ -15,7 +15,7 @@ export const CORE_SHARE = 0.8;
 export const COLLAPSE_AT = 0.6;
 
 /** The kinds of need, the most urgent first. */
-const RANK = { eager: 3, hidden: 2, demand: 1 };
+const RANK = { eager: 4, hidden: 3, demand: 2, visible: 1, static: 0 };
 
 /** `name` and what it reaches over `next`, without the ids in `skip`. */
 export const reach = (name, next, skip) => {
@@ -38,8 +38,16 @@ export function pageSets(records, { seen = new Set(), uses = {} } = {}) {
       // With html to read, the page component's own tags are those the html shows: its `uses` also has the ones behind a condition.
       const eager = seen.has(route) ? closed(r.rendered, r.tag) : closed(r.possible);
       const hidden = seen.has(route) ? new Set(r.hidden.filter((t) => !eager.has(t))) : new Set();
-      const demand = new Set([...closed(r.created)].filter((t) => !eager.has(t) && !hidden.has(t)));
-      return [route, { eager, hidden, demand, tag: r.tag ?? null }];
+      // `noJs` (a @Page route): what the server rendered and the client leaves alone. A tag it does not render there is still loaded when seen, as its own chunk.
+      const noJs = new Set(r.noJs ?? []);
+      // `client: 'idle' | 'visible'`: not part of the first load. A 'visible' one is not fetched ahead either, so it has a chunk of its own kind.
+      const mode = (t) => r.client?.[t];
+      for (const t of eager) if (mode(t) === 'idle') hidden.add(t);
+      const visible = new Set([...eager, ...hidden].filter((t) => mode(t) === 'visible'));
+      for (const t of [...noJs, ...visible, ...hidden]) if (noJs.has(t) || mode(t) === 'idle' || visible.has(t)) eager.delete(t);
+      for (const t of [...noJs, ...visible]) hidden.delete(t);
+      const demand = new Set([...closed(r.created)].filter((t) => !eager.has(t) && !hidden.has(t) && !visible.has(t) && !noJs.has(t)));
+      return [route, { eager, hidden, demand, visible, static: noJs, tag: r.tag ?? null }];
     }),
   );
 }
@@ -77,12 +85,12 @@ export function planChunks({ files, records, seen, uses, importsOf, dynamicOf = 
   for (const [file, tag] of [...files].sort((a, b) => (a[1] < b[1] ? -1 : 1))) {
     const pages = Object.fromEntries(Object.keys(RANK).map((kind) => [kind, routes.filter((r) => sets[r][kind].has(tag))]));
     const own = reach(file, importsOf, skip);
-    const anyway = [...new Set(Object.values(pages).flat())];
+    const anyway = [...new Set([...pages.eager, ...pages.hidden, ...pages.demand, ...pages.visible])];
     if (anyway.length) dynamic.push([[...reach(file, (id) => [...importsOf(id), ...dynamicOf(id)], skip)].filter((id) => !own.has(id)), anyway]);
     for (const id of own) {
       all.add(id);
       let have = need.get(id);
-      if (!have) need.set(id, (have = { eager: new Set(), hidden: new Set(), demand: new Set() }));
+      if (!have) need.set(id, (have = { eager: new Set(), hidden: new Set(), demand: new Set(), visible: new Set(), static: new Set() }));
       for (const kind in RANK) pages[kind].forEach((r) => have[kind].add(r));
     }
   }
@@ -123,10 +131,10 @@ export function planChunks({ files, records, seen, uses, importsOf, dynamicOf = 
     const reachOf = (g) => g.routes.length * 2 + g.later.length;
     const of = new Map(list.flatMap((g) => g.modules.map((id) => [id, g])));
     for (const g of [...list].sort((a, b) => a.bytes - b.bytes || reachOf(a) - reachOf(b))) {
-      if (g.kind === 'core' || g.bytes >= minSize) continue;
+      if (g.kind === 'core' || g.kind === 'visible' || g.kind === 'static' || g.bytes >= minSize) continue;
       const imported = [...new Set(g.modules.flatMap((id) => importsOf(id).map((d) => of.get(d))))].filter((d) => d && d !== g);
       const [into] = list
-        .filter((h) => h !== g && rank(h) === rank(g) && (!lazy(g) || h.kind === g.kind))
+        .filter((h) => h !== g && h.kind !== 'static' && h.kind !== 'visible' && rank(h) === rank(g) && (!lazy(g) || h.kind === g.kind))
         .filter((h) => g.routes.every((r) => h.routes.includes(r)) && g.later.every((r) => h.routes.includes(r) || h.later.includes(r)))
         .filter((h) => imported.every((d) => d === h || covers(d, h)))
         .sort((a, b) => reachOf(a) - reachOf(b) || b.bytes - a.bytes);
@@ -138,7 +146,7 @@ export function planChunks({ files, records, seen, uses, importsOf, dynamicOf = 
     }
   }
 
-  const order = ['all', 'core', 'eager', 'hidden', 'demand'];
+  const order = ['all', 'core', 'eager', 'hidden', 'demand', 'visible', 'static'];
   list.sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind) || b.routes.length - a.routes.length || (a.routes.join() < b.routes.join() ? -1 : 1));
   const groupOf = new Map();
   const names = new Set();
