@@ -129,32 +129,45 @@ export const headHtml = (head) => {
   return out;
 };
 
-/** The early-hint `Link` values of a document: its stylesheets, module scripts and preloads. */
+/**
+ * The `Link` values of a document (early hints and the response header): its stylesheets, module scripts and module preloads. A stylesheet's preload has the
+ * tag's `crossorigin`: without the same CORS mode the browser downloads it twice. One with `media` (or an alternate one) is conditional and left out.
+ */
 export const linksOf = (html) => {
   const out = [];
   const seen = new Set();
-  const add = (v) => {
+  // A header is ASCII: anything else (and `<`, `>`, spaces, line breaks) is percent encoded.
+  const add = (href, params) => {
+    const url = href.replace(/&quot;/g, '"').replace(/&#38;|&amp;/g, '&').replace(/[^!-~]|[<>"]/gu, (c) => encodeURIComponent(c.toWellFormed?.() ?? c));
+    const v = `<${url}>; ${params}`;
     if (!seen.has(v)) {
       seen.add(v);
       out.push(v);
     }
   };
-  const a = (tag, name) => new RegExp(`${name}\\s*=\\s*("([^"]*)"|'([^']*)')`, 'i').exec(tag)?.slice(2).find((x) => x !== undefined);
-  for (const m of html.matchAll(/<link\b[^>]*>/gi)) {
+  const a = (tag, name) => new RegExp(`\\s${name}\\s*=\\s*("([^"]*)"|'([^']*)'|([^\\s"'>]+))`, 'i').exec(tag)?.slice(2).find((x) => x !== undefined);
+  const live = html.replace(/<!--[\s\S]*?-->|<(noscript|template)\b[\s\S]*?<\/\1>/gi, '');
+  for (const m of live.matchAll(/<link\b[^>]*>/gi)) {
     const rel = a(m[0], 'rel');
     const href = a(m[0], 'href');
     if (!href || !rel) continue;
-    if (/(^|\s)stylesheet(\s|$)/i.test(rel)) add(`<${href}>; rel=preload; as=style`);
-    else if (/(^|\s)modulepreload(\s|$)/i.test(rel)) add(`<${href}>; rel=modulepreload`);
+    if (/(^|\s)stylesheet(\s|$)/i.test(rel)) {
+      if (/(^|\s)alternate(\s|$)/i.test(rel) || /\s(media|disabled)\b/i.test(m[0])) continue;
+      const cors = /\scrossorigin\b/i.test(m[0]) ? (/use-credentials/i.test(a(m[0], 'crossorigin') ?? '') ? '; crossorigin=use-credentials' : '; crossorigin') : '';
+      add(href, `rel=preload; as=style${cors}`);
+    } else if (/(^|\s)modulepreload(\s|$)/i.test(rel)) add(href, 'rel=modulepreload');
   }
-  for (const m of html.matchAll(/<script\b[^>]*>/gi)) {
-    if (/type\s*=\s*["']module["']/i.test(m[0])) {
+  for (const m of live.matchAll(/<script\b[^>]*>/gi)) {
+    if (/\stype\s*=\s*["']?module\b/i.test(m[0])) {
       const src = a(m[0], 'src');
-      if (src) add(`<${src}>; rel=modulepreload`);
+      if (src) add(src, 'rel=modulepreload');
     }
   }
-  return out.filter((l) => !/[\r\n]/.test(l));
+  return out;
 };
+
+/** The urls of the `rel=modulepreload` values of `linksOf`. */
+export const modulesOf = (links) => links.flatMap((l) => (l.endsWith('>; rel=modulepreload') ? [l.slice(1, l.indexOf('>'))] : []));
 
 /**
  * The `<script type="rs/state">` of a page and the inline script that catches its events until the runtime loads (runtime-string.js, `number`): the state of the shell

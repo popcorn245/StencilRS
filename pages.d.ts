@@ -16,6 +16,8 @@ export interface CreatePagesOptions {
   hydrateChunk?: string | null;
   /** How many parsed shells are kept in memory (default 1000). */
   shells?: number;
+  /** Send `103 Early Hints` with the route's stylesheets and modules where the host can (default true). The response's `Link` header is always sent. */
+  earlyHints?: boolean;
   /** A loader, a body, a guard or a write failed. The default logs to `console.error`. */
   onError?: (err: unknown, info: { route: string; hole?: number; phase: string }) => void;
   /** A CSP nonce per request, for the scripts the server writes. */
