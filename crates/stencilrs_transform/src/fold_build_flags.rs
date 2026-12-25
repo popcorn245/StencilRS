@@ -55,6 +55,12 @@ pub fn fold_build_flags(
     if !BUILD_IMPORT_RE.is_match(code) {
         return None;
     }
+    // Too deeply nested to parse safely (#431): left alone, as a file that doesn't parse is. The
+    // compile of the same file reports it.
+    crate::depth::run(code, file_name, || fold(code, file_name, flags)).ok().flatten()
+}
+
+fn fold(code: &str, file_name: &str, flags: &HashMap<String, bool>) -> Option<String> {
     let allocator = Allocator::default();
     let parsed = Parser::new(&allocator, code, source_type(file_name)).parse();
 
