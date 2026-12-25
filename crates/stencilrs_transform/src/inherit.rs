@@ -134,7 +134,7 @@ impl Walk<'_> {
             return;
         }
         self.visited.push(key);
-        let Some(source) = std::fs::read_to_string(&path).ok() else {
+        let Some(source) = read_source(&path) else {
             return;
         };
         let allocator = Allocator::default();
@@ -151,7 +151,7 @@ impl Walk<'_> {
         // One barrel hop: `export { X } from './x'`.
         if let Some((specifier, local)) = re_export(&program, parent) {
             if let Some(path) = self.resolve(&specifier, &path) {
-                if let Some(source) = std::fs::read_to_string(&path).ok() {
+                if let Some(source) = read_source(&path) {
                     let allocator = Allocator::default();
                     let program = parse(&allocator, &source, &path);
                     if let Some(decl) = find_statement(&program, &local) {
@@ -190,6 +190,11 @@ impl Walk<'_> {
             end: self.root.end,
         });
     }
+}
+
+/// A module's text, unless it is nested too deeply to parse in the stack left (#431).
+fn read_source(path: &str) -> Option<String> {
+    std::fs::read_to_string(path).ok().filter(|s| crate::depth::fits(s))
 }
 
 fn parse<'a>(allocator: &'a Allocator, source: &'a str, path: &str) -> Program<'a> {

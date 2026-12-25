@@ -457,7 +457,7 @@ impl Resolver {
         FxHashMap<String, (String, String)>,
         Vec<String>,
     )> {
-        let source = std::fs::read_to_string(path).ok()?;
+        let source = std::fs::read_to_string(path).ok().filter(|s| crate::depth::fits(s))?;
         let allocator = Allocator::default();
         let source_type = SourceType::from_path(path)
             .unwrap_or_else(|_| SourceType::ts())
@@ -711,7 +711,7 @@ impl Resolver {
     }
 
     fn summarize(&self, path: &Path) -> Option<ModuleSummary> {
-        let source = std::fs::read_to_string(path).ok()?;
+        let source = std::fs::read_to_string(path).ok().filter(|s| crate::depth::fits(s))?;
         let allocator = Allocator::default();
         let source_type = SourceType::from_path(path)
             .unwrap_or_else(|_| SourceType::ts())
