@@ -37,6 +37,8 @@ fn nested(n: usize) -> Vec<(&'static str, String)> {
         ("not", format!("export const x = {}1;", "!".repeat(n))),
         ("chain", format!("export const x = 1{};", "+1".repeat(n))),
         ("members", format!("export const x = a{};", ".b".repeat(n))),
+        ("calls", format!("export const x = a{};", ".b()".repeat(n))),
+        ("ternaries", format!("export const x = {}0;", "a ? 1 : ".repeat(n))),
         ("template", format!("export const x = {}1{};", "`${".repeat(n), "}`".repeat(n))),
     ]
 }
