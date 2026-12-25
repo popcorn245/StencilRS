@@ -1277,6 +1277,7 @@ dependencies = [
  "memchr",
  "oxc",
  "oxc_sourcemap",
+ "regex-automata",
  "rustc-hash",
  "serde",
  "serde_json",
