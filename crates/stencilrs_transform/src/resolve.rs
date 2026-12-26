@@ -457,7 +457,24 @@ impl Resolver {
         FxHashMap<String, (String, String)>,
         Vec<String>,
     )> {
-        let source = std::fs::read_to_string(path).ok().filter(|s| crate::depth::fits(s))?;
+        let source = std::fs::read_to_string(path).ok()?;
+        // With the stack the module's nesting needs (#431): it can be deeper than the file
+        // being compiled. Past the limit it is left unread, like a module that can't be found.
+        crate::depth::run(&source, "", || self.build_shallow_from(path, &source))
+            .ok()
+            .flatten()
+    }
+
+    #[allow(clippy::type_complexity)]
+    fn build_shallow_from(
+        &self,
+        path: &Path,
+        source: &str,
+    ) -> Option<(
+        FxHashMap<String, (PropType, PropType)>,
+        FxHashMap<String, (String, String)>,
+        Vec<String>,
+    )> {
         let allocator = Allocator::default();
         let source_type = SourceType::from_path(path)
             .unwrap_or_else(|_| SourceType::ts())
@@ -711,7 +728,14 @@ impl Resolver {
     }
 
     fn summarize(&self, path: &Path) -> Option<ModuleSummary> {
-        let source = std::fs::read_to_string(path).ok().filter(|s| crate::depth::fits(s))?;
+        let source = std::fs::read_to_string(path).ok()?;
+        // As in `build_shallow`.
+        crate::depth::run(&source, "", || self.summarize_from(path, &source))
+            .ok()
+            .flatten()
+    }
+
+    fn summarize_from(&self, path: &Path, source: &str) -> Option<ModuleSummary> {
         let allocator = Allocator::default();
         let source_type = SourceType::from_path(path)
             .unwrap_or_else(|_| SourceType::ts())
@@ -1232,10 +1256,21 @@ fn type_summary(name: &str, locals: &Locals) -> TypeSummary {
 }
 
 pub fn value_summary(init: &Expression, locals: &Locals, source: &str) -> ValueSummary {
+    value_summary_at(init, locals, source, 0)
+}
+
+/// How many levels of a nested object's members are kept: `X.a.b.c` reads three. A summary is
+/// cloned and dropped recursively, and each level prints its whole type, so an object nested
+/// thousands deep would otherwise overflow the stack and take memory in the square of its depth.
+const MEMBER_DEPTH: u32 = 64;
+
+fn value_summary_at(init: &Expression, locals: &Locals, source: &str, depth: u32) -> ValueSummary {
     let (as_const, inner) = unwrap_as_const(init);
     let (prop_type, original) = infer_expression(init, locals, source);
     let mut members = FxHashMap::default();
-    if let Expression::ObjectExpression(obj) = inner {
+    if let Expression::ObjectExpression(obj) = inner
+        && depth < MEMBER_DEPTH
+    {
         for p in &obj.properties {
             let ObjectPropertyKind::ObjectProperty(p) = p else {
                 continue;
@@ -1243,7 +1278,7 @@ pub fn value_summary(init: &Expression, locals: &Locals, source: &str) -> ValueS
             let Some(key) = property_key_name(&p.key) else {
                 continue;
             };
-            let mut member = value_summary(&p.value, locals, source);
+            let mut member = value_summary_at(&p.value, locals, source, depth + 1);
             // `as const` keeps literal member types: a prop initialised from one prints the literal.
             if as_const && is_literal(&p.value) {
                 member.original = p.value.span().source_text(source).to_owned();
