@@ -1315,9 +1315,11 @@ name = "stencilrs_transform"
 version = "0.1.0"
 dependencies = [
  "fancy-regex",
+ "libc",
  "memchr",
  "oxc",
  "oxc_sourcemap",
+ "psm",
  "regex-automata",
  "rustc-hash",
  "serde",
