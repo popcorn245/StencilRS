@@ -86,3 +86,33 @@ fn deep_but_allowed_input_compiles() {
     );
     assert!(fold_build_flags(&src, "deep.ts", &flags).is_some());
 }
+
+/// A module read through an import gets the stack its own nesting needs: it can be far deeper
+/// than the file being compiled. Before, it was skipped (the prop came out `any`), and once read,
+/// its nested summary overflowed the stack when dropped.
+#[test]
+fn deeply_nested_imports_are_read() {
+    let dir = std::env::temp_dir().join(format!("stencilrs-deep-import-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let n = 20_000;
+    std::fs::write(
+        dir.join("c.ts"),
+        format!("export const C = {}1{};\nexport const K = {{ a: 'x' }};\n", "{a:".repeat(n), "}".repeat(n)),
+    )
+    .unwrap();
+    let file = dir.join("cmp.tsx").to_string_lossy().replace('\\', "/");
+    let src = "import { Component, Prop, h } from '@stencil/core';\nimport { C, K } from './c';\n\
+               @Component({ tag: 'my-a' })\nexport class A {\n  @Prop() p = C;\n  @Prop() q = K.a;\n  render() { return <div/>; }\n}";
+    for complex in [false, true] {
+        let a = stencilrs_transform::analyze_with(src, &file, true, complex);
+        let props = &a.components[0].properties;
+        assert_eq!(props[0].prop_type, stencilrs_transform::meta::PropType::Unknown, "{complex}");
+        assert_eq!(props[1].prop_type, stencilrs_transform::meta::PropType::String, "{complex}");
+        let mut o = opts(&file);
+        o.resolve_imports = true;
+        o.complex_types = complex;
+        let t = transpile(src, &o);
+        assert!(t.code.contains("my-a"), "{complex}");
+    }
+    std::fs::remove_dir_all(&dir).ok();
+}
