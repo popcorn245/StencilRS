@@ -15,7 +15,9 @@
 //!
 //! The estimate never exceeds the file's length in bytes, so the scan is skipped when the
 //! thread has the stack for that much: small files anywhere, and all but huge files on
-//! transpileMany's workers, which get a large stack for this (`stencilrs_napi`).
+//! transpileMany's workers, which get a large stack for this (`stencilrs_napi`). Elsewhere a
+//! file runs on the thread's spare stack, [`MAX_STACK`] made once and reused, and is scanned only
+//! when even that could be too small (#437: scanning every file cost `analyze` about 12%).
 
 /// Stack to allow per unit of the estimate. The costliest constructs measured were a bracket,
 /// about 1.6 KiB per level through the whole compile (`((…1…))` failed at about 5,000 levels
@@ -37,13 +39,23 @@ fn stack_for(units: usize) -> usize {
 
 /// Run `f`, the compile of `source`, with stack for the deepest tree `source` can make, or say
 /// that `source` is nested too deeply to compile.
-pub fn run<R>(source: &str, file: &str, f: impl FnOnce() -> R) -> Result<R, String> {
-    let left = stacker::remaining_stack();
+pub fn run<R, F: FnOnce() -> R>(source: &str, file: &str, f: F) -> Result<R, String> {
+    let left = remaining();
     // The estimate is never more than the file's length in bytes, so a thread with the stack for
     // that needs no scan: small files, and every file on transpileMany's workers.
     if left.is_some_and(|left| left >= stack_for(source.len())) {
         return Ok(f());
     }
+    // Nor does any file the thread's spare stack can take whole: all but huge ones (#437: the
+    // scan cost analyze about 12%, and a fresh stack per call as much again).
+    let f = if stack_for(source.len()) <= MAX_STACK {
+        match spare::run(f) {
+            Ok(r) => return Ok(r),
+            Err(f) => f,
+        }
+    } else {
+        f
+    };
     let units = estimate(source);
     if units > MAX_UNITS {
         return Err(too_deep(file, units));
@@ -52,23 +64,153 @@ pub fn run<R>(source: &str, file: &str, f: impl FnOnce() -> R) -> Result<R, Stri
     if left.is_some_and(|left| left >= need) {
         Ok(f())
     } else {
-        Ok(stacker::grow(need, f))
+        Ok(spare::run(f).unwrap_or_else(|f| stacker::grow(need, f)))
     }
 }
 
 /// Whether `source` can be parsed and walked in the stack this thread has left: for a file read
 /// while compiling another (an import, an ancestor class), which is skipped when it can't.
 pub fn fits(source: &str) -> bool {
-    let Some(left) = stacker::remaining_stack() else {
+    let Some(left) = remaining() else {
         return true;
     };
     left >= stack_for(source.len()) || left >= stack_for(estimate(source))
+}
+
+/// The stack left on this thread, on the spare stack too.
+fn remaining() -> Option<usize> {
+    spare::remaining().or_else(stacker::remaining_stack)
 }
 
 pub fn too_deep(file: &str, units: usize) -> String {
     format!(
         "{file} is nested too deeply to compile: brackets, operator chains or other syntax about {units} levels deep, past the limit of {MAX_UNITS}."
     )
+}
+
+/// One [`MAX_STACK`] stack per thread, made the first time it is needed and reused: address space
+/// only, of which a compile touches what its depth needs. Unix only; elsewhere [`run`] scans
+/// and uses [`stacker`] as before.
+mod spare {
+    #[cfg(all(unix, target_pointer_width = "64"))]
+    mod imp {
+        use std::cell::{Cell, RefCell};
+
+        use super::super::MAX_STACK;
+
+        /// The top of the spare stack, left resident between compiles.
+        const KEEP: usize = 4 << 20;
+
+        struct Stack {
+            mapping: *mut libc::c_void,
+            len: usize,
+            /// The lowest usable address, above the guard page.
+            low: usize,
+        }
+
+        impl Stack {
+            fn new() -> Option<Stack> {
+                // SAFETY: plain calls; the mapping is checked before use.
+                unsafe {
+                    let page = libc::sysconf(libc::_SC_PAGESIZE) as usize;
+                    let len = MAX_STACK + 2 * page;
+                    let mapping = libc::mmap(
+                        std::ptr::null_mut(),
+                        len,
+                        libc::PROT_NONE,
+                        libc::MAP_PRIVATE | libc::MAP_ANON,
+                        -1,
+                        0,
+                    );
+                    if mapping == libc::MAP_FAILED {
+                        return None;
+                    }
+                    // A guard page below the stack and one above it stay inaccessible.
+                    let usable = mapping.cast::<u8>().add(page).cast();
+                    if libc::mprotect(usable, MAX_STACK, libc::PROT_READ | libc::PROT_WRITE) != 0 {
+                        libc::munmap(mapping, len);
+                        return None;
+                    }
+                    Some(Stack { mapping, len, low: usable as usize })
+                }
+            }
+        }
+
+        impl Drop for Stack {
+            fn drop(&mut self) {
+                // SAFETY: the mapping made in `new`, not in use once the thread ends.
+                unsafe {
+                    libc::munmap(self.mapping, self.len);
+                }
+            }
+        }
+
+        thread_local! {
+            static STACK: RefCell<Option<Stack>> = const { RefCell::new(None) };
+            /// The low end of the spare stack while code runs on it.
+            static ON: Cell<Option<usize>> = const { Cell::new(None) };
+        }
+
+        pub fn run<R, F: FnOnce() -> R>(f: F) -> Result<R, F> {
+            if ON.get().is_some() {
+                return Err(f);
+            }
+            let low = STACK.with_borrow_mut(|s| {
+                if s.is_none() {
+                    *s = Stack::new();
+                }
+                s.as_ref().map(|s| s.low)
+            });
+            let Some(low) = low else {
+                return Err(f);
+            };
+            ON.set(Some(low));
+            // SAFETY: `low..low + MAX_STACK` is mapped read-write and used by nothing else: `ON`
+            // keeps a nested call off it. A panic is caught on the spare stack and resumed here.
+            let result = unsafe {
+                psm::on_stack(low as *mut u8, MAX_STACK, || {
+                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(f))
+                })
+            };
+            ON.set(None);
+            // Give back what a deep compile touched, keeping the top that every compile uses. A
+            // stack grows a page at a time, so it went past `KEEP` only if the page just below
+            // is resident.
+            // SAFETY: part of the spare stack, which nothing is running on now.
+            unsafe {
+                let page = libc::sysconf(libc::_SC_PAGESIZE) as usize;
+                let edge = (low + MAX_STACK - KEEP - page) as *mut libc::c_void;
+                let mut resident = 0;
+                if libc::mincore(edge, page, &mut resident) != 0 || resident & 1 != 0 {
+                    libc::madvise(low as *mut libc::c_void, MAX_STACK - KEEP, libc::MADV_DONTNEED);
+                }
+            }
+            match result {
+                Ok(r) => Ok(r),
+                Err(panic) => std::panic::resume_unwind(panic),
+            }
+        }
+
+        pub fn remaining() -> Option<usize> {
+            let low = ON.get()?;
+            let sp = psm::stack_pointer() as usize;
+            // On the spare stack, unless something moved to another (`stacker::grow`).
+            (low..low + MAX_STACK).contains(&sp).then(|| sp - low)
+        }
+    }
+
+    #[cfg(not(all(unix, target_pointer_width = "64")))]
+    mod imp {
+        pub fn run<R, F: FnOnce() -> R>(f: F) -> Result<R, F> {
+            Err(f)
+        }
+
+        pub fn remaining() -> Option<usize> {
+            None
+        }
+    }
+
+    pub use imp::{remaining, run};
 }
 
 /// Bytes of an identifier, keyword or number (and anything non-ASCII), as one token.
@@ -389,7 +531,26 @@ fn skip_regex(s: &[u8], mut i: usize) -> usize {
 
 #[cfg(test)]
 mod tests {
-    use super::{SPECIAL, Scan, WORD, estimate};
+    use super::{MAX_STACK, SPECIAL, Scan, WORD, estimate, remaining, spare};
+
+    #[cfg(all(unix, target_pointer_width = "64"))]
+    #[test]
+    fn the_spare_stack_is_reused_nests_and_survives_a_panic() {
+        let on_spare = || remaining().unwrap();
+        // Test threads have 2 MiB; the spare stack has MAX_STACK, and says so.
+        let left = spare::run(on_spare).ok().unwrap();
+        assert!(left > MAX_STACK - (1 << 20), "{left}");
+        // A nested call stays where it is.
+        assert!(spare::run(|| spare::run(|| ()).is_err()).ok().unwrap());
+        // A panic comes out on the caller's stack, and the spare stack is free again.
+        let caught = std::panic::catch_unwind(|| spare::run(|| panic!("boom")));
+        assert!(caught.is_err());
+        assert!(remaining().unwrap() < 4 << 20);
+        assert!(spare::run(on_spare).is_ok());
+        // `run` takes a file too big for the thread's own stack, with no scan.
+        let deep = format!("{}1{}", "(".repeat(5_000), ")".repeat(5_000));
+        assert!(super::run(&deep, "a.ts", on_spare).unwrap() > MAX_STACK - (1 << 20));
+    }
 
     #[test]
     fn counts_nesting_and_chains() {
