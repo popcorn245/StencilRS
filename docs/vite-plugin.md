@@ -144,7 +144,7 @@ The default stays off:
 
 What changes for an app it turns on for:
 
-- A component's module loads when its tag is needed. A property **read** before that is `undefined` (a property **set** is kept): wait with `customElements.whenDefined(tag)`
+- A component's module loads when its tag is needed. A property **read** before that is `undefined`, as in Stencil's lazy build (a property **set** is kept, and a `@Method` call waits for the load and runs): wait with `customElements.whenDefined(tag)`
   or `el.componentOnReady()` ([above](#loading-components-per-tag-lazy), "Properties before the tag loads").
 - `setTagTransformer` is not supported: the loader knows the tags as written. A call the build can see in the app's modules keeps the single bundle (above); one it cannot see (in a package, or a computed import) is not detected.
 - The output has a module per tag or per page's chunk, `components.json` (with `pages` and `created`), and `modulepreload` links in the html. A server or script that
@@ -206,9 +206,13 @@ loader loads `ion-popover` and `ion-select-popover` (and what they use) in an id
 is not warmed, behaves as without the option.
 
 **Properties before the tag loads.** Until a tag's module has loaded, its elements are plain `HTMLElement`s: reading `toggle.checked` or `select.value`
-in the page's first script gives `undefined` (a single bundle defines every tag first and gives the real value; Stencil's lazy loader registers a proxy for every tag
-up front, so it gives the default). Wait first: `await customElements.whenDefined('ion-toggle')` (which also loads the tag) or `await el.componentOnReady()`.
-A property *set* before the upgrade is kept and applied, as in a single bundle.
+in the page's first script gives `undefined` for a property the page has not set (a single bundle defines every tag first and gives the default). Stencil's own lazy
+build gives `undefined` too: it registers a proxy for every tag up front, but the defaults live in the component's class, which has not loaded (checked on 4.45 and 5.0).
+Wait first: `await customElements.whenDefined('ion-toggle')` (which also loads the tag) or `await el.componentOnReady()`.
+A property *set* before the upgrade is kept and applied, as in a single bundle. A `@Method` called before the upgrade (`modal.present()`) loads the tag, then runs,
+and its promise resolves with the method's result, as with Stencil's proxy: the manifest lists each tag's methods (`m`), and the loader puts them on `HTMLElement.prototype`
+as getters that answer only for an element of that tag whose tag is not defined yet (a name `HTMLElement` already has, such as `focus`, is left alone). A method of a component
+compiled by Stencil's compiler (the fallback) or of a module given in `lazy.tags` is not listed.
 
 What it does not do: a tag that no template, markup or `whenDefined` mentions is not loaded (`document.createElement('x-foo')` that is never connected, or an
 `innerHTML` inside a shadow root that no template writes: load it with `$rsLazy.load`). `document.createElement('ion-alert')` before it is connected (`ion-select`
