@@ -97,7 +97,7 @@ export function closeUses(direct) {
  * Writes the bundle's lazy parts: the manifest asset, and for each entry chunk that carries the loader the manifest in place of the placeholder. Returns the manifest the html plugin preloads from.
  * `ctx` is the plugin context of `generateBundle`.
  */
-export function writeLazy(ctx, bundle, { files, scanned, options, componentManifest, scanRest, pageGraph = null, plan = null }) {
+export function writeLazy(ctx, bundle, { files, scanned, options, componentManifest, scanRest, methods = new Map(), pageGraph = null, plan = null }) {
   // A copy: what `scanRest` reads here is this bundle's code, not kept for the next rebuild.
   const uses = tagUses(ctx, files, new Map(scanned), scanRest);
   const full = JSON.parse(componentManifest(bundle, files, uses));
@@ -171,7 +171,9 @@ export function writeLazy(ctx, bundle, { files, scanned, options, componentManif
     const loads = { ...uses };
     for (const [tag, list] of Object.entries(plan?.hidden ?? {})) if (loads[tag]) loads[tag] = loads[tag].filter((t) => !list.includes(t));
     const core = plan?.groups.find((g) => g.kind === 'core')?.tags.filter((t) => full.tags[t]) ?? [];
-    const manifest = { ...(core.length ? { k: core } : {}), ...(plan && Object.keys(plan.hidden).length ? { h: plan.hidden } : {}), t: Object.fromEntries(Object.entries(full.tags).map(([t, f]) => [t, rel(f)])), ...(scanRest ? { p: 1 } : {}), ...(Object.keys(loads).length ? { u: loads } : {}), ...(Object.keys(warm).length ? { w: warm } : {}), ...(options.preload && chunks.length ? { c: chunks, i: needs } : {}) };
+    // Each tag's `@Method`s, which the loader stubs until the tag is defined.
+    const calls = Object.fromEntries([...files].filter(([file, tag]) => full.tags[tag] && methods.get(file)?.length).map(([file, tag]) => [tag, methods.get(file)]).sort(([x], [y]) => (x < y ? -1 : 1)));
+    const manifest = { ...(core.length ? { k: core } : {}), ...(plan && Object.keys(plan.hidden).length ? { h: plan.hidden } : {}), t: Object.fromEntries(Object.entries(full.tags).map(([t, f]) => [t, rel(f)])), ...(scanRest ? { p: 1 } : {}), ...(Object.keys(loads).length ? { u: loads } : {}), ...(Object.keys(warm).length ? { w: warm } : {}), ...(Object.keys(calls).length ? { m: calls } : {}), ...(options.preload && chunks.length ? { c: chunks, i: needs } : {}) };
     chunk.code = chunk.code.replace(EVERY_PLACEHOLDER_RE, () => JSON.stringify(manifest));
   }
   return full;

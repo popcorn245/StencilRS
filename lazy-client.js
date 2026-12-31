@@ -5,7 +5,8 @@
 //     u: { "ion-select": ["ion-icon", ...] },              the tags a tag's templates use, transitively: they load with it, in one wave
 //     c: ["chunk-a1b2.js", ...], i: { "ion-select": [0] },  the shared chunks a tag's module imports, to preload (not the entry's own)
 //     w: { "ion-select": ["ion-popover"] },                 the tags a tag creates at runtime (`lazy.warm`): loaded when the browser is idle after it is defined
-//     p: 1 }                                                default runtime: after the first pass, define a tag before the tags nested in it
+//     p: 1,                                                 default runtime: after the first pass, define a tag before the tags nested in it
+//     m: { "ion-modal": ["present", "dismiss"] } }         each tag's `@Method`s: called before the tag is defined, they load it and then run
 //
 // A tag loads the first time it shows up: in the document at boot, in a node added later (one MutationObserver on the document), in a template or
 // element the runtime renders (`$rsLazy`, called by runtime.js with the template's html or the tag), in `customElements.whenDefined(tag)` (Ionic's
@@ -25,7 +26,7 @@ export const setGate = (g) => (gate = g);
 
 export const boot = (manifest) => {
   if (globalThis.$rsLazy) return globalThis.$rsLazy;
-  const { t: tags, u: uses = {}, c: chunks = [], i: needs = {}, w: warm = {}, p: parentsFirst } = manifest;
+  const { t: tags, u: uses = {}, c: chunks = [], i: needs = {}, w: warm = {}, p: parentsFirst, m: methods = {} } = manifest;
   const names = Object.keys(tags);
   let observer = null;
   const registry = customElements;
@@ -181,6 +182,27 @@ export const boot = (manifest) => {
       Object.defineProperty(this, 'componentOnReady', { value, writable: true, configurable: true, enumerable: true });
     },
   });
+
+  // `el.present()` (a `@Method`, which is always async) on an element whose tag is not defined yet: load it, then call the method, as Stencil's lazy
+  // build does with the proxy element it defines up front. The manifest's `m` lists each tag's methods; a name the element already has is left alone.
+  const callLater = new Map();
+  for (const name of new Set(Object.values(methods).flat())) {
+    if (name in HTMLElement.prototype) continue;
+    callLater.set(name, function (...args) {
+      const el = this;
+      add(el.localName);
+      return whenDefined(el.localName).then(() => (registry.upgrade(el), el[name](...args)));
+    });
+    Object.defineProperty(HTMLElement.prototype, name, {
+      configurable: true,
+      get() {
+        return methods[this.localName]?.includes(name) && !registry.get(this.localName) ? callLater.get(name) : undefined;
+      },
+      set(value) {
+        Object.defineProperty(this, name, { value, writable: true, configurable: true, enumerable: true });
+      },
+    });
+  }
 
   if (document.documentElement) scan(document.documentElement);
   syncObserver();
