@@ -94,18 +94,18 @@ function $stencilrsRawAttributes(elm) {
       let out = code;
       // The same elements in the same order, no array per node.
       out = swap('elementChildren', out, `function getElementsByClassName(elm, classNames, foundElms) {
-	const children = elm.children;
+	const children = elementChildren(elm);
 	for (let i = 0, ii = children.length; i < ii; i++) {
 		const childElm = children[i];`, `function getElementsByClassName(elm, classNames, foundElms) {
-	const children = elm.childNodes;
+	const children = elm._childNodes;
 	for (let i = 0, ii = children.length; i < ii; i++) {
 		const childElm = children[i];
 		if (childElm.nodeType !== 1) continue;`);
       out = swap('elementChildren', out, `function getElementsByTagName(elm, tagName, foundElms) {
-	const children = elm.children;
+	const children = elementChildren(elm);
 	for (let i = 0, ii = children.length; i < ii; i++) {
 		const childElm = children[i];`, `function getElementsByTagName(elm, tagName, foundElms) {
-	const children = elm.childNodes;
+	const children = elm._childNodes;
 	for (let i = 0, ii = children.length; i < ii; i++) {
 		const childElm = children[i];
 		if (childElm.nodeType !== 1) continue;`);
@@ -251,8 +251,8 @@ function $stencilrsCompileSimple(selector, forSelect) {
 	const upper = tag === null ? null : tag.toUpperCase();
 	const needAttrs = attrs.length > 0 || classes.length > 0 || id !== null || absent.length > 0 || notClasses.length > 0;
 	const needClass = classes.length > 0 || notClasses.length > 0;
-	// In mock-doc, nwsapi's select() calls getElementsByClassName (space-only split) when optimizing a .class token, whereas match()/closest() match any HTML whitespace.
-	const optClassIdx = forSelect && id === null && classes.length > 0 ? classes.length - 1 : -1;
+	// Stencil 5.0.0-rc.26 (stenciljs/core#7084) splits class tokens on any ASCII whitespace in getElementsByClassName too, so select(), match() and closest() agree.
+	const optClassIdx = -1;
 	return (e) => {
 		if (upper !== null) {
 			const name = e.nodeName;
@@ -302,13 +302,13 @@ function $stencilrsFind(root, test, all) {
   {
     name: 'idBase',
     summary: "the `idBase` render option: a render with `idBase: n` numbers its hydration ids (`s-id`, `c-id`, `o.`/`t.` annotations) from n, with counters of its own, instead of the process-wide ones that only ever grow. Renders without it are untouched",
-    anchor: '\tdoc[STENCIL_DOC_DATA] = opts.fullDocument === false ? fragmentDocData : createDocData();',
+    anchor: '\tdoc[STENCIL_DOC_DATA] = factoryOpts.docData ?? (factoryOpts.fullDocument === false ? fragmentDocData : createDocData());',
     apply: (code) =>
       swap(
         'idBase',
         code,
-        '\tdoc[STENCIL_DOC_DATA] = opts.fullDocument === false ? fragmentDocData : createDocData();',
-        '\tdoc[STENCIL_DOC_DATA] = typeof opts.idBase === "number" ? { hostIds: opts.idBase, rootLevelIds: opts.idBase, staticComponents: new Set() } : opts.fullDocument === false ? fragmentDocData : createDocData();',
+        '\tdoc[STENCIL_DOC_DATA] = factoryOpts.docData ?? (factoryOpts.fullDocument === false ? fragmentDocData : createDocData());',
+        '\tdoc[STENCIL_DOC_DATA] = factoryOpts.docData ?? (typeof opts.idBase === "number" ? { hostIds: opts.idBase, rootLevelIds: opts.idBase, staticComponents: new Set() } : factoryOpts.fullDocument === false ? fragmentDocData : createDocData());',
       ),
   },
 ];
