@@ -44,7 +44,7 @@ gives one bundle. With it on, a property read before its tag has loaded is `unde
 stencilrs({ runtime: 'stencilrs', stringRenderer: true, pages: true })
 ```
 
-`pages` is `true` or `{ template, out, onError, strict, hydrateChunk, holeStride, concurrency, compress, entry, lazyDefine }`. After the SSR build and its string variant, every `@Page` is prerendered into
+`pages` is `true` or `{ template, out, onError, strict, hydrateChunk, holeStride, concurrency, compress, entry, lazyDefine, prefetch }`. After the SSR build and its string variant, every `@Page` is prerendered into
 `dist/pages` (`routes.json`, a `.json` shell and a `.html` per path, `.br` and `.gz`, compressed on zlib's threads while the next pages render). The document is the browser build's `index.html` (`dist/client/index.html`, or `pages.template`); put
 `<!--rs-head-->` where the page's head goes and `<!--rs-page-->` where the page goes (without them the head is injected before `</head>` and the page before `</body>`). With `lazyHydration` the
 hydration chunk is preloaded, as for any server-rendered page.
@@ -147,6 +147,28 @@ what all of them load). The server only reads it.
 the hole's content). Other hidden tags' styles come with their chunk or with the hole that renders them.
 
 A stylesheet's preload carries the tag's `crossorigin` (otherwise the browser would download it twice); one with `media` is not hinted.
+
+## Prefetch
+
+`pages: { prefetch: true }` or `pages: { prefetch: 'chunks' }` (off by default, and nothing changes in the output without it) makes a prerendered page fetch what the visitor is likely to open
+next. Each page's prerendered markup, the template included, is searched for links (`href` on `<a>`, `<area>` or a custom element such as `<ion-router-link>`) whose path another
+`@Page` route serves. The page gets one inline script which, after `load` and when the browser is idle, adds:
+
+- with `'chunks'` and `true`, a `<link rel=prefetch>` for each client module of those routes that this page does not load itself;
+- with `true` only, a [speculation rules](https://developer.mozilla.org/en-US/docs/Web/API/Speculation_Rules_API) prefetch of the linked documents. A route with a `guard`, a `dynamicHead` or
+  a `<Dynamic>` is left out, because its document depends on the request, and so is a path that was not prerendered. A browser without speculation rules ignores this part.
+
+**What it costs.** The download happens whether or not the visitor follows a link. On the Ionic example it is about 127 KB while the page is idle. A page prefetches at most the first 5 linked
+pages (in document order, counting only those with something to fetch), so a long list of links does not fetch the whole site. Nothing is fetched when the browser asks to save data
+(`navigator.connection.saveData`) or reports a `2g` connection; browsers without `navigator.connection` (Safari, Firefox) cannot say so and prefetch normally. Use it when visitors
+usually move on from a page to one it links to. On a fast network it gains little. Use `'chunks'` when the documents should not be requested early, for example when page views are
+counted on the server.
+
+**What it does not see.** Only links that exist at build time count: not those inside a `<Dynamic>`'s content or added on the client. Shells built on a request (`fallback: 'blocking'` and the
+dev server) prefetch nothing.
+
+**Content Security Policy.** The script is inline. A server that passes `createPages({ nonce })` writes the request's nonce on it, and the elements it adds take the same nonce. A prerendered
+`.html` file served by a static host has no nonce, like the other inline scripts of the page: a `script-src` without `'unsafe-inline'` blocks it there, and the page works without prefetch.
 
 ## Page graph
 

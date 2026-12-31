@@ -2,7 +2,7 @@
 // left out, and the result is written as a shell (`dist/pages/<route-key>/<hash>.json`, plus the same page as a plain `.html` and its `.br` / `.gz`),
 // with `routes.json` as the table the server reads (pages.js). `buildShell` is the one function that turns (page, params) into a shell: the build calls it for
 // each enumerated params set, and the server for a `fallback: 'blocking'` request and in dev.
-import { mkdirSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync, existsSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
@@ -11,7 +11,7 @@ import { brotliCompress, constants, gzip } from 'node:zlib';
 import { htmlTags, pageRecord } from './page-graph.js';
 import { createStringRenderer } from './runtime-string.js';
 import { NOT_FOUND } from './page.js';
-import { SHELL_VERSION, directivesOf, headHtml, holeClose, holeOpen, linksOf, modulesOf, paramsHash, pathOf, routeKey, stateScript } from './pages-shared.js';
+import { SHELL_VERSION, directivesOf, headHtml, holeClose, holeOpen, linksOf, createMatcher, modulesOf, paramsHash, pathOf, prefetchScript, routeKey, stateScript } from './pages-shared.js';
 
 const brotli = promisify(brotliCompress);
 const gzipAsync = promisify(gzip);
@@ -134,7 +134,37 @@ export const staticHtml = (shell) => {
     }
     out += holeClose(k) + shell.segments[i + 1];
   });
-  return out + stateScript({ state: shell.state, appendix, types: [...types], seen: [...seen], eager: [...eager], ld: shell.ld }) + shell.post;
+  return out + stateScript({ state: shell.state, appendix, types: [...types], seen: [...seen], eager: [...eager], ld: shell.ld }) + prefetchScript(shell.prefetch) + shell.post;
+};
+
+/** How many linked pages one page prefetches (`pages.prefetch`). */
+const PREFETCH_LIMIT = 5;
+const LINK_RE = /<(?:a|area|[a-z]+-[a-z0-9-]+)(?=[\s/])[^>]*?\shref="(\/(?!\/)[^"?#]*)/g;
+
+/**
+ * What a shell prefetches: the first `PREFETCH_LIMIT` pages of other `@Page` routes (or other paths) it links to, in document order, that there is
+ * something to fetch for: client modules this page does not load itself, and, with `documents`, the document when nothing about it is per request.
+ * Null when there is nothing.
+ */
+const prefetchOf = (shell, matcher, self, documents) => {
+  const have = new Set([...modulesOf(shell.links), ...shell.holes.flatMap((h) => h.preload ?? [])]);
+  const chunks = [];
+  const urls = [];
+  const linked = new Set([self]);
+  let pages = 0;
+  for (const [, path] of (shell.pre + shell.segments.join('') + shell.post).matchAll(LINK_RE)) {
+    if (linked.has(path)) continue;
+    linked.add(path);
+    const route = matcher.match(path)?.route;
+    if (!route) continue;
+    const own = modulesOf(route.links).filter((u) => !have.has(u));
+    const doc = documents && route.documents.has(path);
+    if (!own.length && !doc) continue;
+    for (const u of own) (have.add(u), chunks.push(u));
+    if (doc) urls.push(path);
+    if (++pages === PREFETCH_LIMIT) break;
+  }
+  return pages ? { chunks, urls } : null;
 };
 
 const hasRequiredParams = (route) => /\/[:*][^/?]*(?=\/|$)/.test(route);
@@ -151,6 +181,7 @@ const hasRequiredParams = (route) => /\/[:*][^/?]*(?=\/|$)/.test(route);
  * @param {number} [o.concurrency] shells in flight (default 8)
  * @param {boolean} [o.compress] write `.html.br` and `.html.gz` (default true)
  * @param {number} [o.holeStride] ids reserved per hole (default 1000)
+ * @param {boolean|'chunks'} [o.prefetch] prefetch of linked `@Page` routes: their client modules (`'chunks'`), and with `true` their documents (default false)
  * @param {(msg: string) => void} [o.warn]
  * @param {(route: string, html: string) => string[]} [o.preload] the urls a route's shell preloads (`modulepreloadOf`)
  * @param {object} [o.client] `{ route: record }` of a `lazy: 'auto'` client build (`clientRecords`): its `noJs` and `client` are how the shells are written
@@ -169,6 +200,7 @@ export async function prerenderPages(o) {
   const table = [];
   const stats = { shells: 0, bytes: 0, holes: 0 };
   const seenRoutes = new Map();
+  const dynamicRoutes = new Set();
   // Brotli at its best level takes longer than the render: it runs on zlib's threads while the next shells render, `concurrency` files at a time at most.
   const compressing = new Set();
   const compressFile = async (file, html) => {
@@ -210,6 +242,7 @@ export async function prerenderPages(o) {
             throw e;
           }
           if (shell === null) return;
+          if (shell.holes.length) dynamicRoutes.add(options.route);
           links = links === null ? shell.links : links.filter((l) => shell.links.includes(l));
           const hash = paramsHash(params);
           const dir = join(out, key);
@@ -237,6 +270,32 @@ export async function prerenderPages(o) {
     if (o.graph) {
       const { noJs: _, client: __, ...graph } = pageRecord(o.graph, { tag, rendered: rendered && [...rendered] });
       entryOut.graph = { ...graph, ...(directivesFrom ? { noJs: directivesFrom.noJs, ...(directivesFrom.client ? { client: directivesFrom.client } : {}) } : {}) };
+    }
+  }
+  // `prefetch`: what a page links to is known once every route has its shells and links, so the shells that link somewhere are written again.
+  if (o.prefetch) {
+    await Promise.all(compressing);
+    const matcher = createMatcher(
+      table.map((t) => ({
+        route: t.route,
+        links: t.links,
+        documents: new Set(t.hasGuard || t.hasDynamicHead || dynamicRoutes.has(t.route) ? [] : Object.values(t.shells).map((x) => x.path)),
+      })),
+    );
+    for (const t of table) {
+      for (const [hash, { path }] of Object.entries(t.shells)) {
+        const file = join(out, t.key, hash);
+        const shell = JSON.parse(readFileSync(`${file}.json`, 'utf8'));
+        const prefetch = prefetchOf(shell, matcher, path, o.prefetch === true);
+        if (!prefetch) continue;
+        shell.prefetch = prefetch;
+        const json = JSON.stringify(shell);
+        stats.bytes += Buffer.byteLength(json) - statSync(`${file}.json`).size;
+        writeFileSync(`${file}.json`, json);
+        const html = staticHtml(shell);
+        writeFileSync(`${file}.html`, html);
+        if (compress) await compressFile(`${file}.html`, html);
+      }
     }
   }
   await Promise.all(compressing);

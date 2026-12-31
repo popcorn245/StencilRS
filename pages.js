@@ -14,7 +14,7 @@ import { constants, createBrotliCompress, createGzip } from 'node:zlib';
 
 import { nonceAttr } from './nonce.js';
 import { buildShell, readTemplate } from './pages-build.js';
-import { SHELL_VERSION, createMatcher, headHtml, holeClose, holeOpen, modulesOf, paramsHash, stateScript, directivesOf } from './pages-shared.js';
+import { SHELL_VERSION, createMatcher, headHtml, holeClose, holeOpen, modulesOf, paramsHash, prefetchScript, stateScript, directivesOf } from './pages-shared.js';
 import { createStringRenderer } from './runtime-string.js';
 
 const defaultOnError = (err, { route, hole, phase }) => console.error(`[stencilrs] ${route}${hole !== undefined ? ` <Dynamic> ${hole}` : ''} (${phase}): ${err?.stack ?? err}`);
@@ -273,7 +273,7 @@ export async function createPages(o = {}) {
     const hash = shell.$hash ?? paramsHash(m.params);
     if (!holes.length && !nonce && typeof cls.dynamicHead !== 'function' && route.shells[hash]) {
       const base = join(dir, route.key, `${hash}.html`);
-      headers.etag = (shell.$etag ??= `"${createHash('sha1').update(shell.$id + (shell.pre.length + shell.segments[0].length)).digest('hex').slice(0, 16)}"`);
+      headers.etag = (shell.$etag ??= `"${createHash('sha1').update(shell.$id + (shell.pre.length + shell.segments[0].length) + (shell.prefetch ? JSON.stringify(shell.prefetch) : '')).digest('hex').slice(0, 16)}"`);
       headers['cache-control'] = 'no-cache';
       if (rq.headers['if-none-match'] === headers.etag) return { status: 304, headers: { etag: headers.etag }, body: (async function* () {})() };
       const ae = String(rq.headers['accept-encoding'] ?? '');
@@ -349,7 +349,7 @@ export async function createPages(o = {}) {
         take(r);
         yield `<div hidden id="rs-hc-${k}">${r.html}${dedupe(r.styles)}</div><script${nonce}>$RSH(${k})</script>`;
       }
-      yield stateScript({ state: shell.state, appendix, types: [...types], seen: [...seen], eager: [...eager], ld: shell.ld, nonce }) + shell.post;
+      yield stateScript({ state: shell.state, appendix, types: [...types], seen: [...seen], eager: [...eager], ld: shell.ld, nonce }) + prefetchScript(shell.prefetch, nonce) + shell.post;
     }
     return { status: shell.status, headers, body: body() };
   }
