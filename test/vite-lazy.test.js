@@ -117,6 +117,7 @@ for (const runtime of ['stencil', 'stencilrs']) {
     assert.match(entry, /"x-app":"components\/x-app\.js"/);
     assert.match(entry, /"u":\{"x-app":\["x-badge","x-card"\]/);
     assert.match(entry, /__main/, 'the entry keeps its own code');
+    assert.match(entry, /"m":\{"x-dialog":\["present"\]\}/, 'the manifest lists the tags that have @Methods, and nothing for the others');
     // the tag modules are not in the entry, and each defines its tag
     assert.doesNotMatch(entry, /customElements\.define|class XApp/);
     assert.match(out.get('components/x-badge.js') + [...out].filter(([f]) => !f.startsWith('components/') && f !== 'out.js').map(([, c]) => c).join(''), /x-badge/);
@@ -184,6 +185,14 @@ for (const runtime of ['stencil', 'stencilrs']) {
     await withPage(files, '', async (page, { requested, errors }) => {
       await idle(page);
       assert.deepEqual(requested.filter((f) => f.startsWith('components/')), []);
+      // a @Method called before the tag is defined, as Stencil's lazy build allows: it loads the tag, then runs
+      const early = await page.evaluate(async () => {
+        document.body.insertAdjacentHTML('beforeend', '<x-dialog id="early"></x-dialog>');
+        const el = document.getElementById('early');
+        const before = [!!customElements.get('x-dialog'), typeof el.present, typeof document.createElement('div').present, typeof document.createElement('x-kid').present];
+        return [...before, await el.present()];
+      });
+      assert.deepEqual(early, [false, 'function', 'undefined', 'undefined', 'presented']);
       // innerHTML in the document
       await page.evaluate(() => (document.body.insertAdjacentHTML('beforeend', '<x-never></x-never>')));
       await page.waitForFunction(() => document.querySelector('x-never')?.shadowRoot?.textContent === 'never');

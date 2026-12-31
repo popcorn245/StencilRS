@@ -12,6 +12,7 @@ mod compiler_meta;
 mod complex_type;
 mod consts;
 mod default_value;
+mod depth;
 mod edits;
 mod eval;
 mod fine;
@@ -115,6 +116,28 @@ pub fn analyze_with(
     resolve_imports: bool,
     complex_types: bool,
 ) -> AnalyzeResult {
+    depth::run(source, file_name, || analyze_inner(source, file_name, resolve_imports, complex_types))
+        .unwrap_or_else(|message| AnalyzeResult {
+            components: Vec::new(),
+            diagnostics: vec![too_deep(message)],
+        })
+}
+
+fn too_deep(message: String) -> Diagnostic {
+    Diagnostic {
+        level: Level::Error,
+        message,
+        start: 0,
+        end: 0,
+    }
+}
+
+fn analyze_inner(
+    source: &str,
+    file_name: &str,
+    resolve_imports: bool,
+    complex_types: bool,
+) -> AnalyzeResult {
     let allocator = Allocator::default();
     let (parsed, mut diagnostics) = parse(&allocator, source, file_name);
     let resolver = resolve_imports.then(|| resolve::Resolver::new(file_name, complex_types));
@@ -166,7 +189,18 @@ fn ssr_reserved_attributes(components: &[ComponentMeta]) -> Vec<Diagnostic> {
 
 /// Analyse one component module and generate its code: `customelement` by default.
 pub fn transpile(source: &str, opts: &TranspileOptions) -> TranspileResult {
-    cache::with_call_stamps(|| transpile_inner(source, opts))
+    // Like a file Stencil throws on: the source as it came in, with the error.
+    depth::run(source, &opts.file, || cache::with_call_stamps(|| transpile_inner(source, opts)))
+        .unwrap_or_else(|message| TranspileResult {
+            code: source.to_owned(),
+            map: None,
+            compiler_meta: Vec::new(),
+            components: Vec::new(),
+            pages: Vec::new(),
+            diagnostics: vec![too_deep(message)],
+            base_classes: Vec::new(),
+            deps: Vec::new(),
+        })
 }
 
 fn transpile_inner(source: &str, opts: &TranspileOptions) -> TranspileResult {

@@ -24,6 +24,11 @@ struct LineIndex<'a> {
     ascii: Vec<bool>,
     /// The line `position` found last, to start the next search from.
     last_line: Cell<usize>,
+    /// The last non-ASCII lookup: (line, byte offset, UTF-16 units from the line's start to that
+    /// offset). Lookups mostly move forward along a line, so the next one on the same line at
+    /// or after it carries on from there instead of walking the line again from its start,
+    /// which was quadratic on long lines (#429).
+    cursor: Cell<(usize, u32, u32)>,
 }
 
 impl<'a> LineIndex<'a> {
@@ -68,6 +73,7 @@ impl<'a> LineIndex<'a> {
             starts,
             ascii,
             last_line: Cell::new(0),
+            cursor: Cell::new((usize::MAX, 0, 0)),
         }
     }
 
@@ -85,11 +91,17 @@ impl<'a> LineIndex<'a> {
                 .map_or(self.text.len() as u32, |&e| e);
             return (start + col <= end).then_some(start + col);
         }
-        let rest = &self.text[start as usize..];
-        let mut units = 0;
+        // Units only grow, so every char before the cursor has fewer than `col` units before it.
+        let (from, mut units) = match self.cursor.get() {
+            (l, at, u) if l == line as usize && u <= col => (at, u),
+            _ => (start, 0),
+        };
+        let rest = &self.text[from as usize..];
         for (i, ch) in rest.char_indices() {
             if units >= col {
-                return Some(start + i as u32);
+                let at = from + i as u32;
+                self.cursor.set((line as usize, at, units));
+                return Some(at);
             }
             units += ch.len_utf16() as u32;
         }
@@ -120,11 +132,17 @@ impl<'a> LineIndex<'a> {
         let line = self.line_of(offset);
         let start = self.starts[line] as usize;
         let col = if self.line_is_ascii(line) {
-            offset as usize - start
+            (offset as usize - start) as u32
         } else {
-            self.text[start..offset as usize].encode_utf16().count()
+            let (from, units) = match self.cursor.get() {
+                (l, at, u) if l == line && at <= offset => (at as usize, u),
+                _ => (start, 0),
+            };
+            let col = units + self.text[from..offset as usize].encode_utf16().count() as u32;
+            self.cursor.set((line, offset, col));
+            col
         };
-        (line as u32, col as u32)
+        (line as u32, col)
     }
 }
 
@@ -193,5 +211,30 @@ mod tests {
         assert_eq!(idx.position(text.find('e').unwrap() as u32), (2, 0));
         assert_eq!(idx.position(text.find('f').unwrap() as u32), (3, 0));
         assert_eq!(idx.offset(9, 0), None);
+    }
+
+    /// The cursor must give what a walk from the line's start gives, whichever way lookups go.
+    #[test]
+    fn line_index_cursor_matches_a_fresh_walk() {
+        let line: String = (0..400).map(|i| ["a", "é", "\u{1F600}", "中"][i % 4]).collect();
+        let text = format!("x\n{line}\nyz\u{e9}\n");
+        let fresh = |col: u32| LineIndex::new(&text).offset(1, col);
+        let fresh_pos = |at: u32| LineIndex::new(&text).position(at);
+        let units: u32 = line.encode_utf16().count() as u32;
+        let idx = LineIndex::new(&text);
+        // Forwards, backwards, inside a surrogate pair, at the end and past it, then forwards again.
+        let cols = [0, 3, 7, 8, 120, 5, 6, 0, 401, units - 1, units, units + 1, units + 3, 50, 2];
+        for col in cols {
+            assert_eq!(idx.offset(1, col), fresh(col), "offset(1, {col})");
+        }
+        // Lookups on other lines in between leave line 1's answers alone.
+        assert_eq!(idx.offset(2, 3), LineIndex::new(&text).offset(2, 3));
+        assert_eq!(idx.offset(1, 9), fresh(9));
+        let starts: Vec<u32> = text.char_indices().map(|(i, _)| i as u32).collect();
+        for &k in &[2, 10, 400, 3, 300, 299, 2, starts.len() - 1, 100] {
+            let at = starts[k];
+            assert_eq!(idx.position(at), fresh_pos(at), "position({at})");
+            assert_eq!(idx.offset(1, 33), fresh(33));
+        }
     }
 }

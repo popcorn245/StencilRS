@@ -237,9 +237,11 @@ impl Task for TranspileManyTask {
         std::thread::scope(|scope| {
             let workers: Vec<_> = (0..threads)
                 .map(|_| {
-                    // The parser and the type walk recurse: a roomy stack, as libuv's pool threads have.
+                    // The parser and the type walk recurse once per level of nesting. 256 MiB of
+                    // address space, of which only what a file's depth needs is ever touched, lets
+                    // the depth guard skip its scan for any file under about 85 KB (#431).
                     std::thread::Builder::new()
-                        .stack_size(8 << 20)
+                        .stack_size(256 << 20)
                         .spawn_scoped(scope, || {
                             with_batch_stamps(&batch_stamps, || {
                                 let mut mine = Vec::new();

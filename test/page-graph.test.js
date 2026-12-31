@@ -110,7 +110,7 @@ test('htmlTags: the known elements of a document, comments aside', () => {
 test('examples/pages: routes.json has each route\'s record, rendered from the shells', async () => {
   const root = tmp();
   for (const f of ['src', 'index.html']) cpSync(join(here, '../examples/pages', f), join(root, f), { recursive: true });
-  await build({ root, configFile: false, logLevel: 'silent', plugins: [stencilrs({ runtime: 'stencilrs', lazyHydration: true })], build: { outDir: join(root, 'dist/client') } });
+  await build({ root, configFile: false, logLevel: 'silent', plugins: [stencilrs({ runtime: 'stencilrs', lazyHydration: true, lazy: false })], build: { outDir: join(root, 'dist/client') } });
   await build({ root, configFile: false, logLevel: 'silent', plugins: [stencilrs({ runtime: 'stencilrs', stringRenderer: true, pages: true })], build: { ssr: true, outDir: join(root, 'dist/server'), rollupOptions: { input: { 'entry-server': join(root, 'src/entry-server.ts') } } } });
   const { routes } = JSON.parse(readFileSync(join(root, 'dist/pages/routes.json'), 'utf8'));
   const byRoute = Object.fromEntries(routes.map((r) => [r.route, r.graph]));

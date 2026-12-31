@@ -16,7 +16,7 @@ use oxc::ast::ast::{
     Expression, ObjectPropertyKind, PropertyKey, TSEnumDeclaration, TSLiteral, TSSignature, TSType,
     TSTypeName, TSTypeOperatorOperator, TSTypeQueryExprName, TSTypeReference, UnaryOperator,
 };
-use oxc::span::GetSpan;
+use oxc::span::{GetSpan, Span};
 
 use crate::locals::{LocalType, LocalValue, Locals, ThisMember};
 use crate::meta::PropType;
@@ -96,7 +96,14 @@ const MAX_DEPTH: u8 = 16;
 
 /// Classify a prop from its written type annotation.
 pub fn classify_annotation(ty: &TSType, locals: &Locals) -> PropType {
-    flags_of(ty, locals, 0).into_prop_type()
+    annotation_at(ty, locals, 0)
+}
+
+/// `classify_annotation` partway through a walk. The depth carries on from the caller, so a cycle
+/// that runs through an annotation (`let x: typeof y; const y = x;`) still reaches `MAX_DEPTH`
+/// and gives `any`, as TypeScript does after reporting the circularity.
+fn annotation_at(ty: &TSType, locals: &Locals, depth: u8) -> PropType {
+    flags_of(ty, locals, depth).into_prop_type()
 }
 
 /// A prop with no annotation: its widened initializer type, and how `typeToString` prints it
@@ -172,23 +179,10 @@ fn infer(expr: &Expression, locals: &Locals, source: &str, depth: u8) -> (PropTy
         Expression::TSTypeAssertion(e) => {
             asserted(&e.type_annotation, &e.expression, locals, source, depth)
         }
-        Expression::Identifier(id) => match locals.values.get(id.name.as_str()) {
-            Some(LocalValue::Const(init)) | Some(LocalValue::Let(Some(init))) => {
-                infer(init, locals, source, depth + 1)
-            }
-            Some(LocalValue::Object | LocalValue::Function(_)) => named(PropType::Unknown),
-            Some(LocalValue::Let(None)) => match locals.declared.get(id.name.as_str()) {
-                Some(t) => (
-                    classify_annotation(t, locals),
-                    t.span().source_text(source).to_owned(),
-                ),
-                None => named(PropType::Any),
-            },
-            None => match locals.imported_value(id.name.as_str()) {
-                Some(v) if v.prop_type.is_some() => (v.prop_type.unwrap(), v.original),
-                // Unresolved names, imports and `undefined` (widened to `any`).
-                _ => named(PropType::Any),
-            },
+        Expression::Identifier(id) => match Resolving::enter(locals, id.name.as_str()) {
+            Some(_resolving) => identifier(id.name.as_str(), locals, source, depth),
+            // A name that is already being resolved: a circular reference.
+            None => named(PropType::Any),
         },
         Expression::StaticMemberExpression(m) => match &m.object {
             Expression::ThisExpression(_) => {
@@ -209,13 +203,13 @@ fn infer(expr: &Expression, locals: &Locals, source: &str, depth: u8) -> (PropTy
         Expression::CallExpression(call) => match &call.callee {
             Expression::Identifier(f) => match locals.values.get(f.name.as_str()) {
                 Some(LocalValue::Function(Some(ret))) => (
-                    classify_annotation(ret, locals),
-                    ret.span().source_text(source).to_owned(),
+                    annotation_at(ret, locals, depth + 1),
+                    text(ret.span(), source),
                 ),
                 Some(LocalValue::Const(init)) => match function_return(init) {
                     Some(ret) => (
-                        classify_annotation(ret, locals),
-                        ret.span().source_text(source).to_owned(),
+                        annotation_at(ret, locals, depth + 1),
+                        text(ret.span(), source),
                     ),
                     None => named(PropType::Any),
                 },
@@ -228,7 +222,7 @@ fn infer(expr: &Expression, locals: &Locals, source: &str, depth: u8) -> (PropTy
                     None => named(PropType::Any),
                 },
             },
-            Expression::StaticMemberExpression(m) => call_of_member(m, locals, source),
+            Expression::StaticMemberExpression(m) => call_of_member(m, locals, source, depth),
             _ => named(PropType::Any),
         },
         // Build-accurate: `new X()` is an object, printed by its class (`Config`).
@@ -255,6 +249,57 @@ pub fn function_return<'x, 'a>(e: &'x Expression<'a>) -> Option<&'x TSType<'a>> 
     }
 }
 
+/// The type of a value name in this module (or imported), with `MAX_DEPTH` carried on.
+fn identifier(name: &str, locals: &Locals, source: &str, depth: u8) -> (PropType, String) {
+    match locals.values.get(name) {
+        Some(LocalValue::Const(init)) | Some(LocalValue::Let(Some(init))) => {
+            infer(init, locals, source, depth + 1)
+        }
+        Some(LocalValue::Object | LocalValue::Function(_)) => named(PropType::Unknown),
+        Some(LocalValue::Let(None)) => match locals.declared.get(name) {
+            Some(t) => (annotation_at(t, locals, depth + 1), text(t.span(), source)),
+            None => named(PropType::Any),
+        },
+        None => match locals.imported_value(name) {
+            Some(v) if v.prop_type.is_some() => (v.prop_type.unwrap(), v.original),
+            // Unresolved names, imports and `undefined` (widened to `any`).
+            _ => named(PropType::Any),
+        },
+    }
+}
+
+/// The value names being resolved, per `Locals`, so that a cycle through them (`let x: typeof y;
+/// const y = x;`) gives `any` the second time round, as TypeScript does after reporting it.
+/// `MAX_DEPTH` alone would also end it, but a cycle that branches (`typeof y | typeof y | …`)
+/// takes exponential time to get there.
+struct Resolving;
+
+thread_local! {
+    static RESOLVING: std::cell::RefCell<Vec<(usize, String)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+impl Resolving {
+    /// `None` when `name` is already being resolved in `locals`.
+    fn enter(locals: &Locals, name: &str) -> Option<Resolving> {
+        let key = std::ptr::from_ref(locals) as usize;
+        RESOLVING.with_borrow_mut(|stack| {
+            if stack.iter().any(|(k, n)| *k == key && n == name) {
+                return None;
+            }
+            stack.push((key, name.to_owned()));
+            Some(Resolving)
+        })
+    }
+}
+
+impl Drop for Resolving {
+    fn drop(&mut self) {
+        RESOLVING.with_borrow_mut(|stack| {
+            stack.pop();
+        });
+    }
+}
+
 /// `this.field`: the field's written type, or the type of its initializer.
 fn this_field(name: &str, locals: &Locals, source: &str, depth: u8) -> (PropType, String) {
     let class = locals.current_class.borrow().clone();
@@ -271,10 +316,7 @@ fn this_field(name: &str, locals: &Locals, source: &str, depth: u8) -> (PropType
         return named(PropType::Any);
     };
     match (annotation, init) {
-        (Some(t), _) => (
-            classify_annotation(t, locals),
-            t.span().source_text(source).to_owned(),
-        ),
+        (Some(t), _) => (annotation_at(t, locals, depth + 1), text(t.span(), source)),
         (None, Some(init)) => {
             let (t, printed) = infer(init, locals, source, depth + 1);
             // A `readonly` field keeps its literal type.
@@ -293,7 +335,7 @@ fn literal_type_text(e: &Expression, source: &str) -> Option<String> {
     match e {
         Expression::StringLiteral(s) => Some(format!("\"{}\"", s.value)),
         Expression::NumericLiteral(_) | Expression::BooleanLiteral(_) => {
-            Some(e.span().source_text(source).to_owned())
+            Some(text(e.span(), source))
         }
         _ => None,
     }
@@ -305,6 +347,7 @@ fn call_of_member(
     m: &oxc::ast::ast::StaticMemberExpression,
     locals: &Locals,
     source: &str,
+    depth: u8,
 ) -> (PropType, String) {
     match &m.object {
         Expression::Identifier(obj) => locals
@@ -320,8 +363,8 @@ fn call_of_member(
                 .and_then(|members| members.get(m.property.name.as_str()))
             {
                 Some(ThisMember::Method(Some(ret))) => (
-                    classify_annotation(ret, locals),
-                    ret.span().source_text(source).to_owned(),
+                    annotation_at(ret, locals, depth + 1),
+                    text(ret.span(), source),
                 ),
                 _ => named(PropType::Any),
             }
@@ -353,7 +396,7 @@ fn member_value(
         })?;
         let (t, printed) = infer(value, locals, source, depth + 1);
         let printed = if as_const && is_literal(value) {
-            value.span().source_text(source).to_owned()
+            text(value.span(), source)
         } else {
             printed
         };
@@ -401,8 +444,8 @@ fn asserted(
         };
     }
     (
-        classify_annotation(ty, locals),
-        ty.span().source_text(source).to_owned(),
+        annotation_at(ty, locals, depth + 1),
+        text(ty.span(), source),
     )
 }
 
@@ -419,10 +462,10 @@ fn print_object_literal(
     let mut parts = Vec::new();
     for prop in &obj.properties {
         let ObjectPropertyKind::ObjectProperty(p) = prop else {
-            return obj.span.source_text(source).to_owned();
+            return text(obj.span, source);
         };
         let Some(key) = crate::eval::property_key_name(&p.key) else {
-            return obj.span.source_text(source).to_owned();
+            return text(obj.span, source);
         };
         let (_, ty) = infer(&p.value, locals, source, depth + 1);
         parts.push(format!("{key}: {ty};"));
@@ -468,7 +511,12 @@ fn flags_of(ty: &TSType, locals: &Locals, depth: u8) -> Flags {
                 "globalThis" => Flags::NONE,
                 name => match locals.values.get(name) {
                     Some(LocalValue::Const(init)) | Some(LocalValue::Let(Some(init))) => {
-                        Flags::from_prop_type(infer(init, locals, "", depth + 1).0)
+                        match Resolving::enter(locals, name) {
+                            Some(_resolving) => {
+                                Flags::from_prop_type(infer(init, locals, "", depth + 1).0)
+                            }
+                            None => Flags::ANY,
+                        }
                     }
                     Some(LocalValue::Object | LocalValue::Function(_)) => Flags::NONE,
                     _ => match locals.imported_value(name).and_then(|v| v.prop_type) {
@@ -618,7 +666,13 @@ fn identifier_flags(name: &str, args: &[TSType], locals: &Locals, depth: u8) -> 
     }
     let first_arg = args.first();
     // A type parameter of the generic alias being evaluated stands for its type argument.
-    if let Some((_, f)) = locals.bindings.borrow().iter().rev().find(|(n, _)| n == name) {
+    if let Some((_, f)) = locals
+        .bindings
+        .borrow()
+        .iter()
+        .rev()
+        .find(|(n, _)| n == name)
+    {
         return *f;
     }
     match locals.types.get(name) {
@@ -699,4 +753,13 @@ fn enum_flags(decl: &TSEnumDeclaration) -> Flags {
         f.number = true;
     }
     f
+}
+
+/// The text of `span`, or nothing when `source` is the empty string that `flags_of` passes
+/// because it needs only the type.
+fn text(span: Span, source: &str) -> String {
+    source
+        .get(span.start as usize..span.end as usize)
+        .unwrap_or_default()
+        .to_owned()
 }

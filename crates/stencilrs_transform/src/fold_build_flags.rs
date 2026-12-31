@@ -12,7 +12,6 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 
-use fancy_regex::Regex;
 use oxc::allocator::Allocator;
 use oxc::ast::ast::{
     AssignmentExpression, AssignmentTarget, BindingIdentifier, ChainElement,
@@ -22,9 +21,12 @@ use oxc::ast::ast::{
 };
 use oxc::ast_visit::{Visit, walk};
 use oxc::parser::Parser;
+use regex_automata::meta::Regex;
 use oxc::span::{SourceType, Span};
 
 /// Stencil's cheap pre-check; also decides the oddities (`import D, { Build }` is never folded).
+/// It needs no lookaround or backreferences, so it runs on regex-automata's meta engine, not
+/// fancy-regex's backtracker, which tested `\b` a byte at a time (#428).
 const BUILD_IMPORT: &str = r#"\bimport\s*\{[^}]*\bBuild\b[^}]*\}\s*from\s*['"]@stencil/core"#;
 static BUILD_IMPORT_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(BUILD_IMPORT).expect("valid BUILD_IMPORT regex"));
@@ -50,9 +52,15 @@ pub fn fold_build_flags(
     if flags.is_empty() || !code.contains("Build") || !code.contains("@stencil/core") {
         return None;
     }
-    if !BUILD_IMPORT_RE.is_match(code).unwrap_or(false) {
+    if !BUILD_IMPORT_RE.is_match(code) {
         return None;
     }
+    // Too deeply nested to parse safely (#431): left alone, as a file that doesn't parse is. The
+    // compile of the same file reports it.
+    crate::depth::run(code, file_name, || fold(code, file_name, flags)).ok().flatten()
+}
+
+fn fold(code: &str, file_name: &str, flags: &HashMap<String, bool>) -> Option<String> {
     let allocator = Allocator::default();
     let parsed = Parser::new(&allocator, code, source_type(file_name)).parse();
 
