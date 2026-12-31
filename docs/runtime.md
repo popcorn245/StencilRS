@@ -406,6 +406,8 @@ in place when something needs it:
 
 - an event that reaches one of its handlers (one capture listener per delegated event type on the
   document wakes the component before the event gets to the element)
+- the primary-button `pointerdown` before a click, on the path to a `click` handler (see
+  [Lazy define](#lazy-define-lazydefine-wake-the-default-deviates-from-the-web-platform))
 - a change to a property or state
 - `forceUpdate`, or `componentOnReady()`
 - an event a child emits to one of its handlers
@@ -520,6 +522,12 @@ something needs it:
 2. a template or node part the runtime renders that contains the tag;
 3. a call of `componentOnReady()`, `forceUpdate(el)` or one of the component's public methods on an instance;
 4. an element of the tag that app code connects to the document (`createElement`, `innerHTML`, `importNode`, a framework).
+
+A click has a press before it, so a `pointerdown` of the primary pointer's primary button (a left click, a tap, a pen) wakes what
+the click would wake, both the tags held back and the waiting components. The press is not replayed, and the click that follows only
+runs the handler. This moves the wake into the time between press and release, and does not remove it. A press that never becomes a
+click (a drag, a touch scroll that starts on a component, a long press) wakes the components all the same, which is the accepted cost.
+A click from the keyboard has no press and wakes as it arrives.
 
 Defining upgrades every instance of the tag at once, so the cost moves to that moment. Measured on the 500-card load
 page (median of 15 loads, desktop / mobile profile = 4x CPU, 150 ms RTT; `docs/spike-lazy-define.md`): main-thread JS

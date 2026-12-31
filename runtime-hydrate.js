@@ -571,15 +571,22 @@ const deferDefine = (Cstr, tag, meta) => {
   if (lazyMode === 'idle' && pending.size === 1) defineIdle();
   return true;
 };
+// A primary-button press comes before its click: what that click would wake is woken now, so the click only runs the handler. Nothing is replayed, and a press
+// that ends in no click (a drag, a scroll, a long press) has only woken early. A keyboard click has no press; it wakes by itself.
+const onPress = (e) => {
+  if (e.button === 0 && e.isPrimary && (waiting.size || pending.size)) wakeFor('click', e.composedPath());
+};
 const delegate = () => {
   if (delegating) return;
   delegating = true;
   for (const type of waitTypes) document.addEventListener(type, onWake, { capture: true, passive: true });
+  if (waitTypes.has('click')) document.addEventListener('pointerdown', onPress, { capture: true, passive: true });
 };
 const undelegate = () => {
   if (!delegating || waiting.size || pending.size) return;
   delegating = false;
   for (const type of waitTypes) document.removeEventListener(type, onWake, true);
+  document.removeEventListener('pointerdown', onPress, true);
 };
 /** Wakes the waiting components with a handler for an event `el` is about to dispatch. */
 const wakeAncestors = (el, type) => {
