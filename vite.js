@@ -490,6 +490,9 @@ export function stencilrs(options = {}) {
   };
   // `lazy`: the candidate custom element names each compiled file's templates write (file -> names), and the manifest of the last build.
   const scannedTags = new Map();
+  // `lazy`: each compiled component file's `@Method` names (file -> names), for the loader's stubs (lazy-client.js, the manifest's `m`).
+  const methodsOf = new Map();
+  const noteMethods = (file, component) => (component?.methods?.length ? methodsOf.set(file, component.methods.map((m) => m.name)) : methodsOf.delete(file));
   // The page graph (page-graph.js): the source of each TypeScript module, kept (a watch rebuild may not transform it again), read only if the build has @Page or `lazy.usage`.
   const graphSources = new Map();
   let lazyManifest = null;
@@ -1358,6 +1361,7 @@ export function stencilrs(options = {}) {
             noteCompiled(id, src, options, fine);
             watchDeps(this, fine.deps);
             fileToTag.set(file, fine.components[0].tagName);
+            noteMethods(file, fine.components[0]);
             const tags = lazy && lazyMod ? lazyMod.scanTags(fine.code) : null;
             if (tags) {
               scannedTags.set(file, tags);
@@ -1396,6 +1400,7 @@ export function stencilrs(options = {}) {
 
           const { tagName, componentClassName } = result.components[0];
           fileToTag.set(file, tagName);
+          noteMethods(file, result.components[0]);
           noteCompiled(id, src, transpileOptionsOf(src, file), result);
           const tags = lazy && lazyMod ? lazyMod.scanTags(result.code) : null;
           if (tags) scannedTags.set(file, tags);
@@ -1613,7 +1618,7 @@ export function stencilrs(options = {}) {
         pageGraph = buildPageGraph(this, { sources: graphSources, files: splitFiles, usage: lazy.usage, root, html: true });
       }
       // With no file split (all left to Stencil's compiler), the default still has to write the loader's manifest into the entry.
-      if (lazyActive() && (splitFiles.size || lazyByDefault)) lazyManifest = lazyMod.writeLazy(this, bundle, { files: splitFiles, scanned: scannedTags, options: lazy, componentManifest, scanRest: runtime === 'stencil', pageGraph, plan: chunkPlan?.applied ? chunkPlan : null });
+      if (lazyActive() && (splitFiles.size || lazyByDefault)) lazyManifest = lazyMod.writeLazy(this, bundle, { files: splitFiles, scanned: scannedTags, options: lazy, componentManifest, scanRest: runtime === 'stencil', methods: methodsOf, pageGraph, plan: chunkPlan?.applied ? chunkPlan : null });
       if (chunkPlan?.applied && verbose) logger?.info((await import('./vite-lazy-plan.js')).planLines(chunkPlan).join('\n'));
       if (hydrateClient?.split && hydrateClient.manifest && splitFiles.size) this.emitFile({ type: 'asset', fileName: hydrateClient.manifest, source: componentManifest(bundle, splitFiles) });
       // Before the bundle is written: a type error leaves no output. `dts` with a write waits for `writeBundle`.
