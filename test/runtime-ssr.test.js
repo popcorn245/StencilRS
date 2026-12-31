@@ -548,6 +548,69 @@ test('client: lazy define (wake): an instance created by app code is upgraded, a
   }
 });
 
+test('client: lazy define (wake): a primary press wakes what its click would, the click only runs the handler', chromiumOnly, async () => {
+  const browser = await chromium.launch();
+  try {
+    const { page, errors, define, tick } = await servePage(browser, await render('<ssr-gauge></ssr-gauge>'.repeat(3), { lazyDefine: 'wake' }));
+    await define();
+    const cdp = await page.context().newCDPSession(page);
+    const documentListeners = async () => {
+      const { result } = await cdp.send('Runtime.evaluate', { expression: 'document' });
+      const { listeners } = await cdp.send('DOMDebugger.getEventListeners', { objectId: result.objectId });
+      return listeners.map((l) => l.type).filter((t) => t === 'click' || t === 'pointerdown').sort();
+    };
+    const state = () => page.evaluate(() => ({ defined: !!customElements.get('ssr-gauge'), gauges: [...document.querySelectorAll('ssr-gauge')].map((e) => `${e.__lazy === false ? 'awake' : 'waiting'}:${e.textContent}`) }));
+    const button = (i) => page.locator('ssr-gauge button').nth(i);
+    assert.deepEqual(await documentListeners(), ['click', 'pointerdown']);
+    // Not a primary press: nothing wakes.
+    await button(0).click({ button: 'right' });
+    await button(0).click({ button: 'middle' });
+    await button(0).dispatchEvent('pointerdown', { button: 0, isPrimary: false, bubbles: true, composed: true });
+    assert.deepEqual(await state(), { defined: false, gauges: ['waiting:0', 'waiting:0', 'waiting:0'] });
+    // A window capture listener runs before the document's: what it sees of the click was done by the press.
+    await page.evaluate(() => {
+      window.seen = [];
+      for (const type of ['pointerdown', 'click']) addEventListener(type, (e) => { const g = e.target.closest?.('ssr-gauge'); if (g) window.seen.push(`${type}:${g.__lazy === false}`); }, true);
+    });
+    await button(0).click({ delay: 50 });
+    await tick();
+    assert.deepEqual(await page.evaluate(() => window.seen), ['pointerdown:false', 'click:true']);
+    assert.deepEqual(await state(), { defined: true, gauges: ['awake:1', 'waiting:0', 'waiting:0'] });
+    // A press that ends elsewhere is no click: the component has woken, its handler has not run.
+    await button(1).hover();
+    await page.mouse.down();
+    await page.mouse.move(0, 500);
+    await page.mouse.up();
+    await tick();
+    assert.deepEqual(await state(), { defined: true, gauges: ['awake:1', 'awake:0', 'waiting:0'] });
+    assert.deepEqual(await documentListeners(), ['click', 'pointerdown'], 'one still waits');
+    // The keyboard clicks without a press: the click wakes, as before.
+    await button(2).focus();
+    await page.keyboard.press('Enter');
+    await tick();
+    assert.deepEqual(await state(), { defined: true, gauges: ['awake:1', 'awake:0', 'awake:1'] });
+    assert.deepEqual(await documentListeners(), [], 'nothing waits');
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser.close();
+  }
+  const b2 = await chromium.launch();
+  try {
+    // A touch: the pointerdown of a tap.
+    const context = await b2.newContext({ hasTouch: true });
+    const { page, errors, define, tick } = await servePage(context, await render('<ssr-gauge></ssr-gauge>', { lazyDefine: 'wake' }));
+    await define();
+    await page.evaluate(() => addEventListener('click', () => (window.awake = !!customElements.get('ssr-gauge')), true));
+    await page.tap('ssr-gauge button');
+    await tick();
+    assert.equal(await page.evaluate(() => window.awake), true);
+    assert.equal(await page.textContent('ssr-gauge button'), '1');
+    assert.deepEqual(errors, []);
+  } finally {
+    await b2.close();
+  }
+});
+
 test('client: lazy define (wake): the server instances present at load are not new elements', anyEngine, async () => {
   const browser = await browserType.launch();
   try {
