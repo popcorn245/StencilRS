@@ -60,8 +60,8 @@ export const App = component$(() => {
           {rows.value.map((row) => (
             <tr key={row.id} class={row.id === selected.value ? 'danger' : ''}>
               <td class="col-md-1">{row.id}</td>
-              <td class="col-md-4"><a>{row.label}</a></td>
-              <td class="col-md-1"><a><span class="remove" aria-hidden="true">x</span></a></td>
+              <td class="col-md-4"><a onClick$={() => (selected.value = row.id)}>{row.label}</a></td>
+              <td class="col-md-1"><a onClick$={() => (rows.value = rows.value.filter((r) => r.id !== row.id))}><span class="remove" aria-hidden="true">x</span></a></td>
               <td class="col-md-6"></td>
             </tr>
           ))}

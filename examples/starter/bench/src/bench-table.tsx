@@ -10,7 +10,10 @@ const rand = (n: number) => ((seed = (seed * 16807) % 2147483647) % n);
 const build = (count: number): Row[] =>
   Array.from({ length: count }, () => ({ id: nextId++, label: `${A[rand(10)]} ${C[rand(10)]} ${N[rand(10)]}` }));
 
-/** A js-framework-benchmark style table: the same source on both runtimes. */
+/**
+ * A js-framework-benchmark style table: the same source on both runtimes. As there, a click on a row's label selects it
+ * and a click on its remove icon removes it.
+ */
 @Component({ tag: 'bench-table', encapsulation: { type: 'shadow' } })
 export class BenchTable {
   @State() rows: Row[] = [];
@@ -42,8 +45,8 @@ export class BenchTable {
           {this.rows.map((row) => (
             <tr key={row.id} class={row.id === this.selected ? 'danger' : ''}>
               <td class="col-md-1">{row.id}</td>
-              <td class="col-md-4"><a>{row.label}</a></td>
-              <td class="col-md-1"><a><span class="remove" aria-hidden="true">x</span></a></td>
+              <td class="col-md-4"><a onClick={() => (this.selected = row.id)}>{row.label}</a></td>
+              <td class="col-md-1"><a onClick={() => (this.rows = this.rows.filter((r) => r.id !== row.id))}><span class="remove" aria-hidden="true">x</span></a></td>
               <td class="col-md-6"></td>
             </tr>
           ))}
