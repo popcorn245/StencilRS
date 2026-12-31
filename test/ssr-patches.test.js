@@ -20,7 +20,7 @@ const expose = {
 const stubs = {
   name: 'stubs',
   resolveId: (id) => (id === '@stencil/core/runtime/server/ssr-factory' ? '\0factory' : id === '@stencil/core/app-data' ? join(core, 'dist/app-data/index.js') : null),
-  load: (id) => (id === '\0factory' ? 'export const ssrFactory = () => {};' : null),
+  load: (id) => (id === '\0factory' ? 'export const ssrFactory = () => {}; export const ssrComponentTags = [];' : null),
 };
 const load = async (plugins) => {
   const bundle = await rolldown({ input: runner, treeshake: false, external: ['node:stream'], plugins: [stubs, ...plugins] });
@@ -178,7 +178,7 @@ test('attributes throws when mock-doc\'s attribute map or element methods moved'
 
 test('elementChildren throws when a tree walk changed', () => {
   assert.throws(
-    () => patchRuntime(real.replace('function getElementsByClassName(elm, classNames, foundElms) {\n\tconst children = elm.children;', 'function getElementsByClassName(elm, classNames, foundElms) {\n\tconst children = elm.childNodes;'), only('elementChildren')),
+    () => patchRuntime(real.replace('function getElementsByClassName(elm, classNames, foundElms) {\n\tconst children = elementChildren(elm);', 'function getElementsByClassName(elm, classNames, foundElms) {\n\tconst children = elm.childNodes;'), only('elementChildren')),
     /"elementChildren".*getElementsByClassName.*found 0/s,
   );
   assert.throws(() => patchRuntime('function getElementsByTagName(elm, tagName, foundElms) {', only('elementChildren')), /"elementChildren"/);
@@ -223,12 +223,12 @@ test('the plugin fails the build when an enabled patch found no module', async (
 test('idBase swaps the docData assignment for one that reads opts.idBase, and leaves the default path as it was', () => {
   const { code, applied } = patchRuntime(real, only('idBase'));
   assert.deepEqual(applied, ['idBase']);
-  assert.ok(code.includes('doc[STENCIL_DOC_DATA] = typeof opts.idBase === "number" ? { hostIds: opts.idBase, rootLevelIds: opts.idBase, staticComponents: new Set() } : opts.fullDocument === false ? fragmentDocData : createDocData();'));
+  assert.ok(code.includes('doc[STENCIL_DOC_DATA] = factoryOpts.docData ?? (typeof opts.idBase === "number" ? { hostIds: opts.idBase, rootLevelIds: opts.idBase, staticComponents: new Set() } : factoryOpts.fullDocument === false ? fragmentDocData : createDocData());'));
   assert.equal(code.split('doc[STENCIL_DOC_DATA] =').length, 2);
 });
 
 test('idBase throws when the docData assignment moved or is there twice, and the build fails when no module has it', () => {
-  const assignment = '\tdoc[STENCIL_DOC_DATA] = opts.fullDocument === false ? fragmentDocData : createDocData();';
+  const assignment = '\tdoc[STENCIL_DOC_DATA] = factoryOpts.docData ?? (factoryOpts.fullDocument === false ? fragmentDocData : createDocData());';
   assert.throws(() => patchRuntime(`${assignment}\n${assignment}`, only('idBase')), /"idBase".*expected 1.*found 2/s);
   // the anchor is the snippet itself: a runner that changed it is not patched, and `buildEnd` says which patch found nothing
   const moved = real.replace(assignment, '\tdoc[STENCIL_DOC_DATA] = sharedDocData;');

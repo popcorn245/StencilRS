@@ -280,7 +280,7 @@ const buildRunner = async (factory, o) => {
       {
         name: 'ssrAppPlugin',
         resolveId: (id) => (id === FACTORY_ID ? FACTORY_ID : id === APP_DATA_ID ? join(o.core, 'dist/app-data/index.js') : null),
-        load: (id) => (id === FACTORY_ID ? SSR_FACTORY_INTRO + factory + SSR_FACTORY_OUTRO : null),
+        load: (id) => (id === FACTORY_ID ? SSR_FACTORY_INTRO + factory + SSR_FACTORY_OUTRO + `export const ssrComponentTags = ${JSON.stringify(o.cmps.map((c) => c.tagName))};\n` : null),
         // The factory declares `modeResolver` once, for the runtime and the components alike.
         transform: (code) => (code.includes(`const ${MODE_RESOLVER_DECLARATION}`) ? code.replaceAll(`const ${MODE_RESOLVER_DECLARATION}`, '') : null),
       },

@@ -27,7 +27,7 @@ const exposeInternals = {
 const stubs = {
   name: 'stubs',
   resolveId: (id) => (id === '@stencil/core/runtime/server/ssr-factory' ? '\0factory' : id === '@stencil/core/app-data' ? join(core, 'dist/app-data/index.js') : null),
-  load: (id) => (id === '\0factory' ? 'export const ssrFactory = () => {};' : null),
+  load: (id) => (id === '\0factory' ? 'export const ssrFactory = () => {}; export const ssrComponentTags = [];' : null),
 };
 const bundle = async (plugins) => {
   const b = await rolldown({ input: runner, treeshake: false, external: ['node:stream'], plugins: [stubs, ...plugins] });
