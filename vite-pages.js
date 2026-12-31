@@ -51,6 +51,7 @@ export async function prerenderBuild(ctx, config, pages, pageGraph = null) {
     holeStride: pages.holeStride,
     concurrency: pages.concurrency,
     compress: pages.compress,
+    prefetch: pages.prefetch,
     graph: pageGraph?.graph,
     preload: preload ?? undefined,
     client: clientRecords(manifest),

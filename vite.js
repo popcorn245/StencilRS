@@ -449,8 +449,9 @@ export function stencilrs(options = {}) {
   if (pages) {
     if (runtime !== 'stencilrs') throw new Error(`[stencilrs] RS_PAGE_RUNTIME: pages needs runtime: 'stencilrs' (@Page renders with the stencilrs runtime's string renderer)`);
     if (!stringRenderer) throw new Error(`[stencilrs] pages needs stringRenderer: true: shells are rendered by the string renderer`);
-    const unknown = Object.keys(pages).filter((k) => !['template', 'out', 'onError', 'strict', 'hydrateChunk', 'holeStride', 'concurrency', 'compress', 'entry', 'lazyDefine'].includes(k));
-    if (unknown.length) throw new Error(`[stencilrs] pages: unknown option ${unknown.map((k) => JSON.stringify(k)).join(', ')} (template, out, onError, strict, hydrateChunk, holeStride, concurrency, compress, entry, lazyDefine)`);
+    const unknown = Object.keys(pages).filter((k) => !['template', 'out', 'onError', 'strict', 'hydrateChunk', 'holeStride', 'concurrency', 'compress', 'entry', 'lazyDefine', 'prefetch'].includes(k));
+    if (![undefined, false, true, 'chunks'].includes(pages.prefetch)) throw new Error(`[stencilrs] pages.prefetch: true, false or 'chunks', not ${JSON.stringify(pages.prefetch)}`);
+    if (unknown.length) throw new Error(`[stencilrs] pages: unknown option ${unknown.map((k) => JSON.stringify(k)).join(', ')} (template, out, onError, strict, hydrateChunk, holeStride, concurrency, compress, entry, lazyDefine, prefetch)`);
   }
   // `stringRenderer`: this plugin is the one of the second build, which writes the string variant (vite-string.js).
   let stringVariant = false;

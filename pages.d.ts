@@ -5,6 +5,34 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 
 import type { RequestCtx } from './page.js';
 
+/** The `pages` option of the Vite plugin, as an object (`pages: true` is `{}`): the build's prerender step (docs/pages.md). */
+export interface PagesPluginOptions {
+  /** The document template, with `<!--rs-head-->` and `<!--rs-page-->` (default: the browser build's index.html). */
+  template?: string;
+  /** Where the shells are written (default `dist/pages`). */
+  out?: string;
+  /** What a `load()` that throws does (default `'fail'`). */
+  onError?: 'fail' | 'skip';
+  /** A non-deterministic shell is an error. */
+  strict?: boolean;
+  /** The hydration chunk's URL (default: read from the browser build). */
+  hydrateChunk?: string | null;
+  /** Ids reserved per `<Dynamic>` (default 1000). */
+  holeStride?: number;
+  /** Shells in flight (default 8). */
+  concurrency?: number;
+  /** Write `.html.br` and `.html.gz` (default true). */
+  compress?: boolean;
+  /** The server entry the dev server loads (default `/src/entry-server.ts`). */
+  entry?: string;
+  lazyDefine?: 'wake' | 'idle' | null | false;
+  /**
+   * Prefetch the `@Page` routes a prerendered page links to, after it has loaded (default false): `'chunks'` their client modules, `true` their documents
+   * too (speculation rules; not for a route with `guard`, `dynamicHead` or a `<Dynamic>`). At most 5 linked pages per page; nothing with Save-Data or on 2g.
+   */
+  prefetch?: boolean | 'chunks';
+}
+
 export interface CreatePagesOptions {
   /** The directory the build wrote (default `dist/pages`). */
   dir?: string;

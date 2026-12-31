@@ -184,6 +184,24 @@ export const stateScript = ({ state, appendix, types, seen, eager, ld, nonce = '
   return out;
 };
 
+/**
+ * The inline script that prefetches what a page links to (`pages.prefetch`), once the page has loaded and the browser is idle: the client modules as
+ * `<link rel=prefetch>`, the documents as speculation rules. Nothing on a connection that asks to save data or is 2g. `nonce` is `nonceAttr`'s result:
+ * the elements the script adds take the script's own nonce.
+ */
+export const prefetchScript = (prefetch, nonce = '') => {
+  if (!prefetch) return '';
+  const { chunks, urls } = prefetch;
+  const json = (v) => JSON.stringify(v).replace(/</g, '\\u003c');
+  let add = '';
+  if (chunks.length) add += `for(const h of ${json(chunks)}){const l=document.createElement('link');l.rel='prefetch';l.crossOrigin='';l.href=h;document.head.append(l)}`;
+  if (urls.length) {
+    const rules = json(JSON.stringify({ prefetch: [{ source: 'list', urls, eagerness: 'immediate' }] }));
+    add += `const s=document.createElement('script');s.type='speculationrules';s.nonce=n;s.textContent=${rules};document.head.append(s)`;
+  }
+  return `<script${nonce}>(n=>addEventListener('load',()=>(window.requestIdleCallback||setTimeout)(()=>{const c=navigator.connection;if(c&&(c.saveData||/2g/.test(c.effectiveType)))return;${add}})))(document.currentScript?.nonce||'')</script>`;
+};
+
 /** The comments around a hole's content. */
 export const holeOpen = (k) => `<!--rs-h${k}-->`;
 export const holeClose = (k) => `<!--/rs-h${k}-->`;

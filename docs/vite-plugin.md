@@ -48,9 +48,13 @@ variant (`docs/runtime.md`, "Express"). The default output is unchanged.
 ## Prerendered pages (`pages`)
 
 `stencilrs({ runtime: 'stencilrs', stringRenderer: true, pages: true })` (default `false`): after the SSR build and its string variant, every `@Page` component is rendered into shells under
-`dist/pages`, and `vite dev` serves the same pages (built on request). `pages` is `true` or `{ template, out, onError, strict, hydrateChunk, holeStride, concurrency, compress, entry, lazyDefine }`;
+`dist/pages`, and `vite dev` serves the same pages (built on request). `pages` is `true` or `{ template, out, onError, strict, hydrateChunk, holeStride, concurrency, compress, entry, lazyDefine, prefetch }`;
 it throws without `runtime: 'stencilrs'` (`RS_PAGE_RUNTIME`) or `stringRenderer`, and refuses an unknown key. In a browser build the plugin removes the server-only parts of a page (`load`, `head`, `guard`, the loaders
 and bodies of `<Dynamic>`). See [pages.md](pages.md).
+
+`pages: { prefetch: true }` (or `'chunks'`, default off) makes a prerendered page fetch the `@Page` routes it links to after it has loaded: their JavaScript modules, and with `true`
+their documents too. It makes the next navigation faster on a slow network at the cost of bytes the visitor may never use (about 127 KB of idle download on the Ionic example), so turn it
+on for an app whose visitors usually move on to a linked page. See [Prefetch](pages.md#prefetch).
 
 ## A client that hydrates server-rendered html (`hydrateClient`)
 
