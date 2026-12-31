@@ -1,7 +1,9 @@
 // Runtime benchmark: the same components on Stencil's runtime, on the stencilrs runtime, and
-// written for Qwik (bench/qwik, client-rendered).
+// written for Solid (bench/solid) and Qwik (bench/qwik, client-rendered). Table rows have click handlers on every one, as
+// in js-framework-benchmark (label: select, remove icon: remove).
 //   npx vite build --config bench/vite.stencil.config.ts
 //   npx vite build --config bench/vite.stencilrs.config.ts
+//   (cd bench/solid && npm install --legacy-peer-deps && npx vite build)   # optional: skipped when dist-solid is missing
 //   (cd bench/qwik && npm install && npx vite build)   # optional: skipped when dist-qwik is missing
 //   RS_ALL=1 npx vite build --config bench/vite.stencilrs.config.ts   # optional: the whole stencilrs runtime
 //   node bench/run.mjs [runs]          # RS_ALL=1: measure the whole-runtime build as stencilrs; ONLY=<regex> of case names; RUNTIMES=stencilrs,solid

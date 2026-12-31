@@ -629,41 +629,52 @@ node bench/load/run.mjs 15
 
 `examples/starter/bench`: a js-framework-benchmark style table and 1,000 small components. The
 same source is built for Stencil's runtime and for this one. The same components are also written
-for [Qwik](https://qwik.dev) 1.20.4, client-rendered (`bench/qwik`). The benchmark ran headless in
-Chrome (Linux, cloud container), median of 15 runs, in milliseconds.
+for [Solid](https://www.solidjs.com) 1.9.9 (`bench/solid`) and [Qwik](https://qwik.dev) 1.20.4,
+client-rendered (`bench/qwik`). Table rows have click handlers on every framework, as in
+js-framework-benchmark: the label selects the row and the remove icon removes it.
+
+Measured 2026-12-31 on `next` after 4b5b864 (Stencil 5.0.0-rc.27), headless Chromium (Linux, cloud
+container, 4 shared cores), in milliseconds: the median of 6 runs of `run.mjs 15`, each itself a
+median.
 
 - **work** is `componentWillRender` → `componentDidRender`: render plus DOM commit, like for like.
 - **total** is from the call to the commit. It also includes the time Stencil's runtime waits for
-  its next animation frame before writing; this runtime writes on a microtask. Qwik has no hook to
-  time a render by, so its total runs to the last DOM mutation of the change (a
-  `MutationObserver`).
+  its next animation frame before writing; this runtime writes on a microtask. Solid writes the DOM
+  synchronously, so its total is the call itself. Qwik has no hook to time a render by, so its total
+  runs to the last DOM mutation of the change (a `MutationObserver`).
 
-| Case | Stencil work | stencilrs work | Stencil total | stencilrs total | Qwik total |
-|---|---:|---:|---:|---:|---:|
-| create 1,000 rows | 10.8 | 6.4 | 25.6 | 6.6 | 7.4 |
-| replace 1,000 rows | 23.5 | 8.6 | 35.4 | 8.8 | 10.6 |
-| update every 10th row | 3.2 | 0.6 | 12.2 | 0.7 | 4.4 |
-| select a row | 3.2 | 0.5 | 15.9 | 0.5 | 4.0 |
-| swap two rows | 3.0 | 0.5 | 15.4 | 0.6 | 4.1 |
-| remove a row | 6.3 | 0.5 | 13.9 | 0.6 | 4.3 |
-| create 10,000 rows | 119.2 | 48.6 | 125.3 | 50.6 | 78.8 |
-| append 1,000 to 1,000 rows | 13.6 | 4.9 | 24.8 | 5.1 | 11.4 |
-| clear 1,000 rows | 7.6 | 3.8 | 19.6 | 3.9 | 5.2 |
-| 1,000 components: create | | | 13.1 | 6.9 | 10.5 |
-| 1,000 components: change a prop on each | | | 18.1 | 14.5 | 14.7 |
+| Case | Stencil work | stencilrs work | Stencil total | stencilrs total | Solid total | Qwik total |
+|---|---:|---:|---:|---:|---:|---:|
+| create 1,000 rows | 14.8 | 4.7 | 29.2 | 5.0 | 4.2 | 13.2 |
+| replace 1,000 rows | 23.2 | 7.7 | 31.3 | 8.0 | 7.6 | 17.0 |
+| update every 10th row | 6.1 | 0.5 | 11.1 | 0.7 | 1.8 | 7.7 |
+| select a row | 5.8 | 0.3 | 11.3 | 0.4 | 0.5 | 7.6 |
+| swap two rows | 6.0 | 0.4 | 13.2 | 0.5 | 0.4 | 7.9 |
+| remove a row | 6.0 | 0.4 | 10.2 | 0.5 | 0.3 | 7.4 |
+| create 10,000 rows | 167.1 | 40.1 | 170.5 | 42.8 | 34.1 | 157.1 |
+| append 1,000 to 1,000 rows | 18.7 | 4.4 | 23.4 | 4.7 | 3.8 | 18.2 |
+| clear 1,000 rows | 5.1 | 3.4 | 9.7 | 3.5 | 4.3 | 6.5 |
+| 1,000 components: create | | | 15.2 | 6.7 | 6.4 | 12.6 |
+| 1,000 components: change a prop on each | | | 17.2 | 13.8 | 14.0 | 17.7 |
+
+With a listener on each label and remove icon, this runtime is behind Solid on creating rows (1,000,
+10,000 and appending), taking about 20 to 25% longer: it adds a listener to every element, where Solid and Qwik
+delegate to one listener. Replace, swap and remove are also slightly behind.
 
 Bundle JS:
 
 | Runtime | Raw | Gzip |
 |---|---:|---:|
-| Stencil | 76.0 KB | 26.2 KB |
-| stencilrs (hydration in place, resuming and signal bindings included; `runtimeFeatures: false`) | 25.4 KB | 9.5 KB |
-| stencilrs, `runtimeFeatures: 'client'` (the reference app, shadow DOM only) | 11.2 KB | 4.5 KB |
-| Qwik | 56.8 KB | 24.6 KB |
+| Stencil | 40.9 KB | 15.5 KB |
+| stencilrs, as benchmarked | 27.8 KB | 11.3 KB |
+| stencilrs (hydration in place, resuming and signal bindings included; `runtimeFeatures: false`) | 40.2 KB | 15.5 KB |
+| stencilrs, `runtimeFeatures: 'client'` (the reference app, shadow DOM only; not re-measured with the rows above) | 11.2 KB | 4.5 KB |
+| Solid | 13.9 KB | 5.6 KB |
+| Qwik | 57.4 KB | 25.0 KB |
 
-Stencil's figure is its standalone runtime as the Vite plugin builds it, with every feature flag on.
-`stencil build` tree-shakes unused features, so the real size gap is smaller than this. Qwik's
-figure counts every chunk, though Qwik loads them lazily.
+Stencil's figure is its standalone runtime as the Vite plugin builds it, with the `BUILD` flags
+computed from the bench's components. Qwik's figure counts every chunk, though Qwik loads them
+lazily.
 
 Qwik's main strength, resuming server HTML, is measured in the page-load benchmark above.
 
@@ -673,6 +684,7 @@ Run it:
 cd examples/starter
 npx vite build --config bench/vite.stencil.config.ts
 npx vite build --config bench/vite.stencilrs.config.ts
+(cd bench/solid && npm install --legacy-peer-deps && npx vite build)   # optional; skipped if dist-solid is missing
 (cd bench/qwik && npm install && npx vite build)   # optional; skipped if dist-qwik is missing
 node bench/run.mjs 15
 ```

@@ -20,8 +20,8 @@ const Table = () => (
         {(row) => (
           <tr class={row.id === selected() ? 'danger' : ''}>
             <td class="col-md-1">{row.id}</td>
-            <td class="col-md-4"><a>{row.label}</a></td>
-            <td class="col-md-1"><a><span class="remove" aria-hidden="true">x</span></a></td>
+            <td class="col-md-4"><a onClick={() => setSelected(row.id)}>{row.label}</a></td>
+            <td class="col-md-1"><a onClick={() => setRows(rows().filter((r) => r.id !== row.id))}><span class="remove" aria-hidden="true">x</span></a></td>
             <td class="col-md-6"></td>
           </tr>
         )}
